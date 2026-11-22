@@ -14,7 +14,7 @@ const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'];
 
 /** Matrice contractuelle des écrans protégés par rôle. */
 const PROTECTED_ROUTES: ReadonlyArray<{ path: string; roles: Role[] }> = [
-  { path: 'onboarding', roles: ['EMPLOYEE'] },
+  { path: 'onboarding', roles: ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'] },
   { path: 'collecte', roles: ['EMPLOYEE'] },
   { path: 'ecarts', roles: ['EMPLOYEE'] },
   { path: 'ecarts/:gapId', roles: ['EMPLOYEE'] },
@@ -130,6 +130,51 @@ describe('Matrice des routes par rôle', () => {
           ),
         ),
       ).toBe('/app/acces-refuse');
+    }
+  });
+
+  it('expose la connexion et l’inscription aux visiteurs', () => {
+    for (const path of ['connexion', 'inscription']) {
+      const route = routes.find((candidate) => candidate.path === path);
+      expect(route, `La route ${path} doit exister`).toBeDefined();
+      expect(route?.canActivate?.length).toBeGreaterThan(0);
+
+      const guard = route!.canActivate![0] as CanActivateFn;
+      expect(
+        redirectTo(
+          TestBed.runInInjectionContext(() =>
+            guard({} as ActivatedRouteSnapshot, { url: `/${path}` } as never),
+          ),
+        ),
+      ).toBe('AUTORISÉ');
+    }
+  });
+
+  it('renvoie un utilisateur connecté vers son espace depuis les pages publiques', () => {
+    auth.login('EMPLOYEE');
+
+    for (const path of ['connexion', 'inscription']) {
+      const guard = routes.find((candidate) => candidate.path === path)!
+        .canActivate![0] as CanActivateFn;
+      expect(
+        redirectTo(
+          TestBed.runInInjectionContext(() =>
+            guard({} as ActivatedRouteSnapshot, { url: `/${path}` } as never),
+          ),
+        ),
+      ).toBe('/app/tableau-de-bord');
+    }
+  });
+
+  it('conserve les anciennes adresses par une redirection française', () => {
+    const redirects: ReadonlyArray<{ path: string; target: string }> = [
+      { path: 'login', target: 'connexion' },
+      { path: 'register', target: 'inscription' },
+    ];
+
+    for (const entry of redirects) {
+      const route = routes.find((candidate) => candidate.path === entry.path);
+      expect(route?.redirectTo, `${entry.path} doit rediriger`).toBe(entry.target);
     }
   });
 });

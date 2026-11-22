@@ -33,6 +33,7 @@ describe('Isolation des espaces collaborateur', () => {
       email: 'nora.martin@exemple.test',
       jobTitle: 'Analyste',
       department: 'Opérations',
+      role: 'EMPLOYEE',
     });
   }
 

@@ -1,5 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import {
   CvExtraction,
   DOMAIN_LABELS,
@@ -7,6 +7,9 @@ import {
   FORMAT_LABELS,
   OnboardingProfile,
   PastTraining,
+  ROLE_DESCRIPTIONS,
+  ROLE_LABELS,
+  Role,
   SENIORITY_LABELS,
   Seniority,
   TRAINING_FORMATS,
@@ -16,6 +19,32 @@ import { AuthService } from '../../core/auth/auth.service';
 import { DataService } from '../../core/data/data.service';
 import { DOMAIN_OPTIONS } from '../../core/data/mock-data';
 
+const ROLE_CAPABILITIES: Record<Exclude<Role, 'EMPLOYEE'>, string[]> = {
+  MANAGER: [
+    'Examiner et approuver les parcours de votre équipe.',
+    'Suivre uniquement les collaborateurs qui ont accepté le partage.',
+    'Consulter les résultats et les certifications de votre périmètre.',
+  ],
+  RH: [
+    'Piloter les besoins agrégés et les tendances.',
+    'Consulter les rapports simulés et les certifications agrégées.',
+    'Aucune donnée nominative individuelle n’est exposée.',
+  ],
+  ADMIN: [
+    'Superviser les agents et les flux de travail.',
+    'Consulter le journal d’audit et l’annuaire administratif.',
+    'Réinitialiser l’état de démonstration sans supprimer les comptes locaux.',
+  ],
+};
+
+/**
+ * Deuxième étape de l'inscription.
+ *
+ * Un collaborateur complète son profil professionnel, ses préférences et ses
+ * consentements. Les autres rôles disposent d'un écran de prise en main :
+ * aucun consentement de collecte ne leur est demandé, puisqu'ils ne font pas
+ * l'objet d'une collecte de traces professionnelles.
+ */
 @Component({
   selector: 'wa-onboarding',
   imports: [RouterLink],
@@ -26,10 +55,15 @@ import { DOMAIN_OPTIONS } from '../../core/data/mock-data';
 export class Onboarding {
   private readonly auth = inject(AuthService);
   private readonly data = inject(DataService);
-  private readonly router = inject(Router);
 
-  readonly mode = input<'register' | 'profile'>('profile');
-  readonly isRegister = computed(() => this.mode() === 'register');
+  readonly isEmployee = computed(() => this.auth.role() === 'EMPLOYEE');
+  readonly role = computed<Role>(() => this.auth.role() ?? 'EMPLOYEE');
+  readonly roleLabel = computed(() => ROLE_LABELS[this.role()]);
+  readonly roleDescription = computed(() => ROLE_DESCRIPTIONS[this.role()]);
+  readonly capabilities = computed<string[]>(() => {
+    const role = this.role();
+    return role === 'EMPLOYEE' ? [] : ROLE_CAPABILITIES[role];
+  });
 
   readonly domainOptions = DOMAIN_OPTIONS;
   readonly domainLabels = DOMAIN_LABELS;
@@ -56,35 +90,42 @@ export class Onboarding {
   readonly pastTrainings = signal<PastTraining[]>([]);
   readonly cv = signal<CvExtraction | undefined>(undefined);
   readonly message = signal('');
-  readonly submitted = signal(false);
   readonly error = signal('');
 
   constructor() {
-    // Une inscription commence dans un espace vierge : aucune donnée du
-    // collaborateur de démonstration ne peut être préchargée par accident.
-    if (this.router.url.startsWith('/register')) {
-      this.consentCollect.set(false);
-      this.consentShare.set(false);
+    const account = this.auth.user();
+    if (account) {
+      const parts = account.name.split(' ').filter((part) => part.length > 0);
+      this.firstName.set(parts[0] ?? '');
+      this.lastName.set(parts.slice(1).join(' '));
+      this.email.set(account.email);
+      this.department.set(account.department);
+      this.jobTitle.set(account.jobTitle);
+    }
+
+    if (!this.isEmployee()) {
       return;
     }
 
     const profile = this.data.profile();
-    this.firstName.set(profile.firstName);
-    this.lastName.set(profile.lastName);
-    this.email.set(profile.email);
-    this.department.set(profile.department);
-    this.jobTitle.set(profile.jobTitle);
-    this.domain.set(profile.domain);
-    this.seniority.set(profile.seniority);
-    this.tools.set(profile.tools.join(', '));
-    this.projects.set(profile.projects.join(', '));
-    this.objectives.set(profile.objectives.join('\n'));
-    this.weeklyHours.set(profile.weeklyHours);
-    this.preferences.set([...profile.preferences]);
-    this.consentCollect.set(profile.consent.collect);
-    this.consentShare.set(profile.consent.shareWithSupervisor);
-    this.pastTrainings.set([...profile.pastTrainings]);
-    this.cv.set(profile.cv);
+    if (profile.firstName) {
+      this.firstName.set(profile.firstName);
+      this.lastName.set(profile.lastName);
+      this.email.set(profile.email);
+      this.department.set(profile.department);
+      this.jobTitle.set(profile.jobTitle);
+      this.domain.set(profile.domain);
+      this.seniority.set(profile.seniority);
+      this.tools.set(profile.tools.join(', '));
+      this.projects.set(profile.projects.join(', '));
+      this.objectives.set(profile.objectives.join('\n'));
+      this.weeklyHours.set(profile.weeklyHours);
+      this.preferences.set([...profile.preferences]);
+      this.consentCollect.set(profile.consent.collect);
+      this.consentShare.set(profile.consent.shareWithSupervisor);
+      this.pastTrainings.set([...profile.pastTrainings]);
+      this.cv.set(profile.cv);
+    }
   }
 
   toggleFormat(format: TrainingFormat): void {
@@ -146,6 +187,9 @@ export class Onboarding {
   submit(event: Event): void {
     event.preventDefault();
     this.error.set('');
+    if (!this.isEmployee()) {
+      return;
+    }
     if (!this.firstName().trim() || !this.lastName().trim() || !this.email().trim()) {
       this.error.set('Nom, prénom et adresse professionnelle sont obligatoires.');
       return;
@@ -161,34 +205,12 @@ export class Onboarding {
       return;
     }
 
-    let userId = this.data.profile().userId;
-    let employeeId = this.data.profile().employeeId;
-    if (this.isRegister()) {
-      try {
-        const account = this.auth.register({
-          firstName: this.firstName(),
-          lastName: this.lastName(),
-          email: this.email(),
-          jobTitle: this.jobTitle(),
-          department: this.department() || 'Non renseigné',
-        });
-        userId = account.id;
-        // Un nouvel employé reçoit son propre identifiant métier : ses
-        // notifications et ses preuves ne doivent jamais être confondues
-        // avec celles d'un autre collaborateur.
-        employeeId = account.employeeId ?? `emp-${account.id}`;
-      } catch (error) {
-        this.error.set(
-          error instanceof Error ? error.message : 'La création du compte a échoué.',
-        );
-        return;
-      }
-    }
-
+    const account = this.auth.user();
+    const current = this.data.profile();
     const profile: OnboardingProfile = {
-      ...this.data.profile(),
-      userId,
-      employeeId,
+      ...current,
+      userId: account?.id ?? current.userId,
+      employeeId: account?.employeeId ?? current.employeeId,
       firstName: this.firstName().trim(),
       lastName: this.lastName().trim(),
       email: this.email().trim(),
@@ -216,14 +238,7 @@ export class Onboarding {
 
     this.data.saveProfile(profile);
     const send = this.data.profileService.submitToAi();
-    this.message.set(send.summary);
     this.data.collectionService.runInitialCollection(profile);
-    this.submitted.set(true);
-
-    if (this.isRegister()) {
-      void this.router.navigate(['/app/tableau-de-bord']);
-      return;
-    }
     this.message.set(
       `Profil enregistré et transmis. ${send.summary} La collecte continue et recalculera vos écarts.`,
     );

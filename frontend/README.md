@@ -59,30 +59,38 @@ npm run build
 
 ## 2. Comptes et espaces
 
-La page de connexion propose quatre comptes de démonstration, sans mot de
-passe. Tous les rôles rejoignent le tableau de bord dispatcher par rôle.
+La page de connexion (`/connexion`) propose quatre comptes de démonstration,
+sans mot de passe. Tous les rôles rejoignent le tableau de bord dispatcher par
+rôle.
+
+La page d'inscription (`/inscription`) crée un compte local en deux étapes :
+identité et rôle, puis complément du profil. Les quatre rôles sont
+auto-inscriptibles en démonstration ; le rôle accordé est stocké localement et
+devra être revalidé par le serveur lors du raccordement du backend.
 
 | Rôle | Compte | Périmètre |
 | --- | --- | --- |
-| Employé | Soufiane Mechta — Développeur backend | Son profil, ses écarts, ses formations, ses évaluations et ses certificats |
+| Employé | Soufiane Mechta — Développeur serveur | Son profil, ses écarts, ses formations, ses évaluations et ses certificats |
 | Superviseur | Ahmed El Fellah — Responsable ingénierie | Validation des parcours et suivi consenting de son équipe |
 | Ressources humaines | Kawtar Souiyah — Responsable développement RH | Agrégats, besoins, tendances, rapports et certifications agrégées |
 | Administrateur | Yassine Berrada — Administrateur plateforme | Paramètres, agents, journal d'audit, annuaire et réinitialisation globale |
 
-Des comptes employés peuvent aussi être créés depuis l'application. Ils restent
-disponibles sur le navigateur utilisé.
+Des comptes peuvent aussi être créés depuis la page d'inscription. Ils restent
+disponibles sur le navigateur utilisé, avec le rôle choisi lors de la création.
 
-Trois clés `localStorage` sont employées :
+Quatre clés `localStorage` sont employées :
 
 | Clé | Contenu |
 | --- | --- |
 | `workadapt.session` | Session et rôle courants |
 | `workadapt.accounts` | Comptes créés localement |
+| `workadapt.account-roles` | Rôles accordés à l'inscription, recoupés à la restauration |
 | `workadapt.demo-state.v1` | État de démonstration versionné |
 
-Les gardes `authGuard` et `roleGuard` contrôlent les routes. Dans cette
-démonstration, ce contrôle est côté client et ne remplace pas une autorisation
-serveur future.
+Les gardes `authGuard`, `roleGuard` et `publicOnlyGuard` contrôlent les routes.
+Les adresses `/login` et `/register` sont conservées comme redirections vers
+`/connexion` et `/inscription`. Dans cette démonstration, ce contrôle est côté
+client et ne remplace pas une autorisation serveur future.
 
 ---
 
@@ -358,7 +366,7 @@ précision d'identification des compétences, pertinence des écarts, pertinence
 des recommandations, temps de génération d'un parcours, taux d'approbation,
 taux de complétion, taux de réussite aux évaluations, amélioration des
 compétences, réduction des écarts, taux de boucles terminées, taux de
-réussite des workflows et temps de réponse API.
+réussite des flux de travail et temps de réponse API.
 
 Les exports RH CSV/PDF sont **simulés** : l'interface ne fabrique aucun
 fichier. Ils sont explicitement étiquetés comme tels.

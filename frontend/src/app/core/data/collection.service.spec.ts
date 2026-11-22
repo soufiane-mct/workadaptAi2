@@ -113,6 +113,7 @@ describe('CollectionService — collecte permanente et réinjection', () => {
       email: 'nora.collection@exemple.test',
       jobTitle: 'Analyste',
       department: 'Opérations',
+      role: 'EMPLOYEE',
     });
 
     expect(collection.events()).toEqual([]);

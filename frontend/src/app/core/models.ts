@@ -24,6 +24,14 @@ export const ROLE_LABELS: Record<Role, string> = {
   ADMIN: 'Administrateur',
 };
 
+/** Description courte de l'espace ouvert par chaque rôle. */
+export const ROLE_DESCRIPTIONS: Record<Role, string> = {
+  EMPLOYEE: 'Suivre ses écarts, sa formation et ses certificats.',
+  MANAGER: 'Valider les parcours et suivre son équipe consentante.',
+  RH: 'Piloter les besoins et les indicateurs agrégés.',
+  ADMIN: 'Superviser la plateforme, les agents et l’audit.',
+};
+
 export interface User {
   id: string;
   name: string;

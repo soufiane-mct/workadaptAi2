@@ -1,17 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Role, ROLE_LABELS } from '../../core/models';
+import { Role, ROLE_DESCRIPTIONS, ROLE_LABELS } from '../../core/models';
 import { AuthService } from '../../core/auth/auth.service';
 import { DEMO_ACCOUNTS } from '../../core/data/mock-data';
 
 const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'];
-
-const DESCRIPTIONS: Record<Role, string> = {
-  EMPLOYEE: 'Suivre ses écarts, sa formation et ses certificats.',
-  MANAGER: 'Valider les parcours et suivre son équipe.',
-  RH: 'Piloter les besoins et les indicateurs agrégés.',
-  ADMIN: 'Superviser la plateforme et les agents IA.',
-};
 
 @Component({
   selector: 'wa-login',
@@ -27,7 +20,7 @@ export class Login {
 
   readonly roles = ROLES;
   readonly labels = ROLE_LABELS;
-  readonly descriptions = DESCRIPTIONS;
+  readonly descriptions = ROLE_DESCRIPTIONS;
   readonly selected = signal<Role>('EMPLOYEE');
   readonly selectedAccount = computed(() =>
     DEMO_ACCOUNTS.find((account) => account.role === this.selected()),

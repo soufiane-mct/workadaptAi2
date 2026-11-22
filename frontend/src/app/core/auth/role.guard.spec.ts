@@ -42,7 +42,7 @@ describe('Gardes de route', () => {
     it('redirige vers la connexion en conservant l’URL demandée', () => {
       const result = TestBed.runInInjectionContext(() => authGuard(route, state));
 
-      expect(redirectTo(result)).toBe('/login?redirect=%2Fapp%2Fvalidations');
+      expect(redirectTo(result)).toBe('/connexion?redirect=%2Fapp%2Fvalidations');
     });
   });
 
@@ -52,7 +52,7 @@ describe('Gardes de route', () => {
         roleGuard(['MANAGER'])(route, state),
       );
 
-      expect(redirectTo(result)).toBe('/login');
+      expect(redirectTo(result)).toBe('/connexion');
     });
 
     it('refuse un rôle non autorisé via la page d’accès refusé', () => {

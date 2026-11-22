@@ -11,7 +11,7 @@ export const roleGuard =
     const router = inject(Router);
 
     if (!auth.isAuthenticated()) {
-      return router.createUrlTree(['/login']);
+      return router.createUrlTree(['/connexion']);
     }
 
     if (auth.hasRole(...allowed)) {

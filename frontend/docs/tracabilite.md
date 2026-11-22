@@ -55,6 +55,11 @@ vérité.
 | M-02 | Exports RH simulés et étiquetés | `features/hr/hr-reports.ts` | Smoke de recette RH | Aucun fichier réel produit ; action annoncée comme simulée |
 | M-03 | Certificat interne honestement libellé | `features/employee/certificate-detail.ts` | Smoke d'impression navigateur | Mention « aucune valeur réglementaire » et impression native |
 | M-04 | Aucun backend frontend choisi | Absence de client HTTP métier et documentation | Documentation du README et du guide | Aucune route ou pile backend annoncée comme implémentée |
+| A-01 | Page d'inscription dédiée et distincte de l'onboarding | `features/auth/register.*`, `app.routes.ts` | `features/auth/register.spec.ts`, `app.routes.spec.ts` | Le formulaire d'inscription est proposé sur `/inscription` |
+| A-02 | Inscription connectée aux quatre rôles | `AuthService.register`, `RegistrationInput.role`, `ROLE_DESCRIPTIONS` | `features/auth/register.spec.ts` — quatre rôles ; `auth.service.spec.ts` — rôle conservé | Le rôle choisi ouvre l'espace correspondant |
+| A-03 | Aucun mot de passe en mode démonstration | `features/auth/register.html`, `AuthService` | `features/auth/register.spec.ts` — aucun champ mot de passe | La notice de démonstration est affichée |
+| A-04 | Rôle local non validé serveur, sans usurpation triviale | `workadapt.account-roles`, `AuthService.restoreGrants` | `auth.service.spec.ts` — registre modifié, compte altéré, compte historique | Un rôle modifié dans le stockage ne suffit pas |
+| A-05 | URLs françaises et pages publiques réservées aux visiteurs | `app.routes.ts`, `public-only.guard.ts` | `app.routes.spec.ts` — `/connexion`, `/inscription`, redirections | `/login` et `/register` redirigent vers les adresses françaises |
 
 ## Règles de correction
 

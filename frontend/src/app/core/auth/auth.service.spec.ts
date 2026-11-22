@@ -5,6 +5,7 @@ import { Role } from '../models';
 
 const STORAGE_KEY = 'workadapt.session';
 const ACCOUNTS_KEY = 'workadapt.accounts';
+const GRANTS_KEY = 'workadapt.account-roles';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -77,6 +78,7 @@ describe('AuthService', () => {
       email: 'nora.martin@exemple.test',
       jobTitle: 'Analyste',
       department: 'Opérations',
+      role: 'EMPLOYEE',
     });
 
     expect(() =>
@@ -86,6 +88,7 @@ describe('AuthService', () => {
         email: ' NORA.MARTIN@EXEMPLE.TEST ',
         jobTitle: 'Chargée de mission',
         department: 'Opérations',
+        role: 'EMPLOYEE',
       }),
     ).toThrowError('Un compte utilise déjà cette adresse professionnelle.');
   });
@@ -97,6 +100,7 @@ describe('AuthService', () => {
       email: 'nora.martin@exemple.test',
       jobTitle: 'Analyste',
       department: 'Opérations',
+      role: 'EMPLOYEE',
     });
 
     TestBed.resetTestingModule();
@@ -105,6 +109,109 @@ describe('AuthService', () => {
 
     expect(restored.registeredAccounts().map((account) => account.id)).toContain(registered.id);
     expect(restored.loginById(registered.id)?.employeeId).toBe(registered.employeeId);
+  });
+
+  it('conserve le rôle choisi à l’inscription', () => {
+    for (const role of ['MANAGER', 'RH', 'ADMIN'] as Role[]) {
+      const registered = service.register({
+        firstName: 'Camille',
+        lastName: role,
+        email: `camille.${role.toLowerCase()}@exemple.test`,
+        jobTitle: 'Responsable',
+        department: 'Direction',
+        role,
+      });
+
+      expect(registered.role).toBe(role);
+      expect(service.role()).toBe(role);
+      expect(registered.employeeId).toBe(`emp-${registered.id}`);
+    }
+  });
+
+  it('refuse un rôle d’inscription inconnu', () => {
+    expect(() =>
+      service.register({
+        firstName: 'Nora',
+        lastName: 'Martin',
+        email: 'nora.martin@exemple.test',
+        jobTitle: 'Analyste',
+        department: 'Opérations',
+        role: 'SUPER_ADMIN' as Role,
+      }),
+    ).toThrowError('Rôle inconnu : la création du compte est refusée.');
+  });
+
+  it('ignore un rôle modifié dans le stockage des comptes sans registre correspondant', () => {
+    const registered = service.register({
+      firstName: 'Nora',
+      lastName: 'Martin',
+      email: 'nora.martin@exemple.test',
+      jobTitle: 'Analyste',
+      department: 'Opérations',
+      role: 'EMPLOYEE',
+    });
+
+    const accounts = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) ?? '[]') as unknown[];
+    localStorage.setItem(
+      ACCOUNTS_KEY,
+      JSON.stringify(
+        accounts.map((account) =>
+          (account as { id: string }).id === registered.id
+            ? { ...(account as object), role: 'ADMIN' }
+            : account,
+        ),
+      ),
+    );
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({});
+    const restored = TestBed.inject(AuthService);
+
+    expect(restored.registeredAccounts()).toEqual([]);
+    expect(restored.isAuthenticated()).toBe(false);
+  });
+
+  it('ignore un rôle accordé modifié dans le registre', () => {
+    const registered = service.register({
+      firstName: 'Nora',
+      lastName: 'Martin',
+      email: 'nora.martin@exemple.test',
+      jobTitle: 'Analyste',
+      department: 'Opérations',
+      role: 'EMPLOYEE',
+    });
+
+    localStorage.setItem(
+      GRANTS_KEY,
+      JSON.stringify({ [registered.id]: { role: 'ADMIN', employeeId: registered.employeeId } }),
+    );
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({});
+    const restored = TestBed.inject(AuthService);
+
+    expect(restored.registeredAccounts()).toEqual([]);
+  });
+
+  it('accepte un compte historique sans registre seulement comme employé', () => {
+    const legacy = {
+      id: 'usr-reg-legacy',
+      name: 'Compte Historique',
+      email: 'historique@exemple.test',
+      role: 'EMPLOYEE',
+      jobTitle: 'Analyste',
+      department: 'Opérations',
+      initials: 'CH',
+      employeeId: 'emp-usr-reg-legacy',
+    };
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify([legacy]));
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({});
+    const restored = TestBed.inject(AuthService);
+
+    expect(restored.registeredAccounts().map((account) => account.id)).toEqual([legacy.id]);
+    expect(restored.loginById(legacy.id)?.role).toBe('EMPLOYEE');
   });
 
   it('rejette un compte local altéré pour usurper un rôle ou un espace collaborateur', () => {

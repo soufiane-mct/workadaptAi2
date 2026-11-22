@@ -67,14 +67,14 @@
     @if (registeredAccounts().length > 0) {
       <section class="registered" aria-labelledby="registered-title">
         <h3 id="registered-title">Comptes créés sur cet appareil</h3>
-        <p>Ces comptes conservent leur espace de démonstration personnel.</p>
+        <p>Ces comptes conservent leur espace de démonstration personnel et leur rôle.</p>
         <div class="registered__list">
           @for (account of registeredAccounts(); track account.id) {
             <button type="button" (click)="openRegisteredAccount(account.id)">
               <span class="material-symbols-outlined">person</span>
               <span>
                 <strong>{{ account.name }}</strong>
-                <small>{{ account.email }}</small>
+                <small>{{ account.email }} · {{ labels[account.role] }}</small>
               </span>
               <span class="material-symbols-outlined">arrow_forward</span>
             </button>
@@ -84,8 +84,8 @@
     }
 
     <p class="panel__foot">
-      Nouveau collaborateur ?
-      <a routerLink="/register">Créer un profil et lancer le diagnostic</a>
+      Pas encore de compte ?
+      <a routerLink="/inscription">Créer un compte</a>
     </p>
   </section>
 </div>

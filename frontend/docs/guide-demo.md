@@ -11,7 +11,9 @@ npm ci
 npm start
 ```
 
-Ouvrir `http://localhost:4200`. La connexion ne demande aucun mot de passe.
+Ouvrir `http://localhost:4200`. La connexion (`/connexion`) ne demande aucun mot
+passe. L'inscription se fait sur `/inscription` ; les anciennes adresses
+`/login` et `/register` redirigent automatiquement.
 
 | Rôle | Compte proposé |
 | --- | --- |
@@ -23,6 +25,24 @@ Ouvrir `http://localhost:4200`. La connexion ne demande aucun mot de passe.
 Pour une démonstration vierge, l'administrateur peut utiliser **Rétablir les
 données**. La confirmation est demandée ; les comptes et la session restent
 disponibles.
+
+---
+
+## Inscription en deux étapes
+
+1. Ouvrir `/inscription` depuis le lien **Créer un compte** de la connexion.
+2. Renseigner prénom, nom, adresse professionnelle, département et poste.
+3. Choisir l'un des quatre rôles ; sa description rappelle l'espace ouvert.
+4. Accepter les conditions de la démonstration puis créer le compte.
+5. Étape suivante :
+   - **Employé** : compléter le profil, les préférences et les consentements ;
+   - **Superviseur, RH, Administrateur** : lire l'écran de prise en main puis
+     ouvrir l'espace.
+
+Aucun mot de passe n'est demandé ni conservé. Le rôle est enregistré localement
+dans `workadapt.account-roles`, sans validation serveur : l'interface l'indique
+explicitement. Un rôle modifié directement dans le stockage est rejeté, et un
+compte créé avant l'arrivée de ce registre reste un compte employé.
 
 ---
 

@@ -20,6 +20,11 @@ Elle distingue trois notions :
 
 Les identifiants ci-dessus n'apparaissent pas bruts dans l'interface.
 
+L'inscription (`/inscription`) permet de choisir l'un des quatre rôles en mode
+démonstration. Le rôle accordé est conservé localement dans
+`workadapt.account-roles` et recoupé avec le compte à chaque restauration ; il
+ne vaut pas validation serveur et devra être revérifié par le backend.
+
 ## Accès aux routes
 
 | Route | Employé | Superviseur | RH | Administrateur |
@@ -27,7 +32,7 @@ Les identifiants ci-dessus n'apparaissent pas bruts dans l'interface.
 | `/app/tableau-de-bord` | ✔ | ✔ | ✔ | ✔ |
 | `/app/notifications` | ✔ | ✔ | ✔ | ✔ |
 | `/app/confidentialite` | ✔ | ✔ | ✔ | ✔ |
-| `/app/onboarding` | ✔ | — | — | — |
+| `/app/onboarding` | ✔ | ✔ | ✔ | ✔ |
 | `/app/collecte` | ✔ | — | — | — |
 | `/app/ecarts` | ✔ | — | — | — |
 | `/app/ecarts/:gapId` | ✔ | — | — | — |
@@ -54,7 +59,10 @@ Les identifiants ci-dessus n'apparaissent pas bruts dans l'interface.
 | `/app/rh/utilisateurs` | — | — | — | ✔ |
 | `/app/admin` | — | — | — | ✔ |
 
-Une route interdite redirige vers `/app/acces-refuse`.
+Une route interdite redirige vers `/app/acces-refuse`. Les pages publiques
+`/connexion` et `/inscription` sont réservées aux visiteurs : un utilisateur
+connecté est renvoyé vers `/app/tableau-de-bord`. Les adresses `/login` et
+`/register` redirigent vers leurs équivalents français.
 
 ## Propriété des ressources
 

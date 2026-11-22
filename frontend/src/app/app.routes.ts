@@ -1,20 +1,25 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './core/auth/auth.guard';
+import { publicOnlyGuard } from './core/auth/public-only.guard';
 import { roleGuard } from './core/auth/role.guard';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'app' },
   {
-    path: 'login',
+    path: 'connexion',
+    canActivate: [publicOnlyGuard],
     title: 'Connexion — WorkAdapt AI',
     loadComponent: () => import('./features/auth/login').then((m) => m.Login),
   },
   {
-    path: 'register',
-    title: 'Créer un profil — WorkAdapt AI',
-    data: { mode: 'register' },
-    loadComponent: () => import('./features/employee/onboarding').then((m) => m.Onboarding),
+    path: 'inscription',
+    canActivate: [publicOnlyGuard],
+    title: 'Créer un compte — WorkAdapt AI',
+    loadComponent: () => import('./features/auth/register').then((m) => m.Register),
   },
+  // Anciennes adresses conservées pour les liens déjà partagés.
+  { path: 'login', pathMatch: 'full', redirectTo: 'connexion' },
+  { path: 'register', pathMatch: 'full', redirectTo: 'inscription' },
   {
     path: 'app',
     canActivate: [authGuard],
@@ -35,7 +40,7 @@ export const routes: Routes = [
       },
       {
         path: 'onboarding',
-        canActivate: [roleGuard(['EMPLOYEE'])],
+        canActivate: [roleGuard(['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'])],
         title: 'Profil professionnel — WorkAdapt AI',
         loadComponent: () =>
           import('./features/employee/onboarding').then((m) => m.Onboarding),

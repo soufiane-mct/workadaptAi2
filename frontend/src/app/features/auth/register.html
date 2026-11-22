@@ -1,0 +1,203 @@
+<div class="auth">
+  <section class="auth__intro">
+    <div class="intro__badge">
+      <span class="material-symbols-outlined">hub</span>
+      <span>WorkAdapt AI</span>
+    </div>
+    <h1>Un espace pour chaque rôle, un même socle de preuves.</h1>
+    <p>
+      Créez votre compte local et découvrez l’espace correspondant. Chaque rôle ne voit
+      que ce qui le concerne : aucun accès n’est élargi par simple changement de page.
+    </p>
+    <ul class="intro__list">
+      <li>
+        <span class="material-symbols-outlined">person</span>
+        Collaborateur : écarts, formations, évaluations et certificats.
+      </li>
+      <li>
+        <span class="material-symbols-outlined">fact_check</span>
+        Superviseur : validation des parcours et équipe consentante.
+      </li>
+      <li>
+        <span class="material-symbols-outlined">groups</span>
+        Ressources humaines : besoins et indicateurs agrégés, sans nom.
+      </li>
+      <li>
+        <span class="material-symbols-outlined">shield_person</span>
+        Administrateur : agents, journal d’audit et annuaire.
+      </li>
+    </ul>
+    <p class="intro__note">
+      Démonstration locale : aucun mot de passe n’est demandé, aucun serveur n’est connecté.
+    </p>
+  </section>
+
+  <section class="auth__panel">
+    <header class="panel__head">
+      <h2>Créer un compte</h2>
+      <p>
+        Le compte reste sur cet appareil. Le rôle choisi ouvre immédiatement son espace de
+        démonstration ; l’étape suivante complète le profil professionnel.
+      </p>
+    </header>
+
+    <form (submit)="submit($event)" novalidate>
+      <div class="register-grid">
+        <label class="wa-field">
+          <span class="wa-field__label">Prénom *</span>
+          <input
+            id="reg-firstName"
+            class="wa-input"
+            autocomplete="given-name"
+            [value]="firstName()"
+            (input)="firstName.set($any($event.target).value)"
+            [attr.aria-invalid]="errorFor('firstName') ? 'true' : null"
+            [attr.aria-describedby]="errorFor('firstName') ? 'reg-firstName-error' : null"
+          />
+          @if (errorFor('firstName')) {
+            <small id="reg-firstName-error" class="field-error">{{ errorFor('firstName') }}</small>
+          }
+        </label>
+
+        <label class="wa-field">
+          <span class="wa-field__label">Nom *</span>
+          <input
+            id="reg-lastName"
+            class="wa-input"
+            autocomplete="family-name"
+            [value]="lastName()"
+            (input)="lastName.set($any($event.target).value)"
+            [attr.aria-invalid]="errorFor('lastName') ? 'true' : null"
+            [attr.aria-describedby]="errorFor('lastName') ? 'reg-lastName-error' : null"
+          />
+          @if (errorFor('lastName')) {
+            <small id="reg-lastName-error" class="field-error">{{ errorFor('lastName') }}</small>
+          }
+        </label>
+
+        <label class="wa-field register-grid__wide">
+          <span class="wa-field__label">Adresse professionnelle *</span>
+          <input
+            id="reg-email"
+            class="wa-input"
+            type="email"
+            autocomplete="email"
+            [value]="email()"
+            (input)="email.set($any($event.target).value)"
+            [attr.aria-invalid]="errorFor('email') ? 'true' : null"
+            [attr.aria-describedby]="errorFor('email') ? 'reg-email-error' : null"
+          />
+          @if (errorFor('email')) {
+            <small id="reg-email-error" class="field-error">{{ errorFor('email') }}</small>
+          }
+        </label>
+
+        <label class="wa-field">
+          <span class="wa-field__label">Département</span>
+          <input
+            id="reg-department"
+            class="wa-input"
+            autocomplete="organization"
+            [value]="department()"
+            (input)="department.set($any($event.target).value)"
+          />
+        </label>
+
+        <label class="wa-field">
+          <span class="wa-field__label">Poste occupé *</span>
+          <input
+            id="reg-jobTitle"
+            class="wa-input"
+            autocomplete="organization-title"
+            placeholder="Ex. Développeur serveur"
+            [value]="jobTitle()"
+            (input)="jobTitle.set($any($event.target).value)"
+            [attr.aria-invalid]="errorFor('jobTitle') ? 'true' : null"
+            [attr.aria-describedby]="errorFor('jobTitle') ? 'reg-jobTitle-error' : null"
+          />
+          @if (errorFor('jobTitle')) {
+            <small id="reg-jobTitle-error" class="field-error">{{ errorFor('jobTitle') }}</small>
+          }
+        </label>
+      </div>
+
+      <fieldset class="role-field">
+        <legend>Votre rôle</legend>
+        <div class="roles" role="radiogroup" aria-label="Rôle du compte">
+          @for (option of roles; track option) {
+            <button
+              type="button"
+              class="role"
+              [class.role--selected]="selectedRole() === option"
+              (click)="select(option)"
+              role="radio"
+              [attr.aria-checked]="selectedRole() === option"
+            >
+              <strong>{{ labels[option] }}</strong>
+              <small>{{ descriptions[option] }}</small>
+            </button>
+          }
+        </div>
+      </fieldset>
+
+      <div class="consent-block">
+        <label class="consent-check">
+          <input
+            id="reg-accept"
+            type="checkbox"
+            [checked]="accepted()"
+            (change)="accepted.set($any($event.target).checked)"
+            [attr.aria-invalid]="errorFor('accept') ? 'true' : null"
+            [attr.aria-describedby]="errorFor('accept') ? 'reg-accept-error' : null"
+          />
+          <span>
+            <strong>J’accepte les conditions de la démonstration</strong>
+            <small>
+              Mon profil sert à produire le diagnostic. La collecte permanente demande un
+              consentement distinct à l’étape suivante.
+            </small>
+          </span>
+        </label>
+        @if (errorFor('accept')) {
+          <p id="reg-accept-error" class="field-error">{{ errorFor('accept') }}</p>
+        }
+
+        <details class="consent-details">
+          <summary>Ce que couvre ce consentement</summary>
+          <ul>
+            <li>Identité professionnelle, poste, outils déclarés et objectifs.</li>
+            <li>
+              Collecte permanente des traces professionnelles autorisées, uniquement après le
+              consentement explicite de l’étape suivante.
+            </li>
+            <li>
+              Les RH ne reçoivent que des données agrégées ; le journal d’audit et l’annuaire
+              sont réservés à l’administrateur.
+            </li>
+            <li>Le consentement est révocable à tout moment depuis le profil.</li>
+          </ul>
+        </details>
+      </div>
+
+      <p class="demo-note">
+        <span class="material-symbols-outlined">info</span>
+        Mode démonstration : le rôle choisi est enregistré localement, sans validation serveur.
+        Aucun mot de passe n’est demandé ni conservé.
+      </p>
+
+      @if (serverError()) {
+        <p class="server-error" role="alert">{{ serverError() }}</p>
+      }
+
+      <button class="submit" type="submit" [disabled]="busy()">
+        <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'person_add' }}</span>
+        {{ busy() ? 'Création du compte…' : 'Créer mon compte' }}
+      </button>
+    </form>
+
+    <p class="panel__foot">
+      Déjà un compte ?
+      <a routerLink="/connexion">Se connecter</a>
+    </p>
+  </section>
+</div>
