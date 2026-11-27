@@ -38,4 +38,10 @@ if (Test-Path $pgAdmin) {
     Write-Output 'Ouvre pgAdmin depuis le menu Démarrer, puis ajoute la connexion ci-dessus.'
 }
 
+Write-Output ''
+Write-Output 'Dans pgAdmin : double-clique sur le serveur « WorkAdapt ».'
+Write-Output 'Si ce serveur n''apparaît pas dans l''arborescence, ajoute-le via'
+Write-Output 'Add New Server (icône 🔌) avec les valeurs ci-dessus : pgAdmin crée'
+Write-Output 'l''entrée avec les bons paramètres de connexion.'
+Write-Output ''
 Write-Output "Dossier du backend : $backendRoot"
