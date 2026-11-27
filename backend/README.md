@@ -25,6 +25,7 @@ cd backend
 .\scripts\start-db.ps1          # démarre l'instance (port 5433)
 .\scripts\stop-db.ps1           # l'arrête
 .\scripts\psql.ps1              # client SQL interactif
+.\scripts\open-pgadmin.ps1      # démarre la base et ouvre pgAdmin 4
 ```
 
 | Élément | Valeur |
@@ -34,6 +35,19 @@ cd backend
 | Utilisateur | `workadapt` / `workadapt_dev` |
 | Données | `%LOCALAPPDATA%\workadapt\pgdata` |
 | Journal serveur | `%LOCALAPPDATA%\workadapt\pgdata\server.log` |
+
+### Carte de connexion (pgAdmin, DBeaver, TablePlus…)
+
+| Champ | Valeur |
+| --- | --- |
+| Host | `localhost` (ou `127.0.0.1`) |
+| Port | **5433** |
+| Database | `workadapt` (ou `workadapt_test`) |
+| Username | `workadapt` |
+| Password | `workadapt_dev` |
+
+L'instance n'écoute que sur la boucle locale : `listen_addresses =
+'127.0.0.1,::1'` est explicitement fixé dans `postgresql.conf`.
 
 `DATABASE_URL` et `TEST_DATABASE_URL` sont lus depuis l'environnement (voir
 `.env.example`). Les migrations sont versionnées dans `migrations/versions/` ;
