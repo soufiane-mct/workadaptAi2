@@ -12,6 +12,7 @@ import {
   TrainingFormat,
 } from '../../core/models';
 import { DataService } from '../../core/data/data.service';
+import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
 import { SkillBar } from '../../shared/ui/skill-bar';
 
 @Component({
@@ -198,9 +199,9 @@ import { SkillBar } from '../../shared/ui/skill-bar';
           </section>
 
           <div class="toolbar">
-            <button class="btn btn--primary" type="button" (click)="save()">
-              <span class="material-symbols-outlined">save</span>
-              Enregistrer le profil
+            <button class="btn btn--primary" type="button" [disabled]="busy()" (click)="save()">
+              <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'save' }}</span>
+              {{ busy() ? 'Enregistrement…' : 'Enregistrer le profil' }}
             </button>
             <button class="btn" type="button" (click)="reset()">
               <span class="material-symbols-outlined">undo</span>
@@ -282,9 +283,9 @@ import { SkillBar } from '../../shared/ui/skill-bar';
               Le profil est envoyé au Agent d’analyse des compétences à chaque enregistrement. La
               réponse dépend du consentement.
             </p>
-            <button class="btn" type="button" (click)="sendToAi()">
-              <span class="material-symbols-outlined">send</span>
-              Envoyer le profil à l’IA
+            <button class="btn" type="button" [disabled]="busy()" (click)="sendToAi()">
+              <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'send' }}</span>
+              {{ busy() ? 'Transmission…' : 'Envoyer le profil à l’IA' }}
             </button>
           </section>
         </div>
@@ -365,6 +366,7 @@ import { SkillBar } from '../../shared/ui/skill-bar';
 })
 export class ProfilePage {
   private readonly data = inject(DataService);
+  private readonly api = inject(WorkAdaptApi);
 
   readonly profile = this.data.profile;
   readonly skills = this.data.skills;
@@ -399,6 +401,7 @@ export class ProfilePage {
 
   readonly message = signal('');
   readonly saved = signal(true);
+  readonly busy = signal(false);
 
   toList(value: string): string[] {
     return value
@@ -432,7 +435,7 @@ export class ProfilePage {
     this.newTrainingProvider.set('');
   }
 
-  save(): void {
+  async save(): Promise<void> {
     if (!this.firstName().trim() || !this.lastName().trim() || !this.email().trim()) {
       this.saved.set(false);
       this.message.set('Prénom, nom et e-mail sont obligatoires.');
@@ -443,6 +446,9 @@ export class ProfilePage {
       this.message.set(
         'Le consentement de collecte est requis : sans lui, le diagnostic ne peut pas fonctionner.',
       );
+      return;
+    }
+    if (this.busy()) {
       return;
     }
     const current = this.profile();
@@ -468,14 +474,23 @@ export class ProfilePage {
         at: current.consent.at,
       },
     };
-    this.data.saveProfile(profile);
-    const send = this.data.profileService.submitToAi();
-    this.saved.set(send.accepted);
-    this.message.set(
-      send.accepted
-        ? 'Profil enregistré et transmis au Agent d’analyse des compétences. Le diagnostic sera recalculé.'
-        : send.summary,
-    );
+
+    this.busy.set(true);
+    try {
+      this.data.saveProfile(profile);
+      const send = await this.api.submitProfile(profile);
+      this.saved.set(send.accepted);
+      this.message.set(
+        send.accepted
+          ? 'Profil enregistré et transmis au Agent d’analyse des compétences. Le diagnostic sera recalculé.'
+          : send.summary,
+      );
+    } catch (error) {
+      this.saved.set(false);
+      this.message.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   reset(): void {
@@ -523,10 +538,21 @@ export class ProfilePage {
     this.saved.set(true);
   }
 
-  sendToAi(): void {
-    const result = this.data.profileService.submitToAi();
-    this.saved.set(result.accepted);
-    this.message.set(result.summary);
+  async sendToAi(): Promise<void> {
+    if (this.busy()) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      const result = await this.api.submitProfile(this.profile());
+      this.saved.set(result.accepted);
+      this.message.set(result.summary);
+    } catch (error) {
+      this.saved.set(false);
+      this.message.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   iconFor(format: TrainingFormat): string {

@@ -22,11 +22,12 @@ branché à l'application et ne constitue pas le backend du produit.
 6. [Certification et reprise](#6-certification-et-reprise)
 7. [Rôles, propriété et consentement](#7-rôles-propriété-et-consentement)
 8. [Collecte permanente](#8-collecte-permanente)
-9. [Persistance et réinitialisation](#9-persistance-et-réinitialisation)
-10. [Architecture](#10-architecture)
-11. [Qualité et build](#11-qualité-et-build)
-12. [Limites de la démonstration](#12-limites-de-la-démonstration)
-13. [Documentation](#13-documentation)
+9. [Seam API et environnements](#9-seam-api-et-environnements)
+10. [Persistance et réinitialisation](#10-persistance-et-réinitialisation)
+11. [Architecture](#11-architecture)
+12. [Qualité, CI et packaging](#12-qualité-ci-et-packaging)
+13. [Limites de la démonstration](#13-limites-de-la-démonstration)
+14. [Documentation](#14-documentation)
 
 ---
 
@@ -45,13 +46,19 @@ L'application est ensuite disponible sur `http://localhost:4200`.
 Commandes de validation :
 
 ```powershell
-npx tsc -p tsconfig.app.json --noEmit
-npm test -- --watch=false
-npm run build
+npm run lint          # ESLint + angular-eslint
+npm run test:ci       # suite Vitest, une seule passe
+npm run build         # build de production
+npm run e2e           # recette navigateur (nécessite un build préalable)
+npm run verify        # lint + tests + build + e2e
 ```
 
 - le build de production est généré dans `frontend/dist/frontend` ;
 - les tests utilisent Vitest via le builder Angular ;
+- la recette e2e démarre un serveur statique local et pilote Chrome sans
+  interface ; elle réutilise `dist/frontend/browser` et échoue si le build n'a
+  pas été exécuté ;
+- `CHROME_BIN` permet d'indiquer un Chrome installé hors des chemins usuels ;
 - les budgets de styles de composants sont 14 kB (avertissement) et 20 kB
   (erreur).
 
@@ -114,8 +121,8 @@ Le parcours principal démontré est le suivant :
    partage ; les RH restent sur des agrégats ; l'administrateur administre le
    système.
 
-Les fin de formation et les résultats d'évaluation sont réinjectés comme
-événements de collecte. Les notification, preuves, décisions, évaluations et
+Les fins de formation et les résultats d'évaluation sont réinjectés comme
+événements de collecte. Les notifications, preuves, décisions, évaluations et
 certificats restent rattachés à leur collaborateur.
 
 ---
@@ -153,7 +160,7 @@ son propre document, son mode de passation et sa correction.
 | Test de connaissances | Examen écrit, choix multiples, questions ouvertes et techniques | Score par section et analyse des erreurs |
 | Épreuve technique | Tâches vérifiables dans un environnement simulé | Critères observés, note d'exécution et journal |
 | Analyse de cas | Diagnostic, hypothèses, décisions et justification | Raisonnement évalué par grille |
-| Dossier professionnel | Livrable complet et entretien de vérification | Conformité du dossier et defense des choix |
+| Dossier professionnel | Livrable complet et entretien de vérification | Conformité du dossier et défense des choix |
 | Soutenance professionnelle | Questions de fond, relances, contre-exemples et situations | Grille d'entretien |
 
 Les documents sont construits dans
@@ -265,7 +272,51 @@ simulé par, ni connecté à, ce frontend dans la démonstration actuelle.
 
 ---
 
-## 9. Persistance et réinitialisation
+## 9. Seam API et environnements
+
+Les actions destinées au futur backend passent par un port unique,
+`WorkAdaptApi` (`src/app/core/api/api.contract.ts`). Les écrans, les services
+métier et les tests ne connaissent que ce port :
+
+| Élément | Rôle |
+| --- | --- |
+| `WorkAdaptApi` | Contrat asynchrone : envoi du profil, collecte initiale, collecte quotidienne, reprise |
+| `DemoWorkAdaptApi` | Adaptateur par défaut ; exécute les mêmes règles dans le navigateur |
+| `HttpWorkAdaptApi` | Adaptateur REST du futur backend |
+| `provideWorkAdaptApi()` | Choisit l'adaptateur selon `environment.apiMode` et ne fournit `HttpClient` qu'en mode serveur |
+| `ApiError` / `apiErrorMessage` | Normalisent les erreurs : seul un message français est affiché, jamais un code HTTP |
+
+Le contrat HTTP minimal est volontairement stable :
+
+| Méthode et route | Corps | Réponse |
+| --- | --- | --- |
+| `POST /ai/profile` | Profil d'onboarding | `{ accepted, summary }` |
+| `POST /collection/initial` | Profil d'onboarding | Cycle de collecte |
+| `POST /collection/run` | `{ simulateFailure? }` | Cycle de collecte |
+| `POST /collection/retry` | `{}` | Cycle de collecte |
+
+La configuration est séparée par environnement :
+
+| Fichier | Usage |
+| --- | --- |
+| `src/environments/environment.model.ts` | Type `AppEnvironment` |
+| `src/environments/environment.ts` | Développement (`apiMode: 'demo'`) |
+| `src/environments/environment.production.ts` | Production (`apiMode: 'demo'`, `apiBaseUrl: '/api'`) |
+
+`angular.json` remplace le fichier d'environnement lors du build de
+production. Pour brancher un serveur, il suffit de passer `apiMode` à
+`'server'` et de renseigner `apiBaseUrl` : aucun composant ne change. Le
+contrat OpenAPI reste à figer avant la Phase B ; l'adaptateur HTTP n'est pas
+encore activé.
+
+Les écrans concernés exposent des états explicites de chargement, de succès et
+d'erreur, avec une action de reprise : collecte (exécution, échec simulé,
+nouvelle tentative), enregistrement du profil et envoi au service d'analyse,
+validation de l'onboarding.
+
+---
+
+## 10. Persistance et réinitialisation
 
 `DemoStateStore` conserve l'état dans une enveloppe versionnée :
 
@@ -294,13 +345,14 @@ français.
 
 ---
 
-## 10. Architecture
+## 11. Architecture
 
 ```text
 src/app/
-├─ app.config.ts                 providers Angular et animations
+├─ app.config.ts                 providers Angular, animations et port API
 ├─ app.routes.ts                 routes françaises et gardes de rôle
 ├─ core/
+│  ├─ api/                       port WorkAdaptApi, adaptateurs démo et HTTP
 │  ├─ auth/                      session locale, gardes et comptes locaux
 │  ├─ models.ts                  contrats typés du domaine
 │  └─ data/
@@ -313,7 +365,7 @@ src/app/
 │     ├─ training/               constructeurs des sept formats
 │     └─ evaluation/             constructeurs des cinq méthodes
 ├─ features/
-│  ├─ auth/                      connexion et accès refusé
+│  ├─ auth/                      connexion, inscription et accès refusé
 │  ├─ dashboard/                 dispatch par rôle
 │  ├─ employee/                  espace collaborateur
 │  ├─ training/                  sept expériences de formation
@@ -323,12 +375,18 @@ src/app/
 │  ├─ admin/                     administration
 │  └─ legal/                     confidentialité et consentement
 └─ shared/                       structure, navigation mobile et composants d'interface
+
+src/environments/                configuration développeur et production
+e2e/                             serveur statique et recette navigateur
+Dockerfile, nginx.conf           image de démonstration et service SPA
+eslint.config.js                 règles ESLint et angular-eslint
 ```
 
 Les règles métier restent dans les services Angular. `DataService` est la
 façade principale utilisée par les écrans, mais des fixtures de présentation
-locales restent possibles. Une future API devra remplacer les sources de
-données sans déplacer ces règles dans les composants.
+locales restent possibles. Le port `WorkAdaptApi` isole déjà les actions qui
+appartiendront au serveur : une future API remplacera l'adaptateur de
+démonstration sans déplacer ces règles dans les composants.
 
 Les composants sont standalone, utilisent les signaux et
 `ChangeDetectionStrategy.OnPush`. Les écrans personnels sont explicitement limités
@@ -337,9 +395,11 @@ fermé `inert`, ferme avec Échap et piège le focus pendant son ouverture.
 
 ---
 
-## 11. Qualité et build
+## 12. Qualité, CI et packaging
 
-La suite de référence contient 21 fichiers de tests et 109 cas. Elle couvre
+### Suite automatisée
+
+La suite de référence contient 23 fichiers de tests et 133 cas. Elle couvre
 notamment :
 
 - les sept formats, les cinq méthodes, les 13 KPI et le seuil de réussite ;
@@ -353,13 +413,56 @@ notamment :
 - la matrice des routes et des rôles ;
 - les confirmations de réinitialisation ;
 - les messages d'échec de l'interface d'évaluation ;
-- le tiroir mobile, son état accessible et le piège de focus.
+- le tiroir mobile, son état accessible et le piège de focus ;
+- le port API : mode démonstration, refus sans consentement, reprise après
+  échec et message français d'une erreur HTTP ;
+- l'inscription dédiée aux quatre rôles, le registre local des rôles et les
+  redirections des adresses historiques.
 
 ```powershell
-npx tsc -p tsconfig.app.json --noEmit
-npm test -- --watch=false
+npm run lint
+npm run test:ci
 npm run build
+npm run e2e
+# ou, en une seule commande :
+npm run verify
 ```
+
+### Recette navigateur
+
+`e2e/run.mjs` démarre un serveur statique sur `http://127.0.0.1:4310` à partir
+de `dist/frontend/browser`, lance Chrome sans interface avec le protocole de
+débogage, puis exécute `e2e/smoke.mjs` : 16 contrôles couvrant l'inscription,
+les quatre espaces, les gardes de rôle, le parcours de démonstration et le
+tiroir mobile à 390 px. La variable `CHROME_BIN` permet de désigner un Chrome
+particulier.
+
+### Intégration continue
+
+`.github/workflows/frontend-ci.yml` s'exécute sur chaque modification de
+`frontend/` ou du workflow :
+
+1. installation de Node.js 24 avec cache npm ;
+2. `npm ci` ;
+3. `npm run lint` ;
+4. `npm run test:ci` ;
+5. `npm run build` ;
+6. installation de Chrome puis `npm run e2e` ;
+7. publication de `frontend/dist/frontend/browser` comme artefact sur `main`.
+
+### Image Docker
+
+Le frontend est livrable comme image statique nginx :
+
+```powershell
+docker build -t workadapt-frontend .\frontend
+docker run --rm -p 8080:80 workadapt-frontend
+```
+
+L'application est alors servie sur `http://localhost:8080`. `nginx.conf`
+assure le repli des routes Angular vers `index.html`, un cache long pour les
+fichiers hachés, `no-cache` pour `index.html`, la compression gzip et des
+en-têtes de sécurité de base. L'image expose un `HEALTHCHECK` sur `/`.
 
 Les 13 KPI de démonstration restent inchangés : couverture de collecte,
 précision d'identification des compétences, pertinence des écarts, pertinence
@@ -373,9 +476,9 @@ fichier. Ils sont explicitement étiquetés comme tels.
 
 ---
 
-## 12. Limites de la démonstration
+## 13. Limites de la démonstration
 
-- Les données sont fictives et locales à un navigateur ; aucun
+- Les données sont fictives et locales à un navigateur ; aucune
   synchronisation multi-appareil n'est disponible.
 - L'authentification et les gardes sont simulés côté client.
 - L'IA, les preuves, les agents et la génération de curriculum sont déterministes
@@ -384,15 +487,20 @@ fichier. Ils sont explicitement étiquetés comme tels.
   démonstration statiques.
 - Les certificats sont des documents internes sans valeur réglementaire.
 - L'impression dépend du navigateur et des imprimantes installées.
+- L'adaptateur HTTP existe et compile, mais `apiMode` reste à `demo` : aucun
+  serveur n'est appelé et le contrat OpenAPI n'est pas encore figé.
 - Aucune pile backend n'est choisie. Les routes API, l'authentification et le
   stockage serveur restent des décisions ouvertes.
+- L'image Docker n'est pas construite par la recette locale (Docker n'est pas
+  requis pour développer) ; le `Dockerfile` et `nginx.conf` sont versionnés
+  pour le déploiement.
 
 Le collecteur Python, les tests du collecteur, ses données et son archive ne
 font pas partie de ce frontend et ne doivent pas être modifiés pour ce projet.
 
 ---
 
-## 13. Documentation
+## 14. Documentation
 
 - [Guide de démonstration](docs/guide-demo.md)
 - [Matrice des rôles et de la propriété des données](docs/matrice-roles-ownership.md)

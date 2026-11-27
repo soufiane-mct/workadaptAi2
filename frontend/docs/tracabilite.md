@@ -11,10 +11,13 @@ Les chemins sont relatifs à `frontend/`.
 | --- | --- |
 | `src/app/core/models.ts` | Contrats, unions discriminées et libellés visibles du domaine |
 | `src/app/core/data/*.service.ts` | Règles métier, projections limitées au propriétaire et effets de bord |
+| `src/app/core/api/*` | Port `WorkAdaptApi`, adaptateurs démo et HTTP, erreurs normalisées |
+| `src/environments/*` | Mode d'API et adresse du serveur par environnement |
 | `src/app/core/data/demo-state.store.ts` | Persistance locale versionnée |
 | `src/app/app.routes.ts` | Matrice d'accès aux espaces |
 | `src/app/features/**` | Interfaces, copy française et retours utilisateur |
 | `src/app/**/*.spec.ts` | Non-régressions automatisées |
+| `e2e/*` | Recette navigateur versionnée (serveur statique et smoke) |
 
 La documentation décrit le comportement ; elle ne remplace pas ces sources de
 vérité.
@@ -60,6 +63,8 @@ vérité.
 | A-03 | Aucun mot de passe en mode démonstration | `features/auth/register.html`, `AuthService` | `features/auth/register.spec.ts` — aucun champ mot de passe | La notice de démonstration est affichée |
 | A-04 | Rôle local non validé serveur, sans usurpation triviale | `workadapt.account-roles`, `AuthService.restoreGrants` | `auth.service.spec.ts` — registre modifié, compte altéré, compte historique | Un rôle modifié dans le stockage ne suffit pas |
 | A-05 | URLs françaises et pages publiques réservées aux visiteurs | `app.routes.ts`, `public-only.guard.ts` | `app.routes.spec.ts` — `/connexion`, `/inscription`, redirections | `/login` et `/register` redirigent vers les adresses françaises |
+| A-06 | Seam API unique avec états de chargement et d'erreur | `core/api/api.contract.ts`, `demo.api.ts`, `http.api.ts`, `api.provider.ts`, `src/environments/*` | `core/api/api.spec.ts` — mode démo, refus sans consentement, reprise et erreur HTTP 500 | Basculer `apiMode` ne change aucun écran ; un échec affiche un message français et une action de reprise |
+| A-07 | Qualité outillée : lint, e2e versionné, CI et packaging | `eslint.config.js`, `e2e/run.mjs`, `e2e/smoke.mjs`, `.github/workflows/frontend-ci.yml`, `Dockerfile`, `nginx.conf` | `npm run lint`, 16 contrôles `e2e/smoke.mjs`, job CI lint → tests → build → e2e | `npm run verify` passe ; l'image nginx sert l'application avec repli SPA |
 
 ## Règles de correction
 
@@ -86,10 +91,11 @@ tracée, même si l'interface semble la respecter.
 La recette de référence comprend :
 
 ```powershell
-npx tsc -p tsconfig.app.json --noEmit
-npm test -- --watch=false
-npm run build
+npm run verify
 ```
+
+Cette commande enchaîne le lint, la suite Vitest, le build de production et la
+recette e2e versionnée. Elle peut être lancée à l'identique en local et en CI.
 
 Puis le smoke navigateur décrit dans
 [`guide-demo.md`](guide-demo.md), avec les contrôles suivants :

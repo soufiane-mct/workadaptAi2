@@ -315,7 +315,7 @@ export function buildProfessionalDossier(program: TrainingProgram): Professional
 /** 5. SOUTENANCE — entretien adaptatif, relances et contre-exemples. */
 export function buildDefenseInterview(program: TrainingProgram): DefenseInterviewDocument {
   const topics = programTopics(program);
-  const kinds: Array<'FOND' | 'RELANCE' | 'CONTRE_EXEMPLE' | 'SITUATION'> = [
+  const kinds: ('FOND' | 'RELANCE' | 'CONTRE_EXEMPLE' | 'SITUATION')[] = [
     'FOND',
     'FOND',
     'RELANCE',

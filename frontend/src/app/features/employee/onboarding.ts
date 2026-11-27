@@ -16,6 +16,7 @@ import {
   TrainingFormat,
 } from '../../core/models';
 import { AuthService } from '../../core/auth/auth.service';
+import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
 import { DataService } from '../../core/data/data.service';
 import { DOMAIN_OPTIONS } from '../../core/data/mock-data';
 
@@ -55,6 +56,7 @@ const ROLE_CAPABILITIES: Record<Exclude<Role, 'EMPLOYEE'>, string[]> = {
 export class Onboarding {
   private readonly auth = inject(AuthService);
   private readonly data = inject(DataService);
+  private readonly api = inject(WorkAdaptApi);
 
   readonly isEmployee = computed(() => this.auth.role() === 'EMPLOYEE');
   readonly role = computed<Role>(() => this.auth.role() ?? 'EMPLOYEE');
@@ -91,6 +93,7 @@ export class Onboarding {
   readonly cv = signal<CvExtraction | undefined>(undefined);
   readonly message = signal('');
   readonly error = signal('');
+  readonly busy = signal(false);
 
   constructor() {
     const account = this.auth.user();
@@ -184,10 +187,10 @@ export class Onboarding {
     this.pastTrainings.update((items) => items.filter((item) => item.id !== id));
   }
 
-  submit(event: Event): void {
+  async submit(event: Event): Promise<void> {
     event.preventDefault();
     this.error.set('');
-    if (!this.isEmployee()) {
+    if (!this.isEmployee() || this.busy()) {
       return;
     }
     if (!this.firstName().trim() || !this.lastName().trim() || !this.email().trim()) {
@@ -236,12 +239,23 @@ export class Onboarding {
       updatedAt: new Date().toISOString(),
     };
 
-    this.data.saveProfile(profile);
-    const send = this.data.profileService.submitToAi();
-    this.data.collectionService.runInitialCollection(profile);
-    this.message.set(
-      `Profil enregistré et transmis. ${send.summary} La collecte continue et recalculera vos écarts.`,
-    );
+    this.busy.set(true);
+    try {
+      this.data.saveProfile(profile);
+      const send = await this.api.submitProfile(profile);
+      if (!send.accepted) {
+        this.error.set(send.summary);
+        return;
+      }
+      await this.api.runInitialCollection(profile);
+      this.message.set(
+        `Profil enregistré et transmis. ${send.summary} La collecte continue et recalculera vos écarts.`,
+      );
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   private splitList(value: string): string[] {

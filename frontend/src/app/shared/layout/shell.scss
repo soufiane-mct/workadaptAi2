@@ -272,7 +272,10 @@
 .backdrop {
   position: fixed;
   inset: 0;
+  padding: 0;
+  border: 0;
   background: rgba(20, 27, 45, 0.35);
+  cursor: pointer;
   z-index: 25;
 }
 

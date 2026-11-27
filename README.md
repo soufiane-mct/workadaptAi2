@@ -15,15 +15,38 @@ npm ci
 npm start
 ```
 
-L'application est disponible sur `http://localhost:4200`. Elle couvre la
-collecte permanente, la détection d'écarts, sept formats de formation, cinq
-méthodes d'évaluation après la formation, le score pondéré sur 100, la
-certification interne après réussite et la reprise non bloquante après échec.
+L'application est disponible sur `http://localhost:4200`.
+
+Validation complète (lint, tests, build et recette navigateur) :
+
+```powershell
+cd frontend
+npm run verify
+```
+
+L'application est aussi livrable en image statique nginx :
+
+```powershell
+docker build -t workadapt-frontend .\frontend
+docker run --rm -p 8080:80 workadapt-frontend
+```
+
+La CI GitHub Actions (`.github/workflows/frontend-ci.yml`) rejoue lint, tests,
+build et recette e2e sur chaque modification de `frontend/`.
+
+Elle couvre la collecte permanente, la détection d'écarts, sept formats de
+formation, cinq méthodes d'évaluation après la formation, le score pondéré sur
+100, la certification interne après réussite et la reprise non bloquante après
+échec.
 
 Les espaces collaborateurs sont persistés et isolés par `employeeId` ; les
 comptes, la session et les données sont conservés localement. Les vues RH
 sont agrégées, le journal d'audit et l'annuaire sont réservés à
 l'administrateur, et l'approbation des parcours au superviseur.
+
+Les actions destinées au futur backend passent par le port `WorkAdaptApi`
+(`frontend/src/app/core/api/`) : l'adaptateur de démonstration est actif et
+l'adaptateur HTTP est prêt, mais désactivé par `environment.apiMode`.
 
 Aucune pile backend n'est choisie ou branchée. Le collecteur Python n'est pas
 le backend de cette démonstration frontend.

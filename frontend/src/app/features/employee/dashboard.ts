@@ -40,10 +40,10 @@ import { FORMAT_LABELS } from '../../core/models';
     </section>
 
     <div class="wa-grid wa-grid--kpi">
-      <wa-kpi-card label="Niveau moyen" [value]="averageLevel()" unit="/100" icon="speed" hint="Moyenne des compétences suivies" />
-      <wa-kpi-card label="Écarts actionnables" [value]="actionable().length" icon="track_changes" tone="amber" [hint]="queued().length + ' en attente'" />
-      <wa-kpi-card label="Formations en cours" [value]="inProgress().length" icon="school" tone="violet" hint="La collecte continue pendant la formation" />
-      <wa-kpi-card label="Points d’écart" [value]="totalGapPoints()" icon="insights" tone="green" hint="Somme des écarts restants" />
+      <wa-kpi-card label="Niveau moyen" [value]="averageLevel()" unit="/100" icon="donut_large" hint="Moyenne des compétences suivies" />
+      <wa-kpi-card label="Écarts à traiter" [value]="actionable().length" icon="task" tone="amber" [hint]="queued().length + ' en attente'" />
+      <wa-kpi-card label="Formations en cours" [value]="inProgress().length" icon="cast_for_education" tone="violet" hint="La collecte continue pendant la formation" />
+      <wa-kpi-card label="Écart cumulé" [value]="totalGapPoints()" unit="pts" icon="functions" tone="green" hint="Points à combler sur les compétences suivies" />
     </div>
 
     <div class="wa-grid wa-grid--2">

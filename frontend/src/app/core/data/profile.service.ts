@@ -393,7 +393,7 @@ export class ProfileService {
     ).slice(0, 5);
 
     const now = new Date().toISOString();
-    const skills: SkillEstimate[] = unique.map((label, index) => {
+    const skills: SkillEstimate[] = unique.map((label) => {
       const code = this.skillCode(label);
       const evidence: EvidenceRef = {
         id: `ev-${profile.employeeId}-${code}`,

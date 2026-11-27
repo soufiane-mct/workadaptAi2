@@ -26,6 +26,17 @@ Pour une démonstration vierge, l'administrateur peut utiliser **Rétablir les
 données**. La confirmation est demandée ; les comptes et la session restent
 disponibles.
 
+### Version packagée (Docker)
+
+```powershell
+docker build -t workadapt-frontend .\frontend
+docker run --rm -p 8080:80 workadapt-frontend
+```
+
+Ouvrir `http://localhost:8080`. Le service nginx sert le build de production et
+renvoie `index.html` pour toute route Angular : les adresses restent identiques
+à celles du serveur de développement.
+
 ---
 
 ## Inscription en deux étapes
@@ -43,6 +54,26 @@ Aucun mot de passe n'est demandé ni conservé. Le rôle est enregistré localem
 dans `workadapt.account-roles`, sans validation serveur : l'interface l'indique
 explicitement. Un rôle modifié directement dans le stockage est rejeté, et un
 compte créé avant l'arrivée de ce registre reste un compte employé.
+
+---
+
+## États de chargement et d'erreur
+
+Les actions qui passent par le port API affichent un état explicite et ne
+bloquent jamais la navigation.
+
+1. Se connecter comme **Employé**, puis ouvrir **Collecte permanente**.
+2. Cliquer sur **Lancer une collecte** : le bouton indique « Collecte en
+   cours… », puis le résultat s'affiche.
+3. Cliquer sur **Simuler un échec** : un message français apparaît, sans code
+   HTTP ni identifiant technique, et l'échec reste conservé dans l'historique.
+4. Cliquer sur **Reprendre** : la collecte repart et l'état d'erreur disparaît.
+5. Refaire le contrôle sur **Mon profil** (enregistrement et envoi au service
+   d'analyse) et sur la validation de l'onboarding.
+
+Ces écrans ne connaissent que le port `WorkAdaptApi`. En mode démonstration,
+l'adaptateur local répond dans le navigateur ; passer `apiMode` à `server`
+brancherait un serveur sans modifier l'interface.
 
 ---
 
@@ -271,6 +302,9 @@ réinitialisation destructive.
 | Administration | Journal et annuaire réservés à l'administrateur |
 | Approbation | Superviseur uniquement |
 | Collecte | Continue dans le shell ; fins et résultats réinjectés |
+| Chargement et erreur | Message français, échec conservé, action **Reprendre** |
 | Persistance | État restauré après rechargement |
 | Impression | Dialogue natif du navigateur déclenché |
 | Mobile | Tiroir accessible, inertie, Échap et piège de focus |
+| Qualité | `npm run verify` passe : lint, 133 tests, build et 16 contrôles e2e |
+| Packaging | L'image nginx sert le build et replie les routes vers `index.html` |

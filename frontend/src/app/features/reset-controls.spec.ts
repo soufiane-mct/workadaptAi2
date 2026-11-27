@@ -5,6 +5,7 @@ import { AuthService } from '../core/auth/auth.service';
 import { DataService } from '../core/data/data.service';
 import { AdminPage } from './admin/admin';
 import { ProfilePage } from './employee/profile';
+import { provideWorkAdaptApi } from '../core/api/api.provider';
 
 /**
  * Non-régression des contrôles de réinitialisation.
@@ -60,7 +61,7 @@ describe('Contrôles de réinitialisation', () => {
   it('conserve l’espace du collaborateur lorsque l’effacement est annulé', () => {
     TestBed.configureTestingModule({
       imports: [ProfilePage],
-      providers: [provideRouter([])],
+      providers: [provideRouter([]), provideWorkAdaptApi()],
     });
     const auth = TestBed.inject(AuthService);
     const data = TestBed.inject(DataService);
@@ -80,7 +81,7 @@ describe('Contrôles de réinitialisation', () => {
   it('efface uniquement l’espace du collaborateur après confirmation', () => {
     TestBed.configureTestingModule({
       imports: [ProfilePage],
-      providers: [provideRouter([])],
+      providers: [provideRouter([]), provideWorkAdaptApi()],
     });
     const auth = TestBed.inject(AuthService);
     const data = TestBed.inject(DataService);

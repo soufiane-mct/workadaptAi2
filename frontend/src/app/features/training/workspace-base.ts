@@ -177,7 +177,9 @@ export abstract class WorkspaceBase implements OnInit, OnDestroy {
    * Le hook est volontairement vide dans la base : les sept formats
    * l'implémentent sans dupliquer la sélection, les notes ni le verdict.
    */
-  protected restoreUnitState(_unitId: string): void {}
+  protected restoreUnitState(_unitId: string): void {
+    // Aucune restauration par défaut : chaque format fournit la sienne.
+  }
 
   /** Notes déjà enregistrées pour une unité (relecture d'un parcours terminé). */
   protected savedNotes(unitId: string): string {

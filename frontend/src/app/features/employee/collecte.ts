@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { COLLECTION_SOURCE_LABELS, CollectionSource } from '../../core/models';
 import { DataService } from '../../core/data/data.service';
+import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
 
 @Component({
   selector: 'wa-collecte-page',
@@ -17,16 +18,16 @@ import { DataService } from '../../core/data/data.service';
           </p>
         </div>
         <div class="page-head__actions">
-          <button class="btn btn--primary" type="button" [disabled]="running()" (click)="run()">
-            <span class="material-symbols-outlined">sync</span>
-            Lancer une collecte
+          <button class="btn btn--primary" type="button" [disabled]="running() || busy()" (click)="run()">
+            <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'sync' }}</span>
+            {{ busy() ? 'Collecte en cours…' : 'Lancer une collecte' }}
           </button>
-          <button class="btn" type="button" [disabled]="running()" (click)="simulateFailure()">
+          <button class="btn" type="button" [disabled]="running() || busy()" (click)="simulateFailure()">
             <span class="material-symbols-outlined">wifi_off</span>
             Simuler un échec
           </button>
           @if (failed()) {
-            <button class="btn" type="button" (click)="retry()">
+            <button class="btn" type="button" [disabled]="busy()" (click)="retry()">
               <span class="material-symbols-outlined">restart_alt</span>
               Reprendre
             </button>
@@ -58,7 +59,7 @@ import { DataService } from '../../core/data/data.service';
       </div>
 
       @if (message()) {
-        <p class="note" [class.note--ok]="!failed()" [class.note--danger]="failed()">{{ message() }}</p>
+        <p class="note" [class.note--ok]="!failed() && !apiError()" [class.note--danger]="failed() || apiError()">{{ message() }}</p>
       }
 
       <div class="split">
@@ -247,6 +248,7 @@ import { DataService } from '../../core/data/data.service';
 })
 export class CollectePage {
   private readonly data = inject(DataService);
+  private readonly api = inject(WorkAdaptApi);
 
   readonly events = this.data.collectionEvents;
   readonly runs = this.data.collectionRuns;
@@ -260,24 +262,62 @@ export class CollectePage {
   readonly Math = Math;
 
   readonly message = signal('');
+  readonly busy = signal(false);
+  readonly apiError = signal(false);
 
-  run(): void {
-    const run = this.data.runDailyCollection();
-    this.message.set(
-      `Collecte terminée : ${run.eventsCount} événement(s), ${run.newGaps} écart(s) mis à jour.`,
-    );
+  async run(): Promise<void> {
+    if (this.busy()) {
+      return;
+    }
+    this.busy.set(true);
+    this.apiError.set(false);
+    try {
+      const run = await this.api.runCollection();
+      this.message.set(
+        `Collecte terminée : ${run.eventsCount} événement(s), ${run.newGaps} écart(s) mis à jour.`,
+      );
+    } catch (error) {
+      this.apiError.set(true);
+      this.message.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
-  simulateFailure(): void {
-    this.data.runDailyCollection({ simulateFailure: true });
-    this.message.set(
-      'Échec simulé : le Collecteur local n’a pas répondu. Les autres sources ont été conservées.',
-    );
+  async simulateFailure(): Promise<void> {
+    if (this.busy()) {
+      return;
+    }
+    this.busy.set(true);
+    this.apiError.set(false);
+    try {
+      await this.api.runCollection({ simulateFailure: true });
+      this.message.set(
+        'Échec simulé : le Collecteur local n’a pas répondu. Les autres sources ont été conservées.',
+      );
+    } catch (error) {
+      this.apiError.set(true);
+      this.message.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
-  retry(): void {
-    const run = this.data.retryCollection();
-    this.message.set(`Reprise effectuée : ${run.eventsCount} événement(s) collecté(s).`);
+  async retry(): Promise<void> {
+    if (this.busy()) {
+      return;
+    }
+    this.busy.set(true);
+    this.apiError.set(false);
+    try {
+      const run = await this.api.retryCollection();
+      this.message.set(`Reprise effectuée : ${run.eventsCount} événement(s) collecté(s).`);
+    } catch (error) {
+      this.apiError.set(true);
+      this.message.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   skillLabel(code: string): string {

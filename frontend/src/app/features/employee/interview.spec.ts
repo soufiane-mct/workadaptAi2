@@ -75,7 +75,7 @@ describe('Entretien IA — jamais bloqué', () => {
 
   it('termine l’entretien et produit un diagnostic même si tout est passé', () => {
     const interview = page();
-    for (let index = 0; index < interview.script.length; index += 1) {
+    for (const _step of interview.script) {
       interview.skip();
     }
 

@@ -209,9 +209,9 @@
       }
 
       <div class="actions">
-        <button class="primary" type="submit">
-          <span class="material-symbols-outlined">save</span>
-          Enregistrer et transmettre à l’IA
+        <button class="primary" type="submit" [disabled]="busy()">
+          <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'save' }}</span>
+          {{ busy() ? 'Enregistrement et transmission…' : 'Enregistrer et transmettre à l’IA' }}
         </button>
         <a class="ghost" routerLink="/app/tableau-de-bord">Annuler</a>
       </div>

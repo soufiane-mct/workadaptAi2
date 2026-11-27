@@ -1,0 +1,95 @@
+name: Frontend CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, tests, build et e2e
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Linter
+        run: npm run lint
+
+      - name: Tests unitaires
+        run: npm run test:ci
+
+      - name: Build de production
+        run: npm run build
+
+      - name: Installer Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          install-chrome: true
+
+      - name: Recette navigateur
+        run: npm run e2e
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+
+      - name: Publier le build
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/frontend/browser
+          retention-days: 7
+
+  image:
+    name: Image Docker
+    runs-on: ubuntu-latest
+    needs: verify
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Construire l'image
+        run: docker build -t workadapt-frontend:ci frontend
+
+      - name: Contrôler le service et le repli SPA
+        run: |
+          docker run -d --name workadapt-frontend -p 8080:80 workadapt-frontend:ci
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/ > /dev/null \
+              && curl -fsS http://127.0.0.1:8080/app/tableau-de-bord > /dev/null; then
+              docker rm -f workadapt-frontend
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs workadapt-frontend
+          exit 1

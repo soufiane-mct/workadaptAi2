@@ -13,7 +13,7 @@ import { routes } from './app.routes';
 const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'];
 
 /** Matrice contractuelle des écrans protégés par rôle. */
-const PROTECTED_ROUTES: ReadonlyArray<{ path: string; roles: Role[] }> = [
+const PROTECTED_ROUTES: readonly { path: string; roles: Role[] }[] = [
   { path: 'onboarding', roles: ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'] },
   { path: 'collecte', roles: ['EMPLOYEE'] },
   { path: 'ecarts', roles: ['EMPLOYEE'] },
@@ -167,7 +167,7 @@ describe('Matrice des routes par rôle', () => {
   });
 
   it('conserve les anciennes adresses par une redirection française', () => {
-    const redirects: ReadonlyArray<{ path: string; target: string }> = [
+    const redirects: readonly { path: string; target: string }[] = [
       { path: 'login', target: 'connexion' },
       { path: 'register', target: 'inscription' },
     ];

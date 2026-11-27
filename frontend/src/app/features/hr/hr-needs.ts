@@ -88,9 +88,13 @@ import { DataService } from '../../core/data/data.service';
             @for (need of filtered(); track need.id) {
               <article
                 class="need"
+                role="button"
+                tabindex="0"
                 [class.need--selected]="selected()?.id === need.id"
                 [attr.data-priority]="need.priority"
                 (click)="selected.set(need)"
+                (keydown.enter)="selected.set(need)"
+                (keydown.space)="selected.set(need); $event.preventDefault()"
               >
                 <div class="need__rank material-symbols-outlined">{{ priorityIcon(need.priority) }}</div>
                 <div class="need__body">

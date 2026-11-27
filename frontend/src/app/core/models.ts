@@ -978,9 +978,7 @@ export const EVALUATION_STATUS_LABELS: Record<EvaluationStatus, string> = {
 
 export type AnswerValue = string | number | number[];
 
-export interface EvaluationAnswers {
-  [taskId: string]: AnswerValue;
-}
+export type EvaluationAnswers = Record<string, AnswerValue>;
 
 export interface CriterionResult {
   id: string;

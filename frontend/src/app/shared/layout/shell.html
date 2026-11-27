@@ -44,7 +44,12 @@
   </aside>
 
   @if (mobile() && menuOpen()) {
-    <div class="backdrop" (click)="toggleMenu()"></div>
+    <button
+      class="backdrop"
+      type="button"
+      aria-label="Fermer le menu"
+      (click)="toggleMenu()"
+    ></button>
   }
 
   <div class="main">

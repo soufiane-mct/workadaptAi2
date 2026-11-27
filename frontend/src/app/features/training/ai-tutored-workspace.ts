@@ -463,7 +463,6 @@ export class AiTutoredWorkspace extends WorkspaceBase {
    * Les anciennes notes (avant le format structuré) restent lisibles.
    */
   protected override restoreUnitState(unitId: string): void {
-    const current = this.session();
     const state = this.unitState<AiTutorUnitState>(unitId);
 
     this.messages.set(state?.messages?.length ? state.messages : this.initialMessages());
