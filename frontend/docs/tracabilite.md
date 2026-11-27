@@ -65,6 +65,7 @@ vérité.
 | A-05 | URLs françaises et pages publiques réservées aux visiteurs | `app.routes.ts`, `public-only.guard.ts` | `app.routes.spec.ts` — `/connexion`, `/inscription`, redirections | `/login` et `/register` redirigent vers les adresses françaises |
 | A-06 | Seam API unique avec états de chargement et d'erreur | `core/api/api.contract.ts`, `demo.api.ts`, `http.api.ts`, `api.provider.ts`, `src/environments/*` | `core/api/api.spec.ts` — mode démo, refus sans consentement, reprise et erreur HTTP 500 | Basculer `apiMode` ne change aucun écran ; un échec affiche un message français et une action de reprise |
 | A-07 | Qualité outillée : lint, e2e versionné, CI et packaging | `eslint.config.js`, `e2e/run.mjs`, `e2e/smoke.mjs`, `.github/workflows/frontend-ci.yml`, `Dockerfile`, `nginx.conf` | `npm run lint`, 16 contrôles `e2e/smoke.mjs`, job CI lint → tests → build → e2e | `npm run verify` passe ; l'image nginx sert l'application avec repli SPA |
+| B-01 | Base de données et schéma serveur | `backend/app/models/*`, `backend/migrations/versions/*` | `backend/tests/test_schema.py`, `backend/tests/test_seed.py` | 26 tables créées, écarts calculés par PostgreSQL, seuil stocké par programme |
 
 ## Règles de correction
 

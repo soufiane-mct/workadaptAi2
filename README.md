@@ -58,6 +58,34 @@ Documentation :
 - [Matrice des rôles et de la propriété des données](frontend/docs/matrice-roles-ownership.md)
 - [Traçabilité des exigences](frontend/docs/tracabilite.md)
 
+## Backend API et base de données
+
+Le dossier `backend/` contient l'API FastAPI et le schéma PostgreSQL du
+produit. PostgreSQL 16 y est installé en version portable : aucun Docker et
+aucun droit administrateur ne sont nécessaires.
+
+```powershell
+cd backend
+.\scripts\start-db.ps1
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+Copy-Item .env.example .env
+alembic upgrade head
+python -m app.db.seed
+uvicorn app.main:app --reload
+```
+
+- API : `http://localhost:8000` — documentation `/docs`, santé `/health` ;
+- PostgreSQL 16 sur le port **5433** (le 5432 est déjà occupé sur cette
+  machine) : bases `workadapt` (développement) et `workadapt_test` (tests).
+
+Le frontend reste volontairement en mode démonstration autonome ; le port
+`WorkAdaptApi` est déjà en place et le raccordement aux écrans arrive dans les
+prochains incréments.
+
+- [README du backend](backend/README.md)
+
 ## Agent de collecte Python
 
 Agent de collecte d'activité **autonome et multi-plateforme**. Aucune dépendance

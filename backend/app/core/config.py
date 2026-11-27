@@ -1,0 +1,44 @@
+"""Configuration lue depuis l'environnement (`.env` en développement)."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: str = "development"
+
+    # PostgreSQL local (installation portable ou service Windows).
+    database_url: str = "postgresql+psycopg://workadapt:workadapt_dev@localhost:5433/workadapt"
+    test_database_url: str = (
+        "postgresql+psycopg://workadapt:workadapt_dev@localhost:5433/workadapt_test"
+    )
+
+    # Authentification (branchée à l'incrément B1).
+    jwt_secret: str = "dev-only-change-me"
+    access_token_minutes: int = 15
+    refresh_token_days: int = 30
+
+    # Frontend Angular.
+    cors_origins: str = "http://localhost:4200"
+
+    # Comptes de démonstration créés par le seed.
+    seed_password: str = "Demo2026!"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

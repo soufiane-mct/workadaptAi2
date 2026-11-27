@@ -1,0 +1,73 @@
+"""Fixtures pytest : base de test dédiée, migrations appliquées, tables vides."""
+
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL",
+    "postgresql+psycopg://workadapt:workadapt_dev@localhost:5433/workadapt_test",
+)
+
+# L'URL de test doit primer sur le `.env` de développement : on la positionne
+# avant l'import de l'application.
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL
+
+from alembic import command  # noqa: E402
+from alembic.config import Config  # noqa: E402
+
+from app.core.db import SessionLocal  # noqa: E402
+from app.core.db import engine as db_engine  # noqa: E402
+from app.models import Base  # noqa: E402
+
+
+def _ensure_database() -> None:
+    url = make_url(TEST_DATABASE_URL)
+    admin_engine = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with admin_engine.connect() as connection:
+        exists = connection.execute(
+            text("SELECT 1 FROM pg_database WHERE datname = :name"),
+            {"name": url.database},
+        ).scalar()
+        if not exists:
+            connection.execute(text(f'CREATE DATABASE "{url.database}"'))
+    admin_engine.dispose()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migrated_database() -> Iterator[None]:
+    """Crée la base de test si besoin et applique toutes les migrations."""
+    _ensure_database()
+    config = Config(str(BACKEND_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_ROOT / "migrations"))
+    config.set_main_option("sqlalchemy.url", TEST_DATABASE_URL)
+    command.upgrade(config, "head")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def clean_tables() -> Iterator[None]:
+    """Vide les tables entre deux tests, sans toucher au schéma."""
+    with db_engine.begin() as connection:
+        tables = ", ".join(f'"{table.name}"' for table in reversed(Base.metadata.sorted_tables))
+        connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+    yield
+
+
+@pytest.fixture
+def engine():
+    """Moteur SQLAlchemy branché sur la base de test."""
+    return db_engine
+
+
+@pytest.fixture
+def session():
+    """Session SQLAlchemy liée à la base de test."""
+    with SessionLocal() as db_session:
+        yield db_session

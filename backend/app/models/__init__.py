@@ -1,0 +1,96 @@
+"""Modèles SQLAlchemy du domaine WorkAdapt.
+
+Importer ce paquet suffit à peupler `Base.metadata` : Alembic autogénère alors
+le schéma complet, et les tests peuvent le créer ou le comparer.
+"""
+
+from app.db.base import Base
+from app.models.collection import CollectionEvent, CollectionRun, DataSource
+from app.models.enums import (
+    AppNotificationType,
+    CollectionEventType,
+    CollectionRunKind,
+    CollectionRunStatus,
+    CollectionSource,
+    DataSourceStatus,
+    Domain,
+    EvaluationMethod,
+    EvaluationStatus,
+    GapLifecycle,
+    GapPriority,
+    RemediationStatus,
+    Role,
+    SkillChangeCause,
+    SkillSource,
+    TrainingFormat,
+    TrainingRequestStatus,
+)
+from app.models.evaluation import (
+    Certificate,
+    Evaluation,
+    EvaluationRecord,
+    Remediation,
+)
+from app.models.identity import Device, RefreshToken, User
+from app.models.operations import AuditEntry, KpiSnapshot, Notification, TechSignal
+from app.models.profile import Consent, ConsentEvent, EmployeeProfile
+from app.models.skills import (
+    Evidence,
+    Skill,
+    SkillEstimate,
+    SkillEstimateHistory,
+    SkillGap,
+)
+from app.models.training import (
+    Program,
+    StepEvidence,
+    TrainingProgress,
+    TrainingRequest,
+)
+
+__all__ = [
+    "AppNotificationType",
+    "AuditEntry",
+    "Base",
+    "Certificate",
+    "CollectionEvent",
+    "CollectionEventType",
+    "CollectionRun",
+    "CollectionRunKind",
+    "CollectionRunStatus",
+    "CollectionSource",
+    "Consent",
+    "ConsentEvent",
+    "DataSource",
+    "DataSourceStatus",
+    "Device",
+    "Domain",
+    "EmployeeProfile",
+    "Evaluation",
+    "EvaluationMethod",
+    "EvaluationRecord",
+    "EvaluationStatus",
+    "Evidence",
+    "GapLifecycle",
+    "GapPriority",
+    "KpiSnapshot",
+    "Notification",
+    "Program",
+    "RefreshToken",
+    "Remediation",
+    "RemediationStatus",
+    "Role",
+    "Skill",
+    "SkillChangeCause",
+    "SkillEstimate",
+    "SkillEstimateHistory",
+    "SkillGap",
+    "SkillSource",
+    "StepEvidence",
+    "TechSignal",
+    "TrainingFormat",
+    "TrainingProgress",
+    "TrainingRequest",
+    "TrainingRequestStatus",
+    "User",
+]

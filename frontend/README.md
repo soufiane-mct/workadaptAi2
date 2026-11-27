@@ -307,7 +307,8 @@ La configuration est séparée par environnement :
 production. Pour brancher un serveur, il suffit de passer `apiMode` à
 `'server'` et de renseigner `apiBaseUrl` : aucun composant ne change. Le
 contrat OpenAPI reste à figer avant la Phase B ; l'adaptateur HTTP n'est pas
-encore activé.
+encore activé. L'API de développement répond sur `http://localhost:8000`
+(voir `backend/README.md`).
 
 Les écrans concernés exposent des états explicites de chargement, de succès et
 d'erreur, avec une action de reprise : collecte (exécution, échec simulé,
@@ -489,8 +490,9 @@ fichier. Ils sont explicitement étiquetés comme tels.
 - L'impression dépend du navigateur et des imprimantes installées.
 - L'adaptateur HTTP existe et compile, mais `apiMode` reste à `demo` : aucun
   serveur n'est appelé et le contrat OpenAPI n'est pas encore figé.
-- Aucune pile backend n'est choisie. Les routes API, l'authentification et le
-  stockage serveur restent des décisions ouvertes.
+- Un backend FastAPI et une base PostgreSQL existent désormais dans
+  `backend/` (schéma et migrations en place) : l'authentification serveur et le
+  branchement des écrans restent à faire.
 - L'image Docker n'est pas construite par la recette locale (Docker n'est pas
   requis pour développer) ; le `Dockerfile` et `nginx.conf` sont versionnés
   pour le déploiement.

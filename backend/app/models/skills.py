@@ -1,0 +1,151 @@
+"""Compétences, estimations, écarts et preuves observées."""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    CheckConstraint,
+    Computed,
+    DateTime,
+    Float,
+    ForeignKey,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import (
+    Base,
+    JSONType,
+    TimestampMixin,
+    UUIDPrimaryKeyMixin,
+    enum_type,
+)
+from app.models.enums import (
+    CollectionSource,
+    GapLifecycle,
+    GapPriority,
+    SkillChangeCause,
+    SkillSource,
+)
+
+
+class Skill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Référentiel des compétences suivies."""
+
+    __tablename__ = "skills"
+    __table_args__ = (UniqueConstraint("code", name="uq_skills_code"),)
+
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(160), nullable=False)
+    category: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SkillEstimate(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Niveau estimé d'un collaborateur sur une compétence, avec sa cible."""
+
+    __tablename__ = "skill_estimates"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "skill_id", name="uq_skill_estimates_owner_skill"),
+        CheckConstraint("level BETWEEN 0 AND 100", name="level_range"),
+        CheckConstraint("target BETWEEN 0 AND 100", name="target_range"),
+        CheckConstraint("confidence BETWEEN 0 AND 1", name="confidence_range"),
+    )
+
+    employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    skill_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    target: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    trend: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    source: Mapped[SkillSource] = mapped_column(
+        enum_type(SkillSource, "skill_source"), nullable=False
+    )
+    last_assessed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class SkillEstimateHistory(Base, UUIDPrimaryKeyMixin):
+    """Trace de chaque évolution de niveau, jamais réécrite."""
+
+    __tablename__ = "skill_estimate_history"
+
+    employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    skill_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    previous_level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    new_level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    cause: Mapped[SkillChangeCause] = mapped_column(
+        enum_type(SkillChangeCause, "skill_change_cause"), nullable=False
+    )
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    evidence_ids: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Écart actionnable. `gap` est calculé par PostgreSQL, jamais saisi."""
+
+    __tablename__ = "skill_gaps"
+    __table_args__ = (
+        CheckConstraint("current_level BETWEEN 0 AND 100", name="current_level_range"),
+        CheckConstraint("target_level BETWEEN 0 AND 100", name="target_level_range"),
+    )
+
+    employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    skill_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    current_level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    target_level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    gap: Mapped[int] = mapped_column(
+        SmallInteger,
+        Computed("GREATEST(0, target_level - current_level)", persisted=True),
+    )
+    priority: Mapped[GapPriority] = mapped_column(
+        enum_type(GapPriority, "gap_priority"), nullable=False
+    )
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    inference: Mapped[str] = mapped_column(Text, nullable=False)
+    sources: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
+    recommended_formats: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
+    status: Mapped[GapLifecycle] = mapped_column(
+        enum_type(GapLifecycle, "gap_lifecycle"),
+        nullable=False,
+        default=GapLifecycle.NOUVEAU,
+    )
+    request_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Evidence(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Fait observé, horodaté et sourcé qui appuie une estimation."""
+
+    __tablename__ = "evidence"
+
+    employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    gap_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("skill_gaps.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    source: Mapped[CollectionSource] = mapped_column(
+        enum_type(CollectionSource, "evidence_source"), nullable=False
+    )
+    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    verified: Mapped[bool] = mapped_column(nullable=False, default=False)
+    weight: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, default=dict)
