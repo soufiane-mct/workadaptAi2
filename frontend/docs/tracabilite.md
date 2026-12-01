@@ -67,6 +67,7 @@ vérité.
 | A-07 | Qualité outillée : lint, e2e versionné, CI et packaging | `eslint.config.js`, `e2e/run.mjs`, `e2e/smoke.mjs`, `.github/workflows/frontend-ci.yml`, `Dockerfile`, `nginx.conf` | `npm run lint`, 16 contrôles `e2e/smoke.mjs`, job CI lint → tests → build → e2e | `npm run verify` passe ; l'image nginx sert l'application avec repli SPA |
 | B-01 | Base de données et schéma serveur | `backend/app/models/*`, `backend/migrations/versions/*` | `backend/tests/test_schema.py`, `backend/tests/test_seed.py` | 26 tables créées, écarts calculés par PostgreSQL, seuil stocké par programme |
 | B-02 | Authentification serveur et rôle décidé par le serveur | `backend/app/api/v1/auth.py`, `backend/app/api/v1/admin.py`, `backend/app/api/deps.py`, `backend/app/services/accounts.py`, `backend/app/core/security.py` | `backend/tests/test_auth.py` — 29 cas : mot de passe haché, doublon d'e-mail, politique de mot de passe, rotation du rafraîchissement, déconnexion, garde par rôle, rôle non usurpable | `POST /api/v1/auth/register`, `login`, `refresh`, `logout`, `GET /api/v1/auth/me` et l'espace administrateur répondent en français ; un rôle refusé donne bien « Accès refusé pour votre rôle » |
+| B-03 | Espace collaborateur et collecte permanente côté serveur | `backend/app/api/v1/profile.py`, `backend/app/api/v1/collection.py`, `backend/app/services/profile.py`, `backend/app/services/skills.py`, `backend/app/services/collection.py` | `backend/tests/test_profile.py` — 11 cas : profil, consentements, compétences, propriété ; `backend/tests/test_collection.py` — 20 cas : rattachement de poste, déduplication, retrait de consentement, agrégation par outil et par jour | Le profil et les écarts du collaborateur connecté sont restitués ; le collecteur local envoie ses relevés à `POST /api/v1/collecte/evenements` sans être modifié, et le fil des observations est regroupé par outil et par jour en français |
 
 ## Règles de correction
 
@@ -86,7 +87,11 @@ ligne correspondante :
    `reset-controls.spec.ts` ;
 7. **rôle, session ou garde d'accès** : côté serveur `backend/app/api/deps.py`,
    `backend/app/services/accounts.py` et `backend/tests/test_auth.py` ; côté
-   frontend `app.routes.ts` et `app.routes.spec.ts`.
+   frontend `app.routes.ts` et `app.routes.spec.ts` ;
+8. **consentement ou propriété d'une ressource personnelle** : côté serveur
+   `backend/app/services/profile.py`, `backend/app/services/collection.py` et
+   `backend/tests/test_profile.py` ; côté frontend `data.service.ts` et
+   `ownership.persistence.spec.ts`.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.

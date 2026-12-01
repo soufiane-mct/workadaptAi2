@@ -26,6 +26,7 @@ cd backend
 .\scripts\stop-db.ps1           # l'arrête
 .\scripts\psql.ps1              # client SQL interactif
 .\scripts\open-pgadmin.ps1      # démarre la base et ouvre pgAdmin 4
+.\scripts\dump-db.ps1           # sauvegarde la base dans backend\backup\
 ```
 
 | Élément | Valeur |
@@ -112,6 +113,59 @@ Invoke-RestMethod http://localhost:8000/api/v1/auth/me `
   -Headers @{ Authorization = "Bearer $($login.access_token)" }
 ```
 
+## Espace collaborateur et collecte (B2/B3)
+
+Le collaborateur ne lit que ses propres ressources : l'identifiant métier
+provient du jeton, aucun paramètre d'URL ne peut désigner un autre collaborateur.
+
+| Route | Accès | Effet |
+| --- | --- | --- |
+| `GET /api/v1/profil` | `EMPLOYEE` | Profil du collaborateur connecté |
+| `PATCH /api/v1/profil` | `EMPLOYEE` | Met à jour les informations qu'il gère lui-même |
+| `GET /api/v1/profil/consentements` | `EMPLOYEE` | État des deux consentements |
+| `PUT /api/v1/profil/consentements` | `EMPLOYEE` | Suspend ou rétablit la collecte et le partage superviseur |
+| `GET /api/v1/profil/competences` | `EMPLOYEE` | Compétences et écarts, avec l'écart calculé par PostgreSQL |
+| `GET /api/v1/profil/ecarts` | `EMPLOYEE` | Écarts actionnables |
+| `POST /api/v1/collecte/appareils` | `EMPLOYEE` | Rattache un poste et délivre son jeton de synchronisation |
+| `GET /api/v1/collecte/appareils` | `EMPLOYEE` | Postes autorisés du collaborateur |
+| `POST /api/v1/collecte/evenements` | jeton de poste | Ingestion d'un lot de relevés du collecteur |
+| `GET /api/v1/collecte/evenements` | `EMPLOYEE` | Fil des observations, regroupé par outil et par jour |
+| `GET /api/v1/collecte/sources` | `EMPLOYEE` | Sources de collecte et leur dernier état |
+| `GET /api/v1/collecte/executions` | `EMPLOYEE` | Exécutions de collecte récentes, les échecs compris |
+
+### Raccorder le collecteur local (sans le modifier)
+
+Le collecteur produit déjà le format attendu. Il suffit de lui indiquer
+l'adresse de l'API et le jeton du poste, dans son fichier `config.json` :
+
+```json
+{
+  "sync": {
+    "enabled": true,
+    "endpoint": "http://localhost:8000/api/v1/collecte/evenements"
+  }
+}
+```
+
+Le jeton de synchronisation se récupère une fois, via
+`POST /api/v1/collecte/appareils`, puis se passe au collecteur dans la
+variable d'environnement `WORKADAPT_TOKEN` (le collecteur l'envoie dans
+l'en-tête `Authorization`).
+
+Règles appliquées côté serveur :
+
+- chaque poste est rattaché à un collaborateur et ne peut l'être qu'une fois ;
+- seul le jeton **du poste** autorise une ingestion : un jeton de session ne
+  permet pas d'écrire des relevés ;
+- les relevés sont **dédupliqués** par `event_id` : un rejeu du même lot ne
+  crée rien de nouveau ;
+- un relevé qui déclare un autre poste que celui du jeton est rejeté et
+  l'exécution est conservée avec le statut « Partielle » ;
+- **sans consentement de collecte, aucun relevé n'est enregistré** (403) ;
+- le relevé brut est conservé intégralement ; la lecture agrégée par outil et
+  par jour est calculée à la demande, sur les trente derniers jours par
+  défaut (`?jours=…` pour élargir).
+
 ## Commandes
 
 ```powershell
@@ -161,6 +215,8 @@ mêmes chiffres.
 
 Le schéma, la migration initiale, la sonde de santé et le seed sont en place.
 L'authentification serveur (inscription, connexion, sessions, gardes par rôle)
-est branchee depuis l'incrément B1. Les routers métier (profil, compétences,
-ingestion du collecteur) et le raccordement du frontend (`apiMode: 'server'`)
-arrivent dans les incréments B2 à B7.
+est branchée depuis l'incrément B1. L'espace collaborateur (profil,
+consentements, compétences) et l'ingestion du collecteur sont branchés depuis
+l'incrément B2/B3. Les routers métier restants (formation, évaluation,
+certification, notifications, agrégats RH) et le raccordement du frontend
+(`apiMode: 'server'`) arrivent dans les incréments B4 à B7.

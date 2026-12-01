@@ -18,12 +18,16 @@ from app.core.config import settings
 from app.core.db import SessionLocal
 from app.models import (
     AuditEntry,
+    CollectionEvent,
+    CollectionRun,
     Consent,
     ConsentEvent,
     DataSource,
+    Device,
     EmployeeProfile,
     Evidence,
     KpiSnapshot,
+    RefreshToken,
     Skill,
     SkillEstimate,
     SkillGap,
@@ -438,6 +442,10 @@ def reset(session: Session) -> None:
     session.execute(delete(ConsentEvent))
     session.execute(delete(Consent))
     session.execute(delete(EmployeeProfile))
+    session.execute(delete(CollectionEvent))
+    session.execute(delete(CollectionRun))
+    session.execute(delete(Device))
+    session.execute(delete(RefreshToken))
     session.execute(delete(User))
     session.commit()
 
