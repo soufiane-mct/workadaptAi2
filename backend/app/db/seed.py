@@ -36,6 +36,7 @@ from app.models.enums import (
     GapLifecycle,
     GapPriority,
     Role,
+    RoleSource,
     SkillSource,
 )
 
@@ -254,6 +255,8 @@ def seed(session: Session, password: str) -> None:
             email=account.email,
             password_hash=password_hash,
             role=account.role,
+            role_source=RoleSource.DEMO,
+            role_validated_at=now,
             employee_id=account.employee_id,
             full_name=account.full_name,
             department=account.department,

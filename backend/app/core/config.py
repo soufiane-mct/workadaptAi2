@@ -20,8 +20,9 @@ class Settings(BaseSettings):
         "postgresql+psycopg://workadapt:workadapt_dev@localhost:5433/workadapt_test"
     )
 
-    # Authentification (branchée à l'incrément B1).
-    jwt_secret: str = "dev-only-change-me"
+    # Authentification.
+    jwt_secret: str = "dev-only-secret-workadapt-local-2026-change-me"
+    jwt_algorithm: str = "HS256"
     access_token_minutes: int = 15
     refresh_token_days: int = 30
 

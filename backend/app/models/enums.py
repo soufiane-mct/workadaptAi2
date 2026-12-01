@@ -14,6 +14,20 @@ class Role(StrEnum):
     ADMIN = "ADMIN"
 
 
+class RoleSource(StrEnum):
+    """Origine du rôle détenu par un compte.
+
+    Le serveur est l'autorité : le rôle n'est jamais lu dans le navigateur.
+    `SELF` désigne une inscription autonome (démonstration locale), `DEMO` un
+    compte provisionné par la plateforme et `ADMIN` un rôle validé par un
+    administrateur.
+    """
+
+    SELF = "SELF"
+    DEMO = "DEMO"
+    ADMIN = "ADMIN"
+
+
 class Domain(StrEnum):
     DEV = "DEV"
     DATA_AI = "DATA_AI"

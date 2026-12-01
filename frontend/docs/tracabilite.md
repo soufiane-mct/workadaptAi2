@@ -66,6 +66,7 @@ vérité.
 | A-06 | Seam API unique avec états de chargement et d'erreur | `core/api/api.contract.ts`, `demo.api.ts`, `http.api.ts`, `api.provider.ts`, `src/environments/*` | `core/api/api.spec.ts` — mode démo, refus sans consentement, reprise et erreur HTTP 500 | Basculer `apiMode` ne change aucun écran ; un échec affiche un message français et une action de reprise |
 | A-07 | Qualité outillée : lint, e2e versionné, CI et packaging | `eslint.config.js`, `e2e/run.mjs`, `e2e/smoke.mjs`, `.github/workflows/frontend-ci.yml`, `Dockerfile`, `nginx.conf` | `npm run lint`, 16 contrôles `e2e/smoke.mjs`, job CI lint → tests → build → e2e | `npm run verify` passe ; l'image nginx sert l'application avec repli SPA |
 | B-01 | Base de données et schéma serveur | `backend/app/models/*`, `backend/migrations/versions/*` | `backend/tests/test_schema.py`, `backend/tests/test_seed.py` | 26 tables créées, écarts calculés par PostgreSQL, seuil stocké par programme |
+| B-02 | Authentification serveur et rôle décidé par le serveur | `backend/app/api/v1/auth.py`, `backend/app/api/v1/admin.py`, `backend/app/api/deps.py`, `backend/app/services/accounts.py`, `backend/app/core/security.py` | `backend/tests/test_auth.py` — 29 cas : mot de passe haché, doublon d'e-mail, politique de mot de passe, rotation du rafraîchissement, déconnexion, garde par rôle, rôle non usurpable | `POST /api/v1/auth/register`, `login`, `refresh`, `logout`, `GET /api/v1/auth/me` et l'espace administrateur répondent en français ; un rôle refusé donne bien « Accès refusé pour votre rôle » |
 
 ## Règles de correction
 
@@ -82,7 +83,10 @@ ligne correspondante :
 5. **format ou méthode** : les builders, l'espace interactif et le test de
    contrat correspondant ;
 6. **persistance ou réinitialisation** : `demo-state.store.ts`, `data.service.ts` et
-   `reset-controls.spec.ts`.
+   `reset-controls.spec.ts` ;
+7. **rôle, session ou garde d'accès** : côté serveur `backend/app/api/deps.py`,
+   `backend/app/services/accounts.py` et `backend/tests/test_auth.py` ; côté
+   frontend `app.routes.ts` et `app.routes.spec.ts`.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.

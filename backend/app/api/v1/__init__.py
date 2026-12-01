@@ -2,9 +2,15 @@
 
 from fastapi import APIRouter
 
+from app.api.v1 import admin, auth
+
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 
 
 @router.get("/ping")
 def ping() -> dict[str, str]:
     return {"service": "workadapt-api", "version": "v1"}
+
+
+router.include_router(auth.router)
+router.include_router(admin.router)

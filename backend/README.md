@@ -10,7 +10,7 @@ collecteur Python de la racine (`workadapt_agent.py`, `workadapt/`, `tests/`,
 | --- | --- |
 | API | FastAPI (Python 3.12), documentation OpenAPI sur `/docs` |
 | Base | PostgreSQL 16 (SQLAlchemy 2, migrations Alembic) |
-| Auth | Argon2 + JWT (branché à l'incrément B1) |
+| Auth | Argon2id + JWT (HS256) + jeton de rafraîchissement opaque |
 | Qualité | ruff, mypy, pytest, `alembic check` |
 
 ## Base de données locale
@@ -70,6 +70,48 @@ uvicorn app.main:app --reload   # http://localhost:8000
 - Documentation générée : `http://localhost:8000/docs`
 - Santé : `http://localhost:8000/health` (interroge réellement la base)
 
+## Authentification (B1)
+
+Le serveur est l'autorité sur le rôle : le frontend ne peut plus l'usurper. Un
+jeton d'accès JWT court (15 min) accompagne un jeton de rafraîchissement opaque
+(30 jours) **dont seule l'empreinte SHA-256 est stockée**. Chaque
+rafraîchissement fait pivoter le couple et révoque immédiatement le jeton
+utilisé.
+
+| Route | Accès | Effet |
+| --- | --- | --- |
+| `POST /api/v1/auth/register` | public | Crée le compte, attribue l'identifiant métier aux collaborateurs, journalise l'inscription et ouvre une session |
+| `POST /api/v1/auth/login` | public | Vérifie le mot de passe (Argon2id) et ouvre une session |
+| `POST /api/v1/auth/refresh` | public | Renvoie un couple de jetons et révoque le précédent |
+| `POST /api/v1/auth/logout` | authentifié | Révoque le jeton de rafraîchissement du compte connecté |
+| `GET /api/v1/auth/me` | authentifié | Renvoie le compte et le rôle **décidé par la base** |
+| `GET /api/v1/admin/comptes` | `ADMIN` | Annuaire des comptes |
+| `POST /api/v1/admin/comptes/{id}/valider-role` | `ADMIN` | Valide le rôle du compte et journalise la décision |
+
+Règles appliquées côté serveur :
+
+- le mot de passe n'est **jamais** stocké en clair (Argon2id, sel par compte) ;
+- la politique exige au moins 10 caractères, une lettre et un chiffre ;
+- l'adresse e-mail est normalisée en minuscules et unique ;
+- un rôle refusé renvoie `403`, une session absente ou expirée renvoie `401` ;
+- les inscriptions et validations de rôle alimentent le journal d'audit.
+
+> En démonstration, l'inscription accorde le rôle demandé : il porte la mention
+> `role_source = SELF` et attend une validation d'administrateur. Un compte
+> provisionné par la plateforme porte `DEMO`, un rôle validé porte `ADMIN` avec
+> sa date de validation.
+
+Pour essayer :
+
+```powershell
+$login = Invoke-RestMethod -Method Post http://localhost:8000/api/v1/auth/login `
+  -ContentType 'application/json' `
+  -Body '{"email":"yassine.berrada@workadapt.demo","password":"Demo2026!"}'
+
+Invoke-RestMethod http://localhost:8000/api/v1/auth/me `
+  -Headers @{ Authorization = "Bearer $($login.access_token)" }
+```
+
 ## Commandes
 
 ```powershell
@@ -118,5 +160,7 @@ mêmes chiffres.
 ## Portée actuelle
 
 Le schéma, la migration initiale, la sonde de santé et le seed sont en place.
-L'authentification serveur, les routers métier et le raccordement du frontend
-(`apiMode: 'server'`) arrivent dans les incréments B1 à B7.
+L'authentification serveur (inscription, connexion, sessions, gardes par rôle)
+est branchee depuis l'incrément B1. Les routers métier (profil, compétences,
+ingestion du collecteur) et le raccordement du frontend (`apiMode: 'server'`)
+arrivent dans les incréments B2 à B7.
