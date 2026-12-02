@@ -69,6 +69,7 @@ vérité.
 | B-02 | Authentification serveur et rôle décidé par le serveur | `backend/app/api/v1/auth.py`, `backend/app/api/v1/admin.py`, `backend/app/api/deps.py`, `backend/app/services/accounts.py`, `backend/app/core/security.py` | `backend/tests/test_auth.py` — 29 cas : mot de passe haché, doublon d'e-mail, politique de mot de passe, rotation du rafraîchissement, déconnexion, garde par rôle, rôle non usurpable | `POST /api/v1/auth/register`, `login`, `refresh`, `logout`, `GET /api/v1/auth/me` et l'espace administrateur répondent en français ; un rôle refusé donne bien « Accès refusé pour votre rôle » |
 | B-03 | Espace collaborateur et collecte permanente côté serveur | `backend/app/api/v1/profile.py`, `backend/app/api/v1/collection.py`, `backend/app/services/profile.py`, `backend/app/services/skills.py`, `backend/app/services/collection.py` | `backend/tests/test_profile.py` — 11 cas : profil, consentements, compétences, propriété ; `backend/tests/test_collection.py` — 20 cas : rattachement de poste, déduplication, retrait de consentement, agrégation par outil et par jour | Le profil et les écarts du collaborateur connecté sont restitués ; le collecteur local envoie ses relevés à `POST /api/v1/collecte/evenements` sans être modifié, et le fil des observations est regroupé par outil et par jour en français |
 | B-04 | Formation côté serveur : curriculum, décision, preuves et clôture | `backend/app/api/v1/training.py`, `backend/app/services/training.py`, `backend/app/services/training_content.py`, `backend/app/services/verification.py`, `backend/app/services/knowledge.py`, `backend/app/data/knowledge.json` | `backend/tests/test_training.py` — 28 cas : sept formats distincts, seuil 75, curriculum avant validation, modification réelle du superviseur, rejet avec motif, nouvelle tentative après rejet, preuve superficielle refusée, temps crédité égal au curriculum, fin de parcours réinjectée et visible dans le fil, écart non clôturé, preuves invisibles pour un autre collaborateur | Le parcours complet est lisible avant la décision ; une unité n'est terminée qu'après validation de sa preuve ; la fin de formation réinjecte un événement « Formation terminée » dans le fil et laisse l'écart « Partiellement résolu » |
+| B-05 | Évaluation et certification côté serveur : cinq méthodes, score pondéré, seuil, certificat, remédiation | `backend/app/api/v1/evaluation.py`, `backend/app/services/evaluation.py`, `backend/app/services/evaluation_content.py`, `backend/app/schemas/evaluation.py`, `backend/app/models/evaluation.py`, `backend/migrations/versions/b5a2c3d4e506_suivi_evaluation_certificat.py` | `backend/tests/test_evaluation.py` — 23 cas : cinq épreuves distinctes, épreuve refusée avant la fin de la formation, brouillon conservé, seuil issu du programme, score pondéré sur 100, exigence éliminatoire déclarée, réponse longue hors sujet refusée, aucun certificat après un échec, remédiation non bloquante, relecture possible avec une autre méthode, remédiation fermée après réussite, résultat réinjecté dans la collecte, écart laissé ouvert après un échec, réponses invisibles pour un autre collaborateur | La méthode d'évaluation se choisit **après** la formation ; le serveur corrige et décide seul ; un certificat n'existe qu'après une réussite (seuil 75) ; un échec ouvre une remédiation sans bloquer la relecture, et une réussite referme les remédiations |
 
 ## Règles de correction
 
@@ -100,7 +101,19 @@ ligne correspondante :
    `core/data/training/builders.ts`, `core/data/training/helpers.ts`,
    `core/data/step-verification.service.ts` et leurs tests. Les deux
    implémentations doivent rester des ports fidèles : toute divergence de
-   format, de durée, de seuil ou de pondération est un défaut.
+   format, de durée, de seuil ou de pondération est un défaut ;
+10. **correction d'épreuve, score, seuil ou cycle de certification** : côté
+    serveur `backend/app/services/evaluation.py`,
+    `backend/app/services/evaluation_content.py` et
+    `backend/tests/test_evaluation.py` ; côté frontend
+    `core/data/evaluation.service.ts`, `core/data/evaluation/builders.ts` et
+    `core/data/certification.service.ts`. La correction, la pondération, le
+    score sur 100, le seuil et la boucle échec → remédiation / réussite →
+    certificat doivent rester identiques des deux côtés : le serveur est
+    l'autorité, le frontend conserve son adaptateur de démonstration hors
+    ligne. Écart connu, à aligner au raccordement (B7) : côté serveur, un
+    écart « Partiellement résolu » ou « Toujours ouvert » ne redescend jamais au
+    statut « Reconnu » lorsqu'une nouvelle demande est ouverte.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.
@@ -115,6 +128,16 @@ npm run verify
 
 Cette commande enchaîne le lint, la suite Vitest, le build de production et la
 recette e2e versionnée. Elle peut être lancée à l'identique en local et en CI.
+
+Le backend se valide de son côté :
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m mypy app
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m alembic check
+```
 
 Puis le smoke navigateur décrit dans
 [`guide-demo.md`](guide-demo.md), avec les contrôles suivants :

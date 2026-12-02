@@ -300,11 +300,15 @@ def demander_formation(
     gap_id: uuid.UUID,
     format: TrainingFormat,
     justification: str | None = None,
+    commit: bool = True,
 ) -> TrainingRequest:
     """Génère un parcours complet pour un écart et le soumet au superviseur.
 
     Le programme est immédiatement disponible en lecture : rien n'est caché,
     le superviseur voit tout le curriculum avant de décider.
+
+    `commit=False` permet d'enchaîner la création dans une transaction plus
+    large (une remédiation ouverte après un échec d'évaluation, par exemple).
     """
     gap = gap_du_collaborateur(session, employee_id, gap_id)
     skill = session.get(Skill, gap.skill_id)
@@ -372,7 +376,14 @@ def demander_formation(
         )
     )
 
-    if gap.status != GapLifecycle.EN_FORMATION:
+    # Un écart déjà repris ne redescend jamais au statut « reconnu » : ouvrir
+    # une nouvelle demande (remédiation après un échec, approfondissement après
+    # une réussite partielle) confirme la reprise, elle ne l'efface pas.
+    if gap.status not in (
+        GapLifecycle.EN_FORMATION,
+        GapLifecycle.PARTIELLEMENT_RESOLU,
+        GapLifecycle.TOUJOURS_OUVERT,
+    ):
         gap.status = GapLifecycle.RECONNU
 
     _notifier(
@@ -400,8 +411,9 @@ def demander_formation(
         employee_id=employee_id,
     )
 
-    session.commit()
-    session.refresh(request)
+    if commit:
+        session.commit()
+        session.refresh(request)
     return request
 
 

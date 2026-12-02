@@ -1,0 +1,715 @@
+"""Évaluation et certification côté serveur : cinq méthodes, seuil, certificat.
+
+Le serveur est l'autorité : le score est une moyenne pondérée sur 100
+comparée au seuil du programme, un certificat n'existe qu'après une réussite,
+et un échec ouvre une remédiation non bloquante qui laisse la relecture
+possible avec une autre méthode.
+"""
+
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from app.db.seed import EMPLOYEE_ID, seed
+from app.main import app
+from app.models import (
+    Certificate,
+    CollectionEvent,
+    Evaluation,
+    EvaluationRecord,
+    Notification,
+    Remediation,
+    Skill,
+    SkillEstimate,
+    SkillGap,
+    TrainingRequest,
+)
+from app.models.enums import (
+    CollectionSource,
+    GapLifecycle,
+    RemediationStatus,
+    TrainingRequestStatus,
+)
+
+client = TestClient(app)
+
+MOT_DE_PASSE = "Demo2026!"
+MOT_DE_PASSE_INSCRIPTION = "MotDePasse2026!"
+METHODES = [
+    "KNOWLEDGE_TEST",
+    "TECHNICAL_CHALLENGE",
+    "CASE_ANALYSIS",
+    "PROFESSIONAL_DOSSIER",
+    "DEFENSE_INTERVIEW",
+]
+
+
+def connexion(email: str = "soufiane.mechta@workadapt.demo") -> dict[str, str]:
+    reponse = client.post("/api/v1/auth/login", json={"email": email, "password": MOT_DE_PASSE})
+    assert reponse.status_code == 200, reponse.text
+    return {"Authorization": f"Bearer {reponse.json()['access_token']}"}
+
+
+def entetes_employe() -> dict[str, str]:
+    return connexion()
+
+
+def entetes_manager() -> dict[str, str]:
+    return connexion("ahmed.elfellah@workadapt.demo")
+
+
+def ecart(entetes: dict[str, str], code: str = "docker") -> str:
+    reponse = client.get("/api/v1/profil/ecarts", headers=entetes)
+    assert reponse.status_code == 200, reponse.text
+    for item in reponse.json():
+        if item["skill_code"] == code:
+            return str(item["id"])
+    raise AssertionError(f"écart {code} introuvable")
+
+
+def parcours_termine(entetes: dict[str, str], format: str = "PRACTICAL") -> dict:
+    """Parcours complet : demande, validation, démarrage, preuves, clôture."""
+    demande = client.post(
+        "/api/v1/formations/demandes",
+        json={
+            "gap_id": ecart(entetes),
+            "format": format,
+            "justification": "Combler l’écart Docker sur les gestes du poste.",
+        },
+        headers=entetes,
+    )
+    assert demande.status_code == 201, demande.text
+    request = demande.json()
+
+    client.post(
+        f"/api/v1/formations/demandes/{request['id']}/decision",
+        json={"decision": "APPROVE", "note": "Curriculum validé."},
+        headers=entetes_manager(),
+    )
+    client.post(f"/api/v1/formations/demandes/{request['id']}/demarrer", headers=entetes)
+
+    programme = client.get(
+        f"/api/v1/formations/demandes/{request['id']}/programme", headers=entetes
+    ).json()
+    unites = programme["content"]["labs"]
+    for unite in unites:
+        client.post(
+            f"/api/v1/formations/demandes/{request['id']}/preuves",
+            json={
+                "unit_id": unite["id"],
+                "narrative": (
+                    "J’ai réalisé l’objectif du lab : la preuve est produite, les "
+                    "décisions sont justifiées et chaque étape a été documentée."
+                ),
+                "duration_minutes": unite["estimatedMinutes"],
+                "kind": "COMMANDES",
+                "steps": [
+                    {"label": s, "done": True, "detail": "Étape réalisée et documentée."}
+                    for s in unite["steps"][:3]
+                ],
+                "criteria": [
+                    {
+                        "label": c,
+                        "done": True,
+                        "detail": "Critère observé sur le résultat obtenu.",
+                    }
+                    for c in unite["successCriteria"][:3]
+                ],
+                "commands": ["docker build -t demo .", "docker run --rm demo"],
+                "outputs": [
+                    "Successfully built 4f2a1b0c9d8e",
+                    "conteneur démarré et_ctrl vérifié",
+                ],
+            },
+            headers=entetes,
+        )
+        client.post(
+            f"/api/v1/formations/demandes/{request['id']}/unites/{unite['id']}/terminer",
+            headers=entetes,
+        )
+
+    client.post(
+        f"/api/v1/formations/demandes/{request['id']}/preuve-fin",
+        json={
+            "proof": (
+                "Résultat d’exécution produit, journal des commandes et décisions joint au dossier."
+            )
+        },
+        headers=entetes,
+    )
+    cloture = client.post(f"/api/v1/formations/demandes/{request['id']}/cloturer", headers=entetes)
+    assert cloture.status_code == 200, cloture.text
+    return request
+
+
+def ouvrir_epreuve(entetes: dict[str, str], request: dict, method: str) -> dict:
+    reponse = client.post(
+        f"/api/v1/evaluations/demandes/{request['id']}/epreuves",
+        json={"method": method},
+        headers=entetes,
+    )
+    assert reponse.status_code == 201, reponse.text
+    return reponse.json()
+
+
+def texte_couvrant(texte: str, prefixe: str = "Attendu") -> str:
+    """Réponse qui cite réellement les notions attendues.
+
+    Le correcteur mesure la couverture des thèmes : une réponse générique,
+    même longue, ne démontre rien. Les thèmes sont donc repris tels quels,
+    pour que le correcteur retrouve les expressions courtes comme « CI/CD ».
+    """
+    corps = " ".join(texte.split())
+    return (
+        f"{prefixe} : {corps}. Cette justification est complète, elle cite les "
+        "notions attendues et s'appuie sur un exemple concret tiré du poste."
+    )
+
+
+def reponses_solides(document: dict, method: str) -> dict:
+    """Réponses parfaites pour l'épreuve : le collaborateur maîtrise le sujet."""
+    if method == "KNOWLEDGE_TEST":
+        answers = {}
+        for section in document["sections"]:
+            for question in section["questions"]:
+                if question["type"] in ("QCM", "TRUE_FALSE", "SCENARIO", "MULTI"):
+                    answers[question["id"]] = list(question["correctIndexes"])
+                else:
+                    answers[question["id"]] = texte_couvrant(question.get("explanation", ""))
+        return answers
+    if method == "TECHNICAL_CHALLENGE":
+        answers = {}
+        for task in document["tasks"]:
+            answers[task["id"]] = list(range(len(task["successCriteria"])))
+            answers[f"{task['id']}::note"] = texte_couvrant(
+                " ".join(task["successCriteria"]), "Résultat"
+            )
+            answers[f"{task['id']}::log"] = (
+                "docker build -t demo .\ndocker run --rm demo\nsortie observée"
+            )
+        return answers
+    if method == "CASE_ANALYSIS":
+        return {
+            question["id"]: texte_couvrant(" ".join(question["expectedThemes"]), "Raisonnement")
+            for question in document["questions"]
+        }
+    if method == "PROFESSIONAL_DOSSIER":
+        answers = {
+            requirement["id"]: texte_couvrant(
+                f"{requirement['label']} {requirement['description']}", "Dossier"
+            )
+            for requirement in document["requirements"]
+        }
+        answers.update(
+            {
+                question["id"]: texte_couvrant(" ".join(question["expectedThemes"]), "Entretien")
+                for question in document["defenseQuestions"]
+            }
+        )
+        return answers
+    return {
+        question["id"]: texte_couvrant(" ".join(question["expectedThemes"]), "Réponse")
+        for question in document["questions"]
+    }
+
+
+def reponses_faibles(document: dict, method: str) -> dict:
+    """Réponses qui ne démontrent pas la maîtrise."""
+    if method == "KNOWLEDGE_TEST":
+        return {
+            question["id"]: []
+            for section in document["sections"]
+            for question in section["questions"]
+        }
+    if method == "TECHNICAL_CHALLENGE":
+        return {task["id"]: [] for task in document["tasks"]}
+    if method == "CASE_ANALYSIS":
+        return {question["id"]: "Réponse trop courte." for question in document["questions"]}
+    if method == "PROFESSIONAL_DOSSIER":
+        return {requirement["id"]: "Trop court." for requirement in document["requirements"]}
+    return {question["id"]: "Je ne sais pas." for question in document["questions"]}
+
+
+def remettre(entetes: dict[str, str], epreuve: dict, answers: dict) -> dict:
+    reponse = client.post(
+        f"/api/v1/evaluations/epreuves/{epreuve['id']}/remettre",
+        json={"answers": answers},
+        headers=entetes,
+    )
+    assert reponse.status_code == 200, reponse.text
+    return reponse.json()
+
+
+def finaliser(entetes: dict[str, str], epreuve: dict) -> dict:
+    reponse = client.post(
+        f"/api/v1/evaluations/epreuves/{epreuve['id']}/finaliser", headers=entetes
+    )
+    assert reponse.status_code == 200, reponse.text
+    return reponse.json()
+
+
+# --- Ouverture des épreuves ------------------------------------------------
+
+
+def test_les_cinq_methodes_produisent_des_epreuves_distinctes(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+
+    titres: set[str] = set()
+    identifiants: set[str] = set()
+    for method in METHODES:
+        epreuve = ouvrir_epreuve(entetes, request, method)
+        assert epreuve["method"] == method
+        assert epreuve["document"]["method"] == method
+        assert epreuve["document"]["instructions"]
+        assert epreuve["duration_minutes"] > 0
+        titres.add(epreuve["document"]["title"])
+        identifiants.add(epreuve["id"])
+
+    assert len(titres) == 5
+    assert len(identifiants) == 5
+
+
+def test_epreuve_refusee_avant_la_fin_de_la_formation(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    demande = client.post(
+        "/api/v1/formations/demandes",
+        json={"gap_id": ecart(entetes), "format": "PRACTICAL"},
+        headers=entetes,
+    ).json()
+
+    reponse = client.post(
+        f"/api/v1/evaluations/demandes/{demande['id']}/epreuves",
+        json={"method": "KNOWLEDGE_TEST"},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 409
+    assert "formation" in reponse.json()["detail"].lower()
+
+
+def test_epreuve_refusee_a_un_autre_collaborateur(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    inscription = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "yanis.benali@workadapt.demo",
+            "password": MOT_DE_PASSE_INSCRIPTION,
+            "first_name": "Yanis",
+            "last_name": "Benali",
+            "role": "EMPLOYEE",
+        },
+    )
+    entetes_autre = {"Authorization": f"Bearer {inscription.json()['access_token']}"}
+
+    reponse = client.post(
+        f"/api/v1/evaluations/demandes/{request['id']}/epreuves",
+        json={"method": "CASE_ANALYSIS"},
+        headers=entetes_autre,
+    )
+
+    assert reponse.status_code == 403
+
+
+def test_le_brouillon_est_conserve_pendant_la_passation(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+    reponses = reponses_solides(epreuve["document"], "CASE_ANALYSIS")
+
+    brouillon = client.post(
+        f"/api/v1/evaluations/epreuves/{epreuve['id']}/brouillon",
+        json={"answers": reponses},
+        headers=entetes,
+    )
+    assert brouillon.status_code == 200
+    assert brouillon.json()["answers"] == reponses
+    assert brouillon.json()["status"] == "EN_COURS"
+
+    relu = client.get(f"/api/v1/evaluations/epreuves/{epreuve['id']}", headers=entetes)
+    assert relu.json()["answers"] == reponses
+
+
+def test_le_niveau_de_reussite_vient_du_programme(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    rapport = remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+
+    assert rapport["pass_score"] == 75
+    assert rapport["report"]["passScore"] == 75
+
+
+# --- Correction ------------------------------------------------------------
+
+
+def test_une_reponse_solide_reussit_et_donne_un_certificat(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    rapport = remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    assert rapport["passed"] is True
+    assert rapport["decision"] == "REUSSI"
+    assert rapport["score"] >= 75
+
+    issue = finaliser(entetes, epreuve)
+    assert issue["outcome"] == "CERTIFIED"
+    assert issue["certificate_id"]
+    assert issue["serial"].startswith("WA-")
+
+    session.expire_all()
+    certificat = session.get(Certificate, UUID(issue["certificate_id"]))
+    assert certificat is not None
+    assert certificat.score == rapport["score"]
+    assert certificat.level_before == 45
+    assert certificat.level_after > 45
+    assert certificat.criteria
+
+
+def test_le_score_est_une_moyenne_ponderee_sur_cent(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
+
+    rapport = remettre(entetes, epreuve, reponses_solides(epreuve["document"], "DEFENSE_INTERVIEW"))
+
+    assert 0 <= rapport["score"] <= 100
+    assert rapport["score"] == 100
+    critere = rapport["report"]["criteria"][-1]
+    assert critere["id"] == "defense-global"
+    assert critere["weight"] == 100
+    assert critere["max"] == 100
+
+
+def test_une_exigence_eliminatoire_invalide_malgre_un_bon_score(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "PROFESSIONAL_DOSSIER")
+    document = epreuve["document"]
+
+    # Toutes les exigences sont remplies, sauf une exigence obligatoire.
+    reponses = reponses_solides(document, "PROFESSIONAL_DOSSIER")
+    obligatoire = next(item for item in document["requirements"] if item["mandatory"])
+    reponses[obligatoire["id"]] = "Trop court."
+
+    rapport = remettre(entetes, epreuve, reponses)
+
+    assert rapport["passed"] is False
+    assert rapport["decision"] == "ECHOUE"
+    assert rapport["blocking_failures"]
+    assert obligatoire["label"] in rapport["blocking_failures"][0]
+
+
+def test_le_critere_eliminatoire_est_declare_et_non_deduit(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "TECHNICAL_CHALLENGE")
+    document = epreuve["document"]
+
+    for task in document["tasks"]:
+        assert task["blockingCriteria"] == [0]
+
+    # Le premier critère n'est pas satisfait : la tâche est invalidée.
+    reponses = reponses_solides(document, "TECHNICAL_CHALLENGE")
+    reponses[document["tasks"][0]["id"]] = []
+
+    rapport = remettre(entetes, epreuve, reponses)
+
+    assert rapport["passed"] is False
+    assert rapport["blocking_failures"]
+    assert "éliminatoire" in rapport["blocking_failures"][0]
+
+
+def test_une_reponse_longue_hors_sujet_ne_demontre_pas_la_maitrise(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
+    document = epreuve["document"]
+
+    reponses = reponses_solides(document, "DEFENSE_INTERVIEW")
+    fondamentale = next(item for item in document["questions"] if item["blocking"])
+    reponses[fondamentale["id"]] = (
+        "Le sujet est vaste et complexe, il comporte de nombreux aspects que "
+        "chaque professionnel devrait explorer avec attention et méthode."
+    )
+
+    rapport = remettre(entetes, epreuve, reponses)
+
+    assert rapport["passed"] is False
+    assert rapport["blocking_failures"]
+    assert "Maîtrise non démontrée" in rapport["blocking_failures"][0]
+
+
+def test_une_evaluation_echouee_ne_delivre_aucun_certificat(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+
+    rapport = remettre(entetes, epreuve, reponses_faibles(epreuve["document"], "CASE_ANALYSIS"))
+    assert rapport["passed"] is False
+
+    issue = finaliser(entetes, epreuve)
+    assert issue["outcome"] == "REMEDIATION"
+    assert issue["certificate_id"] is None
+
+    session.expire_all()
+    assert session.scalar(select(func.count()).select_from(Certificate)) == 0
+
+
+# --- Remédiation et relecture ----------------------------------------------
+
+
+def test_un_echec_ouvre_une_remediation_non_bloquante(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+    remettre(entetes, epreuve, reponses_faibles(epreuve["document"], "CASE_ANALYSIS"))
+
+    issue = finaliser(entetes, epreuve)
+    assert issue["outcome"] == "REMEDIATION"
+
+    session.expire_all()
+    remediation = session.get(Remediation, UUID(issue["remediation_id"]))
+    assert remediation is not None
+    assert remediation.status == RemediationStatus.OPEN
+    assert remediation.reason
+
+    # La remédiation ne bloque pas la relecture : une autre méthode reste
+    # ouvrable sur la demande d'origine.
+    seconde = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
+    assert seconde["method"] == "DEFENSE_INTERVIEW"
+
+    # La demande d'origine n'est jamais close par un échec.
+    originelle = session.get(TrainingRequest, UUID(request["id"]))
+    assert originelle is not None
+    assert originelle.status == TrainingRequestStatus.COMPLETED
+    assert originelle.certificate_id is None
+
+
+def test_la_remediation_genere_un_parcours_soumis_au_superviseur(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+    remettre(entetes, epreuve, reponses_faibles(epreuve["document"], "CASE_ANALYSIS"))
+    issue = finaliser(entetes, epreuve)
+
+    session.expire_all()
+    remediation = session.get(Remediation, UUID(issue["remediation_id"]))
+    assert remediation is not None
+    nouvelle = session.get(TrainingRequest, remediation.request_id)
+    assert nouvelle is not None
+    assert nouvelle.status == TrainingRequestStatus.PENDING
+    assert nouvelle.gap_id == UUID(request["gap_id"])
+    assert remediation.program
+    assert remediation.program["completion"]["passScore"] == 75
+
+
+def test_une_relecture_avec_une_autre_methode_peut_reussir(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    premiere = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+    remettre(entetes, premiere, reponses_faibles(premiere["document"], "CASE_ANALYSIS"))
+    finaliser(entetes, premiere)
+
+    seconde = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
+    rapport = remettre(entetes, seconde, reponses_solides(seconde["document"], "DEFENSE_INTERVIEW"))
+    assert rapport["passed"] is True
+
+    issue = finaliser(entetes, seconde)
+    assert issue["outcome"] == "CERTIFIED"
+
+
+def test_la_reussite_ferme_les_remediations_en_cours(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    premiere = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+    remettre(entetes, premiere, reponses_faibles(premiere["document"], "CASE_ANALYSIS"))
+    finaliser(entetes, premiere)
+
+    seconde = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
+    remettre(entetes, seconde, reponses_solides(seconde["document"], "DEFENSE_INTERVIEW"))
+    finaliser(entetes, seconde)
+
+    session.expire_all()
+    remediations = session.scalars(select(Remediation)).all()
+    assert remediations
+    assert all(item.status == RemediationStatus.CLOSED for item in remediations)
+    assert all(item.closed_at is not None for item in remediations)
+
+
+def test_apres_un_certificat_aucune_nouvelle_evaluation(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    finaliser(entetes, epreuve)
+
+    reponse = client.post(
+        f"/api/v1/evaluations/demandes/{request['id']}/epreuves",
+        json={"method": "CASE_ANALYSIS"},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 409
+    assert "certificat" in reponse.json()["detail"].lower()
+
+
+# --- Conséquences de l'évaluation ------------------------------------------
+
+
+def test_le_resultat_est_reinjecte_dans_la_collecte(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    finaliser(entetes, epreuve)
+
+    session.expire_all()
+    evenement = session.scalar(
+        select(CollectionEvent).where(CollectionEvent.event_id == f"er-{epreuve['id']}")
+    )
+    assert evenement is not None
+    assert evenement.source == CollectionSource.EVALUATION_RESULT
+    assert evenement.event_type == "ASSESSMENT_DONE"
+    assert evenement.skill_codes == ["docker"]
+    assert evenement.observed is True
+
+    fil = client.get("/api/v1/collecte/evenements", headers=entetes).json()
+    assert any(item["source"] == "EVALUATION_RESULT" for item in fil)
+
+
+def test_le_niveau_estime_progresse_apres_reussite(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    rapport = remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    finaliser(entetes, epreuve)
+
+    session.expire_all()
+    skill = session.scalar(select(Skill).where(Skill.code == "docker"))
+    estimation = session.scalar(
+        select(SkillEstimate).where(
+            SkillEstimate.employee_id == EMPLOYEE_ID,
+            SkillEstimate.skill_id == skill.id,
+        )
+    )
+    assert estimation is not None
+    assert estimation.level == rapport["report"]["levelAfter"]
+    assert estimation.source == "CERTIFIED"
+    assert estimation.confidence == 0.95
+
+
+def test_l_ecart_reste_ouvert_apres_un_echec(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+    remettre(entetes, epreuve, reponses_faibles(epreuve["document"], "CASE_ANALYSIS"))
+    finaliser(entetes, epreuve)
+
+    session.expire_all()
+    gap = session.get(SkillGap, UUID(request["gap_id"]))
+    assert gap is not None
+    assert gap.status == GapLifecycle.TOUJOURS_OUVERT
+    assert gap.resolved_at is None
+
+
+def test_la_notification_de_certificat_est_adressee(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    finaliser(entetes, epreuve)
+
+    session.expire_all()
+    notification = session.scalar(
+        select(Notification).where(Notification.type == "CERTIFICATE_ISSUED")
+    )
+    assert notification is not None
+    assert notification.employee_id == EMPLOYEE_ID
+    assert "RH" in notification.audience
+
+
+def test_le_certificat_est_lisible_par_le_superviseur(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    finaliser(entetes, epreuve)
+
+    certificats = client.get("/api/v1/evaluations/certificats", headers=entetes_manager())
+    assert certificats.status_code == 200
+    assert len(certificats.json()) == 1
+    assert certificats.json()[0]["serial"].startswith("WA-")
+
+
+def test_les_reponses_ne_sont_visibles_que_par_leur_auteur(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "CASE_ANALYSIS"))
+
+    inscription = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "yanis.benali@workadapt.demo",
+            "password": MOT_DE_PASSE_INSCRIPTION,
+            "first_name": "Yanis",
+            "last_name": "Benali",
+            "role": "EMPLOYEE",
+        },
+    )
+    entetes_autre = {"Authorization": f"Bearer {inscription.json()['access_token']}"}
+
+    lecture = client.get(f"/api/v1/evaluations/epreuves/{epreuve['id']}", headers=entetes_autre)
+    rapport = client.get(
+        f"/api/v1/evaluations/epreuves/{epreuve['id']}/rapport", headers=entetes_autre
+    )
+
+    assert lecture.status_code == 403
+    assert rapport.status_code == 403
+
+
+def test_la_correction_est_conservee_en_base(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+
+    session.expire_all()
+    record = session.scalar(
+        select(EvaluationRecord).where(EvaluationRecord.evaluation_id == UUID(epreuve["id"]))
+    )
+    assert record is not None
+    assert record.passed is True
+    assert record.criterion_results
+    assert record.report["decision"] == "REUSSI"
+    assert session.scalar(select(func.count()).select_from(Evaluation)) == 1

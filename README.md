@@ -84,8 +84,10 @@ uvicorn app.main:app --port 8010 --reload
 > cette machine.
 
 Le frontend reste volontairement en mode démonstration autonome ; le port
-`WorkAdaptApi` est déjà en place et le raccordement aux écrans arrive dans les
-prochains incréments.
+`WorkAdaptApi` est déjà en place. Le serveur prend déjà en charge
+l'authentification (B1), l'espace collaborateur et la collecte permanente
+(B2/B3), la formation (B4) et l'évaluation et la certification (B5) ; le
+raccordement aux écrans arrive dans les prochains incréments.
 
 - [README du backend](backend/README.md)
 

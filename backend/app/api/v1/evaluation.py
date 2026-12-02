@@ -1,0 +1,399 @@
+"""Espace évaluation : cinq méthodes, correction, certification, remédiation.
+
+Le collaborateur ne manipule que ses propres épreuves ; le serveur corrige,
+décide et certifie. Aucun rôle n'est lu dans le navigateur.
+"""
+
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.deps import employee_id_de, get_current_user
+from app.core.db import get_db
+from app.models import (
+    Certificate,
+    Evaluation,
+    EvaluationRecord,
+    Remediation,
+    User,
+)
+from app.models.enums import EvaluationMethod, Role
+from app.schemas.evaluation import (
+    CertificateOut,
+    EvaluationAnswersIn,
+    EvaluationOpenIn,
+    EvaluationOut,
+    EvaluationRecordOut,
+    FinalizationOut,
+    RemediationOut,
+)
+from app.services import evaluation, training
+
+router = APIRouter(prefix="/evaluations", tags=["evaluation"])
+
+
+def _vers_schema(item: Evaluation, attempt: int = 1) -> EvaluationOut:
+    """Vue publique d'une épreuve."""
+    return EvaluationOut(
+        id=item.id,
+        request_id=item.request_id,
+        employee_id=item.employee_id,
+        method=item.method,
+        status=item.status,
+        document=dict(item.document or {}),
+        answers=dict(item.answers or {}),
+        duration_minutes=item.duration_minutes,
+        attempt=attempt,
+        draft_saved_at=item.draft_saved_at,
+        opened_at=item.opened_at,
+        submitted_at=item.submitted_at,
+    )
+
+
+def _record(record: EvaluationRecord) -> EvaluationRecordOut:
+    """Vue publique d'une correction."""
+    rapport = dict(record.report or {})
+    return EvaluationRecordOut(
+        id=record.id,
+        evaluation_id=record.evaluation_id,
+        request_id=record.request_id,
+        score=float(record.score),
+        passed=bool(record.passed),
+        pass_score=int(rapport.get("passScore") or 75),
+        decision=str(rapport.get("decision") or ("REUSSI" if record.passed else "ECHOUE")),
+        blocking_failures=list(record.blocking_failures or []),
+        criterion_results=list(record.criterion_results or []),
+        report=rapport,
+        corrected_at=record.corrected_at,
+    )
+
+
+def _certificat(certificate: Certificate) -> CertificateOut:
+    """Vue publique d'un certificat."""
+    return CertificateOut(
+        id=certificate.id,
+        serial=certificate.serial,
+        request_id=certificate.request_id,
+        evaluation_id=certificate.evaluation_id,
+        employee_id=certificate.employee_id,
+        formation_title=certificate.formation_title,
+        skill_label=certificate.skill_label,
+        method=certificate.method,
+        format=certificate.format.value,
+        score=float(certificate.score),
+        level_before=certificate.level_before,
+        level_after=certificate.level_after,
+        criteria=list(certificate.criteria or []),
+        issued_at=certificate.issued_at,
+    )
+
+
+def _remediation(remediation: Remediation) -> RemediationOut:
+    """Vue publique d'une remédiation."""
+    return RemediationOut(
+        id=remediation.id,
+        request_id=remediation.request_id,
+        evaluation_id=remediation.evaluation_id,
+        employee_id=remediation.employee_id,
+        status=remediation.status,
+        reason=remediation.reason,
+        created_at=remediation.created_at,
+        closed_at=remediation.closed_at,
+    )
+
+
+def _tentatives(session: Session, request_id: uuid.UUID) -> int:
+    return int(
+        session.scalar(
+            select(func.count()).select_from(Evaluation).where(Evaluation.request_id == request_id)
+        )
+        or 0
+    )
+
+
+@router.get("/demandes/{request_id}/epreuves", response_model=list[EvaluationOut])
+def lister_epreuves(
+    request_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> list[EvaluationOut]:
+    """Épreuves ouvertes sur une demande de formation du collaborateur."""
+    request = training.demande_du_collaborateur(session, request_id, employee_id)
+    epreuves = list(
+        session.scalars(
+            select(Evaluation)
+            .where(Evaluation.request_id == request.id)
+            .order_by(Evaluation.created_at)
+        ).all()
+    )
+    return [_vers_schema(item, len(epreuves)) for item in epreuves]
+
+
+@router.post(
+    "/demandes/{request_id}/epreuves",
+    response_model=EvaluationOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def ouvrir(
+    request_id: uuid.UUID,
+    donnees: EvaluationOpenIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> EvaluationOut:
+    """Ouvre une épreuve : la méthode est choisie après la formation."""
+    try:
+        item = evaluation.ouvrir_evaluation(
+            session,
+            request_id=request_id,
+            employee_id=employee_id,
+            method=donnees.method,
+        )
+    except training.NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except training.UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except evaluation.EvaluationNotAllowed as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    return _vers_schema(item, _tentatives(session, item.request_id))
+
+
+@router.get("/epreuves/{evaluation_id}", response_model=EvaluationOut)
+def lire(
+    evaluation_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> EvaluationOut:
+    """Détail d'une épreuve du collaborateur connecté."""
+    try:
+        item = evaluation.evaluation_du_collaborateur(session, evaluation_id, employee_id)
+    except evaluation.UnknownEvaluation as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Épreuve introuvable.",
+        ) from error
+    except evaluation.NotEvaluationOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette épreuve ne vous appartient pas.",
+        ) from error
+    return _vers_schema(item, _tentatives(session, item.request_id))
+
+
+@router.post("/epreuves/{evaluation_id}/demarrer", response_model=EvaluationOut)
+def demarrer(
+    evaluation_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> EvaluationOut:
+    """Démarre la passation de l'épreuve."""
+    try:
+        item = evaluation.demarrer_evaluation(
+            session, evaluation_id=evaluation_id, employee_id=employee_id
+        )
+    except evaluation.UnknownEvaluation as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Épreuve introuvable.",
+        ) from error
+    except evaluation.NotEvaluationOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette épreuve ne vous appartient pas.",
+        ) from error
+    except evaluation.InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cette épreuve n’est plus dans un état permettant de la commencer.",
+        ) from error
+    return _vers_schema(item, _tentatives(session, item.request_id))
+
+
+@router.post("/epreuves/{evaluation_id}/brouillon", response_model=EvaluationOut)
+def brouillon(
+    evaluation_id: uuid.UUID,
+    donnees: EvaluationAnswersIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> EvaluationOut:
+    """Conserve les réponses saisies sans clore l'épreuve."""
+    try:
+        item = evaluation.enregistrer_brouillon(
+            session,
+            evaluation_id=evaluation_id,
+            employee_id=employee_id,
+            answers=donnees.answers,
+        )
+    except evaluation.UnknownEvaluation as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Épreuve introuvable.",
+        ) from error
+    except evaluation.NotEvaluationOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette épreuve ne vous appartient pas.",
+        ) from error
+    except evaluation.InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cette épreuve n’est plus en cours : le brouillon n’est pas conservé.",
+        ) from error
+    return _vers_schema(item, _tentatives(session, item.request_id))
+
+
+@router.post("/epreuves/{evaluation_id}/remettre", response_model=EvaluationRecordOut)
+def remettre(
+    evaluation_id: uuid.UUID,
+    donnees: EvaluationAnswersIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> EvaluationRecordOut:
+    """Remet l'épreuve : le serveur corrige et rend le rapport."""
+    try:
+        _item, record = evaluation.remettre_evaluation(
+            session,
+            evaluation_id=evaluation_id,
+            employee_id=employee_id,
+            answers=donnees.answers,
+        )
+    except evaluation.UnknownEvaluation as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Épreuve introuvable.",
+        ) from error
+    except evaluation.NotEvaluationOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette épreuve ne vous appartient pas.",
+        ) from error
+    except evaluation.InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cette épreuve n’est plus dans un état permettant une remise.",
+        ) from error
+    return _record(record)
+
+
+@router.get("/epreuves/{evaluation_id}/rapport", response_model=EvaluationRecordOut)
+def rapport(
+    evaluation_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> EvaluationRecordOut:
+    """Rapport de correction de l'épreuve."""
+    try:
+        item = evaluation.evaluation_du_collaborateur(session, evaluation_id, employee_id)
+    except evaluation.UnknownEvaluation as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Épreuve introuvable.",
+        ) from error
+    except evaluation.NotEvaluationOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette épreuve ne vous appartient pas.",
+        ) from error
+    record = evaluation.record_de_evaluation(session, item.id)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Cette épreuve n’a pas encore été corrigée.",
+        )
+    return _record(record)
+
+
+@router.post("/epreuves/{evaluation_id}/finaliser", response_model=FinalizationOut)
+def finaliser(
+    evaluation_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> FinalizationOut:
+    """Clôture le cycle : certificat après réussite, remédiation après échec."""
+    try:
+        issue = evaluation.finaliser_evaluation(
+            session, evaluation_id=evaluation_id, employee_id=employee_id
+        )
+    except evaluation.UnknownEvaluation as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Épreuve introuvable.",
+        ) from error
+    except evaluation.NotEvaluationOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette épreuve ne vous appartient pas.",
+        ) from error
+    except evaluation.NoRecord as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cette épreuve n’a pas encore été corrigée.",
+        ) from error
+    except evaluation.InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le cycle de certification ne peut pas être clôturé dans cet état.",
+        ) from error
+    return FinalizationOut(
+        outcome=issue["outcome"],
+        certificate_id=issue.get("certificate_id"),
+        serial=issue.get("serial"),
+        remediation_id=issue.get("remediation_id"),
+        report=issue.get("report") or {},
+    )
+
+
+@router.get("/certificats", response_model=list[CertificateOut])
+def lister_certificats(
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_db),
+) -> list[CertificateOut]:
+    """Certificats du collaborateur connecté.
+
+    Le superviseur et l'administrateur peuvent consulter les certificats de
+    leur équipe : un certificat atteste d'un parcours, pas d'un secret.
+    """
+    if current_user.role in (Role.MANAGER, Role.ADMIN):
+        certificats = list(
+            session.scalars(select(Certificate).order_by(Certificate.issued_at.desc())).all()
+        )
+        return [_certificat(certificate) for certificate in certificats]
+    if current_user.employee_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Aucun espace collaborateur n’est rattaché à ce compte.",
+        )
+    certificats = evaluation.certificats_du_collaborateur(session, current_user.employee_id)
+    return [_certificat(certificate) for certificate in certificats]
+
+
+@router.get("/remediations", response_model=list[RemediationOut])
+def lister_remediations(
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> list[RemediationOut]:
+    """Remédiations du collaborateur connecté."""
+    return [
+        _remediation(remediation)
+        for remediation in evaluation.remediations_du_collaborateur(session, employee_id)
+    ]
+
+
+@router.get("/methodes", response_model=list[str])
+def lister_methodes() -> list[str]:
+    """Les cinq méthodes d'évaluation disponibles."""
+    return [method.value for method in EvaluationMethod]
+
+
+__all__: list[Any] = ["router"]

@@ -55,7 +55,9 @@ def migrated_database() -> Iterator[None]:
 def clean_tables() -> Iterator[None]:
     """Vide les tables entre deux tests, sans toucher au schéma."""
     with db_engine.begin() as connection:
-        tables = ", ".join(f'"{table.name}"' for table in reversed(Base.metadata.sorted_tables))
+        # `TRUNCATE ... CASCADE` n'a pas besoin d'un ordre de dépendance et
+        # `sorted_tables` avertit sur les cycles de clés étrangères du schéma.
+        tables = ", ".join(f'"{table.name}"' for table in Base.metadata.tables.values())
         connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     yield
 

@@ -1,0 +1,104 @@
+"""Contrats du domaine Évaluation et Certification."""
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.enums import EvaluationMethod, EvaluationStatus, RemediationStatus
+
+
+class EvaluationOpenIn(BaseModel):
+    """Choix de la méthode d'évaluation, après la fin de la formation."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    method: EvaluationMethod
+
+
+class EvaluationAnswersIn(BaseModel):
+    """Réponses transmises à l'épreuve.
+
+    Les réponses libres sont des chaînes, les réponses à choix sont des listes
+    d'index : la forme est celle du contrat frontend.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    answers: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvaluationOut(BaseModel):
+    """Épreuve d'évaluation, telle que le frontend la consomme."""
+
+    id: UUID
+    request_id: UUID
+    employee_id: str
+    method: EvaluationMethod
+    status: EvaluationStatus
+    document: dict[str, Any]
+    answers: dict[str, Any]
+    duration_minutes: int
+    attempt: int
+    draft_saved_at: datetime | None
+    opened_at: datetime | None
+    submitted_at: datetime | None
+
+
+class EvaluationRecordOut(BaseModel):
+    """Correction : score pondéré, seuil et exigences éliminatoires."""
+
+    id: UUID
+    evaluation_id: UUID
+    request_id: UUID
+    score: float
+    passed: bool
+    pass_score: int
+    decision: str
+    blocking_failures: list[str] = Field(default_factory=list)
+    criterion_results: list[Any] = Field(default_factory=list)
+    report: dict[str, Any]
+    corrected_at: datetime
+
+
+class CertificateOut(BaseModel):
+    """Certificat interne, sans valeur réglementaire."""
+
+    id: UUID
+    serial: str
+    request_id: UUID
+    evaluation_id: UUID
+    employee_id: str
+    formation_title: str
+    skill_label: str
+    method: EvaluationMethod
+    format: str
+    score: float
+    level_before: int
+    level_after: int
+    criteria: list[Any] = Field(default_factory=list)
+    issued_at: datetime
+
+
+class RemediationOut(BaseModel):
+    """Remédiation non bloquante ouverte après un échec."""
+
+    id: UUID
+    request_id: UUID
+    evaluation_id: UUID | None
+    employee_id: str
+    status: RemediationStatus
+    reason: str
+    created_at: datetime
+    closed_at: datetime | None
+
+
+class FinalizationOut(BaseModel):
+    """Issue de la clôture d'une épreuve."""
+
+    outcome: str
+    certificate_id: UUID | None = None
+    serial: str | None = None
+    remediation_id: UUID | None = None
+    report: dict[str, Any] = Field(default_factory=dict)

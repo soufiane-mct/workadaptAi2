@@ -1,0 +1,1449 @@
+"""Évaluation et certification côté serveur.
+
+Le serveur est l'autorité du domaine Évaluation :
+
+- l'employé choisit sa méthode **après** la fin de la formation ;
+- le document de l'épreuve est construit à partir du parcours réellement
+  suivi (jamais d'un gabarit générique) ;
+- la correction est un port fidèle de l'agent du frontend : mêmes pondérations,
+  mêmes seuils, mêmes règles éliminatoires ;
+- le score est une **moyenne pondérée sur 100**, comparée au seuil du
+  programme (`program.completion.passScore`) ;
+- un certificat n'existe qu'après une réussite ; un échec ouvre une
+  remédiation **non bloquante** et laisse la main pour une relecture avec
+  une autre méthode ;
+- le résultat est réinjecté dans la collecte permanente.
+"""
+
+import math
+import re
+import unicodedata
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.models import (
+    AuditEntry,
+    Certificate,
+    CollectionEvent,
+    DataSource,
+    Evaluation,
+    EvaluationRecord,
+    Evidence,
+    Notification,
+    Program,
+    Remediation,
+    Skill,
+    SkillEstimate,
+    SkillEstimateHistory,
+    SkillGap,
+    TrainingRequest,
+)
+from app.models.enums import (
+    AppNotificationType,
+    CollectionEventType,
+    CollectionSource,
+    DataSourceStatus,
+    EvaluationMethod,
+    EvaluationStatus,
+    GapLifecycle,
+    RemediationStatus,
+    SkillChangeCause,
+    SkillSource,
+    TrainingRequestStatus,
+)
+from app.services import training
+from app.services.evaluation_content import build_evaluation_document, program_topics
+
+# Libellés français des méthodes, repris du contrat frontend.
+LIBELLES_METHODES: dict[str, str] = {
+    EvaluationMethod.KNOWLEDGE_TEST.value: "Test de connaissances",
+    EvaluationMethod.TECHNICAL_CHALLENGE.value: "Épreuve technique",
+    EvaluationMethod.CASE_ANALYSIS.value: "Analyse de cas",
+    EvaluationMethod.PROFESSIONAL_DOSSIER.value: "Dossier professionnel",
+    EvaluationMethod.DEFENSE_INTERVIEW.value: "Soutenance professionnelle",
+}
+
+LIBELLES_KIND = {
+    "FOND": "Fondamental",
+    "RELANCE": "Relance",
+    "CONTRE_EXEMPLE": "Contre-exemple",
+    "SITUATION": "Situation",
+}
+
+_SEPARATEUR = re.compile(r"[^a-z0-9]+")
+
+
+class EvaluationNotAllowed(Exception):
+    """L'épreuve ne peut pas être ouverte dans l'état courant."""
+
+
+class UnknownEvaluation(Exception):
+    """L'épreuve n'existe pas."""
+
+
+class NotEvaluationOwner(Exception):
+    """L'épreuve appartient à un autre collaborateur."""
+
+
+class InvalidTransition(Exception):
+    """L'action demandée n'est pas possible dans l'état courant."""
+
+
+class NoRecord(Exception):
+    """L'épreuve n'a pas encore été corrigée."""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def normalise(value: str) -> str:
+    """Minuscules sans accent, pour comparer des formulations libres."""
+    decompose = unicodedata.normalize("NFD", value.lower())
+    return "".join(caractere for caractere in decompose if not unicodedata.combining(caractere))
+
+
+def words(value: str) -> list[str]:
+    """Mots significatifs d'un texte (plus de quatre lettres)."""
+    return [mot for mot in _SEPARATEUR.split(normalise(value)) if len(mot) > 4]
+
+
+def coverage(text: str, themes: list[str]) -> float:
+    """Part des thèmes attendus réellement couverts par un texte."""
+    if not text or not themes:
+        return 0.0
+    haystack = normalise(text)
+    hits = 0
+    for theme in themes:
+        tokens = words(theme)
+        if not tokens:
+            if normalise(theme) in haystack:
+                hits += 1
+            continue
+        if any(token in haystack for token in tokens):
+            hits += 1
+    return hits / len(themes)
+
+
+def _round(value: float) -> int:
+    """Note sur 100, bornée, comme dans le frontend."""
+    return round(max(0.0, min(100.0, value)))
+
+
+def _arrondi_une(valeur: float) -> float:
+    """Arrondi au dixième, comme dans le frontend."""
+    return math.floor(valeur * 10 + 0.5) / 10
+
+
+# --- Correction ------------------------------------------------------------
+
+
+def knowledge_ratio(question: dict[str, Any], answer: Any) -> float:
+    """Ratio de réussite d'une question du test de connaissances.
+
+    Règle unique partagée par la correction et le contrôle des questions
+    éliminatoires : les deux ne peuvent pas diverger.
+    """
+    type_question = question.get("type")
+    if type_question in ("QCM", "TRUE_FALSE", "SCENARIO"):
+        picked = list(answer) if isinstance(answer, list) else []
+        attendus = list(question.get("correctIndexes") or [])
+        ok = len(picked) == len(attendus) and all(value in attendus for value in picked)
+        return 1.0 if ok else 0.0
+    if type_question == "MULTI":
+        picked = list(answer) if isinstance(answer, list) else []
+        attendus = list(question.get("correctIndexes") or [])
+        hits = sum(1 for value in picked if value in attendus)
+        wrong = len(picked) - hits
+        return max(0.0, (hits - wrong) / max(1, len(attendus)))
+    text = answer if isinstance(answer, str) else ""
+    # Règle affichée dans l'épreuve : une réponse non justifiée (aucune notion
+    # attendue réellement couverte) ne rapporte aucun point.
+    covered = coverage(text, words(question.get("explanation", ""))[:8])
+    if len(text.strip()) < 40:
+        return 0.0
+    return covered if covered >= 0.25 else 0.0
+
+
+def correct_knowledge_test(
+    document: dict[str, Any], answers: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Examen écrit : QCM exact, multi partiel, questions ouvertes par mots-clés."""
+    resultats = []
+    for section in document.get("sections", []):
+        earned = 0.0
+        maximum = 0
+        notes: list[str] = []
+        for question in section.get("questions", []):
+            maximum += int(question.get("points") or 0)
+            ratio = knowledge_ratio(question, answers.get(question["id"]))
+            earned += int(question.get("points") or 0) * ratio
+            if ratio < 0.7:
+                notes.append(question.get("explanation", ""))
+        uniques = list(dict.fromkeys(notes))
+        resultats.append(
+            {
+                "id": section["id"],
+                "label": section["title"],
+                "weight": maximum,
+                "earned": _arrondi_une(earned),
+                "max": maximum,
+                "comment": (
+                    "Section maîtrisée : aucune erreur significative."
+                    if not uniques
+                    else f"Points à revoir : {' · '.join(uniques[:2])}"
+                ),
+            }
+        )
+    return resultats
+
+
+def correct_technical_challenge(
+    document: dict[str, Any], answers: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Épreuve technique : critères vérifiés, critère éliminatoire, note d'exécution."""
+    resultats = []
+    for task in document.get("tasks", []):
+        answer = answers.get(task["id"])
+        checked = list(answer) if isinstance(answer, list) else []
+        criteres = list(task.get("successCriteria") or [])
+        blocking = list(task.get("blockingCriteria") or [])
+        missing = [index for index in blocking if index not in checked]
+        blocking_satisfied = not missing
+        hint_used = f"{task['id']}::hint" in answers
+        # Les indices sont annoncés comme réduisant le score de la tâche.
+        ratio = (
+            (len(checked) / max(1, len(criteres))) * (0.9 if hint_used else 1.0)
+            if blocking_satisfied
+            else 0.0
+        )
+        points = int(task.get("points") or 0)
+        earned = points * ratio
+        note = answers.get(f"{task['id']}::note")
+        log = answers.get(f"{task['id']}::log")
+        if not blocking_satisfied:
+            comment = (
+                "Critère éliminatoire non satisfait : "
+                + " · ".join(criteres[index] for index in missing if index < len(criteres))
+                + ". La tâche est invalidée."
+            )
+        elif hint_used:
+            comment = "Tâche conforme, mais un indice a été utilisé : score réduit."
+        elif ratio >= 0.8:
+            comment = "Tâche conforme, résultat reproductible."
+        else:
+            manquant = [label for index, label in enumerate(criteres) if index not in checked]
+            comment = f"Critères manquants : {' · '.join(manquant[:2])}"
+        resultats.append(
+            {
+                "id": task["id"],
+                "label": task["title"],
+                "weight": points,
+                "earned": _arrondi_une(earned),
+                "max": points,
+                "comment": comment,
+                "evidence": "\n".join(
+                    value for value in (note, log) if isinstance(value, str) and value.strip()
+                ),
+            }
+        )
+    return resultats
+
+
+def correct_case_analysis(
+    document: dict[str, Any], answers: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Analyse de cas : raisonnement évalué thème par thème."""
+    resultats = []
+    for question in document.get("questions", []):
+        answer = answers.get(question["id"])
+        text = answer if isinstance(answer, str) else ""
+        themes = list(question.get("expectedThemes") or [])
+        couvert = coverage(text, themes)
+        # Seuil identique à celui affiché dans l'épreuve (60 caractères). En
+        # dessous, ou sans aucun thème attendu couvert, la réponse ne rapporte
+        # aucun point : une absence de raisonnement n'est pas une réponse
+        # partielle.
+        ratio = 0.0 if len(text.strip()) < 60 or couvert < 0.25 else min(1.0, 0.3 + 0.7 * couvert)
+        points = int(question.get("points") or 0)
+        resultats.append(
+            {
+                "id": question["id"],
+                "label": question["prompt"],
+                "weight": points,
+                "earned": _arrondi_une(points * ratio),
+                "max": points,
+                "comment": (
+                    "Raisonnement structuré, faits et hypothèses distingués."
+                    if ratio >= 0.8
+                    else f"Thèmes attendus non couverts : {' · '.join(themes)}"
+                ),
+            }
+        )
+    return resultats
+
+
+def correct_professional_dossier(
+    document: dict[str, Any], answers: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Dossier professionnel : dépôt pondéré + entretien de vérification."""
+    exigences = []
+    for requirement in document.get("requirements", []):
+        answer = answers.get(requirement["id"])
+        text = answer if isinstance(answer, str) else ""
+        present = len(text.strip()) >= 30
+        ratio = (
+            min(
+                1.0,
+                0.7 + 0.3 * coverage(text, words(requirement.get("description", ""))),
+            )
+            if present
+            else 0.0
+        )
+        if present:
+            comment = (
+                "Exigence obligatoire couverte."
+                if requirement.get("mandatory")
+                else "Exigence complémentaire couverte."
+            )
+        else:
+            comment = (
+                "Exigence obligatoire absente : dossier incomplet."
+                if requirement.get("mandatory")
+                else "Exigence complémentaire absente."
+            )
+        poids = int(requirement.get("weight") or 0)
+        exigences.append(
+            {
+                "id": requirement["id"],
+                "label": requirement["label"],
+                # Seules les deux synthèses pondérées comptent dans le score.
+                "weight": 0,
+                "earned": _arrondi_une(poids * ratio),
+                "max": poids,
+                "comment": comment,
+            }
+        )
+
+    entretien = []
+    for index, question in enumerate(document.get("defenseQuestions", [])):
+        answer = answers.get(question["id"])
+        text = answer if isinstance(answer, str) else ""
+        themes = list(question.get("expectedThemes") or [])
+        ratio = 0.0 if len(text.strip()) < 40 else min(1.0, 0.4 + 0.6 * coverage(text, themes))
+        maximum = 10 if index == 0 else 5
+        entretien.append(
+            {
+                "id": question["id"],
+                "label": f"Entretien : {question['prompt']}",
+                # Ligne de détail : seule la synthèse « dossier-defense » (15 %)
+                # compte.
+                "weight": 0,
+                "earned": _arrondi_une(maximum * ratio),
+                "max": maximum,
+                "comment": (
+                    "Paternité et maîtrise confirmées."
+                    if ratio >= 0.8
+                    else "Réponse trop générale : la maîtrise du dossier n’est pas démontrée."
+                ),
+            }
+        )
+
+    dossier_max = sum(item["max"] for item in exigences)
+    dossier_earned = sum(item["earned"] for item in exigences)
+    dossier_percent = 0.0 if dossier_max == 0 else (dossier_earned / dossier_max) * 100
+    entretien_max = sum(item["max"] for item in entretien)
+    entretien_earned = sum(item["earned"] for item in entretien)
+    entretien_percent = 0.0 if entretien_max == 0 else (entretien_earned / entretien_max) * 100
+
+    return [
+        *exigences,
+        {
+            "id": "dossier-global",
+            "label": "Dossier complet (pondération 85 %)",
+            "weight": 85,
+            "earned": _arrondi_une(dossier_percent * 0.85),
+            "max": 85,
+            "comment": (
+                "Dossier autonome et reproductible."
+                if dossier_percent >= 80
+                else "Le dossier ne permet pas encore une reprise par un pair."
+            ),
+        },
+        {
+            "id": "dossier-defense",
+            "label": "Entretien de vérification (15 %)",
+            "weight": 15,
+            "earned": _arrondi_une(entretien_percent * 0.15),
+            "max": 15,
+            "comment": (
+                "Le candidat sait défendre ses choix."
+                if entretien_percent >= 70
+                else "Les choix du dossier ne sont pas suffisamment justifiés à l’oral."
+            ),
+        },
+    ]
+
+
+def correct_defense_interview(
+    document: dict[str, Any], answers: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Soutenance : couverture des thèmes, relances, contre-exemples, drapeaux rouges."""
+    resultats = []
+    for question in document.get("questions", []):
+        answer = answers.get(question["id"])
+        text = answer if isinstance(answer, str) else ""
+        red_flag = is_red_flag(text)
+        themes = list(question.get("expectedThemes") or [])
+        # Un fond de réponse hors sujet ne vaut pas de point : la maîtrise doit
+        # être démontrée, pas affirmée.
+        if red_flag or coverage(text, themes) < 0.25:
+            ratio = 0.0
+        else:
+            ratio = min(1.0, 0.25 + 0.75 * coverage(text, themes))
+        points = int(question.get("points") or 0)
+        kind = question.get("kind", "FOND")
+        if red_flag:
+            drapeaux = list(question.get("redFlags") or [])
+            suffix = f" Signaux attendus : {' · '.join(drapeaux[:2])}." if drapeaux else ""
+            comment = f"Réponse insuffisante : le jury ne peut pas conclure à la maîtrise.{suffix}"
+        elif ratio >= 0.8:
+            comment = "Réponse étayée, limites reconnues."
+        else:
+            comment = "Réponse partielle : notions attendues non explicitées."
+        resultats.append(
+            {
+                "id": question["id"],
+                "label": f"{LIBELLES_KIND.get(kind, kind)} — {question['prompt']}",
+                "weight": 0,
+                "earned": _arrondi_une(points * ratio),
+                "max": points,
+                "comment": comment,
+            }
+        )
+
+    maximum = sum(item["max"] for item in resultats)
+    earned = sum(item["earned"] for item in resultats)
+    return [
+        *resultats,
+        {
+            "id": "defense-global",
+            "label": "Grille d’entretien normalisée",
+            "weight": 100,
+            "earned": _arrondi_une((earned / max(1, maximum)) * 100),
+            "max": 100,
+            "comment": "Synthèse du jury sur l’ensemble de l’entretien.",
+        },
+    ]
+
+
+def correct(
+    method: EvaluationMethod, document: dict[str, Any], answers: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Correction adaptée à la méthode : jamais un gabarit commun."""
+    if method == EvaluationMethod.KNOWLEDGE_TEST:
+        return correct_knowledge_test(document, answers)
+    if method == EvaluationMethod.TECHNICAL_CHALLENGE:
+        return correct_technical_challenge(document, answers)
+    if method == EvaluationMethod.CASE_ANALYSIS:
+        return correct_case_analysis(document, answers)
+    if method == EvaluationMethod.PROFESSIONAL_DOSSIER:
+        return correct_professional_dossier(document, answers)
+    if method == EvaluationMethod.DEFENSE_INTERVIEW:
+        return correct_defense_interview(document, answers)
+    return []
+
+
+def is_red_flag(text: str) -> bool:
+    """Réponse de non-maîtrise : trop courte, ou aveu d'ignorance.
+
+    Le texte est normalisé (accents retirés) : « aucune idée » doit être
+    détecté comme « je ne sais pas ».
+    """
+    flat = normalise(text)
+    return (
+        len(flat.strip()) < 30
+        or "je ne sais pas" in flat
+        or "aucune idee" in flat
+        or "aucune connaissance" in flat
+    )
+
+
+def blocking_failures(
+    method: EvaluationMethod, document: dict[str, Any], answers: dict[str, Any]
+) -> list[str]:
+    """Exigences éliminatoires violées : elles invalident l'épreuve.
+
+    L'exigence est **déclarée** dans le document (drapeau `critical`,
+    `mandatory`, `blockingCriteria`, `blocking`) : elle n'est jamais déduite
+    d'une position supposée.
+    """
+    failures: list[str] = []
+
+    if method == EvaluationMethod.KNOWLEDGE_TEST:
+        for section in document.get("sections", []):
+            for question in section.get("questions", []):
+                if question.get("critical") is not True:
+                    continue
+                if knowledge_ratio(question, answers.get(question["id"])) < 0.7:
+                    failures.append(f"Question éliminatoire non maîtrisée : {question['prompt']}")
+
+    if method == EvaluationMethod.PROFESSIONAL_DOSSIER:
+        for requirement in document.get("requirements", []):
+            if not requirement.get("mandatory"):
+                continue
+            answer = answers.get(requirement["id"])
+            text = answer if isinstance(answer, str) else ""
+            if len(text.strip()) < 30:
+                failures.append(f"Exigence obligatoire absente : {requirement['label']}")
+
+    if method == EvaluationMethod.TECHNICAL_CHALLENGE:
+        for task in document.get("tasks", []):
+            answer = answers.get(task["id"])
+            checked = list(answer) if isinstance(answer, list) else []
+            criteres = list(task.get("successCriteria") or [])
+            missing = [
+                index for index in (task.get("blockingCriteria") or []) if index not in checked
+            ]
+            if missing:
+                labels = [criteres[index] for index in missing if index < len(criteres)]
+                suffix = f" : {' · '.join(labels)}" if labels else ""
+                failures.append(
+                    f"Critère éliminatoire non satisfait pour la tâche « {task['title']} »{suffix}."
+                )
+
+    if method == EvaluationMethod.DEFENSE_INTERVIEW:
+        for question in document.get("questions", []):
+            if question.get("blocking") is not True:
+                continue
+            answer = answers.get(question["id"])
+            text = answer if isinstance(answer, str) else ""
+            # Une réponse longue reste insuffisante si elle ne démontre aucune
+            # des notions attendues. La longueur ne neutralise jamais une règle
+            # éliminatoire.
+            themes = list(question.get("expectedThemes") or [])
+            if is_red_flag(text) or coverage(text, themes) < 0.25:
+                failures.append(
+                    f"Maîtrise non démontrée sur une question fondamentale : {question['prompt']}"
+                )
+
+    return failures
+
+
+def level_after(program: dict[str, Any], score: float, decision: str) -> int:
+    """Niveau atteint après l'épreuve.
+
+    Une réussite vaut la progression complète de l'écart ; un échec n'en vaut
+    que la moitié.
+    """
+    span = int(program["levelTo"]) - int(program["levelFrom"])
+    gain = span * (score / 100) if decision == "REUSSI" else span * (score / 100) * 0.5
+    return _round(int(program["levelFrom"]) + gain)
+
+
+def recommendations(
+    program: dict[str, Any], decision: str, gaps: list[str]
+) -> list[dict[str, Any]]:
+    """Recommandation suivante : approfondir après une réussite, remédier après un échec."""
+    if decision == "REUSSI":
+        return [
+            {
+                "title": f"Approfondir {program['skillLabel']} sur un cas plus complexe",
+                "skillCode": program["skillCode"],
+                "skillLabel": program["skillLabel"],
+                "reason": (
+                    "La maîtrise est démontrée sur le périmètre de la formation. "
+                    "Un cas plus complexe consoliderait le niveau atteint."
+                ),
+                "formats": ["PROJECT", "SIMULATION"],
+                "estimatedHours": 12,
+                "levelFrom": program["levelTo"],
+                "levelTo": min(100, int(program["levelTo"]) + 10),
+            }
+        ]
+    raison = (
+        f"Points faibles identifiés : {' · '.join(gaps[:2])}. "
+        "Une nouvelle formation est nécessaire avant un nouveau passage."
+        if gaps
+        else "Le seuil de réussite n’est pas atteint. Une nouvelle formation est nécessaire."
+    )
+    return [
+        {
+            "title": f"Remédiation ciblée — {program['skillLabel']}",
+            "skillCode": program["skillCode"],
+            "skillLabel": program["skillLabel"],
+            "reason": raison,
+            "formats": [program["format"], "PRACTICAL"],
+            "estimatedHours": max(6, round(float(program["estimatedHours"]) * 0.6)),
+            "levelFrom": program["levelFrom"],
+            "levelTo": program["levelTo"],
+        }
+    ]
+
+
+# --- Lecture ----------------------------------------------------------------
+
+
+def evaluation(session: Session, evaluation_id: uuid.UUID) -> Evaluation:
+    """Épreuve d'évaluation."""
+    item = session.get(Evaluation, evaluation_id)
+    if item is None:
+        raise UnknownEvaluation()
+    return item
+
+
+def evaluation_du_collaborateur(
+    session: Session, evaluation_id: uuid.UUID, employee_id: str
+) -> Evaluation:
+    """Épreuve appartenant au collaborateur connecté."""
+    item = evaluation(session, evaluation_id)
+    if item.employee_id != employee_id:
+        raise NotEvaluationOwner()
+    return item
+
+
+def evaluations_du_collaborateur(session: Session, employee_id: str) -> list[Evaluation]:
+    """Épreuves du collaborateur connecté."""
+    return list(
+        session.scalars(
+            select(Evaluation)
+            .where(Evaluation.employee_id == employee_id)
+            .order_by(Evaluation.created_at.desc())
+        ).all()
+    )
+
+
+def record_de_evaluation(session: Session, evaluation_id: uuid.UUID) -> EvaluationRecord | None:
+    """Correction enregistrée pour une épreuve."""
+    return session.scalar(
+        select(EvaluationRecord).where(EvaluationRecord.evaluation_id == evaluation_id)
+    )
+
+
+def certificats_du_collaborateur(session: Session, employee_id: str) -> list[Certificate]:
+    """Certificats du collaborateur connecté."""
+    return list(
+        session.scalars(
+            select(Certificate)
+            .where(Certificate.employee_id == employee_id)
+            .order_by(Certificate.issued_at.desc())
+        ).all()
+    )
+
+
+def remediations_du_collaborateur(session: Session, employee_id: str) -> list[Remediation]:
+    """Remédiations du collaborateur connecté."""
+    return list(
+        session.scalars(
+            select(Remediation)
+            .where(Remediation.employee_id == employee_id)
+            .order_by(Remediation.created_at.desc())
+        ).all()
+    )
+
+
+def _notifier(
+    session: Session,
+    *,
+    employee_id: str | None,
+    type: AppNotificationType,
+    title: str,
+    message: str,
+    audience: list[str],
+    link: str | None = None,
+) -> None:
+    session.add(
+        Notification(
+            employee_id=employee_id,
+            type=type,
+            title=title,
+            message=message,
+            link=link,
+            audience=audience,
+        )
+    )
+
+
+def _journaliser(
+    session: Session,
+    *,
+    actor: str,
+    action: str,
+    target: str,
+    detail: str,
+    employee_id: str | None = None,
+) -> None:
+    session.add(
+        AuditEntry(
+            actor=actor,
+            action=action,
+            target=target,
+            detail=detail,
+            employee_id=employee_id,
+            at=_now(),
+        )
+    )
+
+
+# --- Cycle de vie -----------------------------------------------------------
+
+
+def _programme(session: Session, request_id: uuid.UUID) -> Program:
+    program = session.scalar(select(Program).where(Program.request_id == request_id))
+    if program is None:
+        raise InvalidTransition()
+    return program
+
+
+def _contenu_programme(program: Program) -> dict[str, Any]:
+    contenu = dict(program.content)
+    contenu.setdefault("format", program.format.value)
+    contenu.setdefault("completion", dict(program.completion))
+    return contenu
+
+
+def can_evaluate(request: TrainingRequest) -> tuple[bool, str]:
+    """Une évaluation ne s'ouvre qu'après la fin réelle de la formation."""
+    if request.status != TrainingRequestStatus.COMPLETED:
+        return (
+            False,
+            "L’évaluation est accessible uniquement après la fin complète de la formation.",
+        )
+    if request.certificate_id is not None:
+        return (
+            False,
+            "Un certificat a déjà été délivré pour cette formation : aucune "
+            "nouvelle évaluation n’est nécessaire.",
+        )
+    return True, ""
+
+
+def ouvrir_evaluation(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    employee_id: str,
+    method: EvaluationMethod,
+) -> Evaluation:
+    """Ouvre une épreuve à partir du parcours réellement suivi.
+
+    La méthode est choisie par le collaborateur **après** la formation.
+    """
+    request = training.demande_du_collaborateur(session, request_id, employee_id)
+    autorise, raison = can_evaluate(request)
+    if not autorise:
+        raise EvaluationNotAllowed(raison)
+
+    program = _programme(session, request.id)
+    contenu = _contenu_programme(program)
+    document = build_evaluation_document(contenu, method)
+
+    if "durationMinutes" in document:
+        duration = int(document["durationMinutes"])
+    else:
+        # Un dossier professionnel se produit sur plusieurs jours.
+        duration = int(document.get("submissionDays") or 1) * 8 * 60
+
+    nombre = session.scalar(
+        select(func.count()).select_from(Evaluation).where(Evaluation.request_id == request.id)
+    )
+    item = Evaluation(
+        request_id=request.id,
+        employee_id=employee_id,
+        method=method,
+        status=EvaluationStatus.PRETE,
+        document=document,
+        answers={},
+        duration_minutes=max(1, duration),
+        opened_at=_now(),
+    )
+    session.add(item)
+    session.flush()
+    request.evaluation_id = item.id
+
+    _notifier(
+        session,
+        employee_id=employee_id,
+        type=AppNotificationType.EVALUATION_READY,
+        title=f"Épreuve prête : {LIBELLES_METHODES[method.value]}",
+        message=(
+            f"{LIBELLES_METHODES[method.value]} généré depuis le parcours "
+            f"{program.title} ({len(program_topics(contenu))} sujets travaillés). "
+            f"Durée indicative : {duration // 60} min."
+        ),
+        audience=["EMPLOYEE"],
+        link=f"/app/evaluations/{request.id}",
+    )
+    _journaliser(
+        session,
+        actor="Agent d’évaluation et de certification",
+        action="Génération d’évaluation",
+        target=str(item.id),
+        detail=(
+            f"{LIBELLES_METHODES[method.value]} généré depuis le parcours "
+            f"{program.title} (tentative {int(nombre or 0) + 1})."
+        ),
+        employee_id=employee_id,
+    )
+    session.commit()
+    session.refresh(item)
+    return item
+
+
+def demarrer_evaluation(
+    session: Session, *, evaluation_id: uuid.UUID, employee_id: str
+) -> Evaluation:
+    """Démarre la passation."""
+    item = evaluation_du_collaborateur(session, evaluation_id, employee_id)
+    if item.status not in (EvaluationStatus.PRETE, EvaluationStatus.EN_COURS):
+        raise InvalidTransition()
+    item.status = EvaluationStatus.EN_COURS
+    item.opened_at = item.opened_at or _now()
+    _journaliser(
+        session,
+        actor=employee_id,
+        action="Début d’évaluation",
+        target=str(item.id),
+        detail=f"{LIBELLES_METHODES[item.method.value]} commencée.",
+        employee_id=employee_id,
+    )
+    session.commit()
+    session.refresh(item)
+    return item
+
+
+def enregistrer_brouillon(
+    session: Session,
+    *,
+    evaluation_id: uuid.UUID,
+    employee_id: str,
+    answers: dict[str, Any],
+) -> Evaluation:
+    """Enregistre le brouillon de réponses sans clore l'épreuve.
+
+    Les réponses saisies sont conservées au fil de la navigation : quitter
+    l'épreuve puis y revenir ne doit pas effacer le travail.
+    """
+    item = evaluation_du_collaborateur(session, evaluation_id, employee_id)
+    if item.status not in (EvaluationStatus.PRETE, EvaluationStatus.EN_COURS):
+        raise InvalidTransition()
+    item.answers = dict(answers)
+    item.draft_saved_at = _now()
+    if item.status == EvaluationStatus.PRETE:
+        item.status = EvaluationStatus.EN_COURS
+    session.commit()
+    session.refresh(item)
+    return item
+
+
+def remettre_evaluation(
+    session: Session,
+    *,
+    evaluation_id: uuid.UUID,
+    employee_id: str,
+    answers: dict[str, Any],
+) -> tuple[Evaluation, EvaluationRecord]:
+    """Remet l'épreuve et la corrige.
+
+    Le score est une **moyenne pondérée sur 100** : jamais la somme brute des
+    points, qui dépend du barème de chaque méthode.
+    """
+    item = evaluation_du_collaborateur(session, evaluation_id, employee_id)
+    if item.status not in (EvaluationStatus.PRETE, EvaluationStatus.EN_COURS):
+        existing = record_de_evaluation(session, item.id)
+        if existing is None:
+            raise InvalidTransition()
+        return item, existing
+
+    request = training.demande_du_collaborateur(session, item.request_id, employee_id)
+    program = _programme(session, request.id)
+    contenu = _contenu_programme(program)
+
+    corrections = correct(item.method, item.document, answers)
+    poids_total = sum(float(critere.get("weight") or 0) for critere in corrections)
+    pondere = sum(
+        float(critere.get("earned") or 0)
+        / float(critere["max"])
+        * float(critere.get("weight") or 0)
+        for critere in corrections
+        if float(critere.get("max") or 0) > 0
+    )
+    score = _round((pondere / poids_total) * 100) if poids_total > 0 else 0
+
+    completion = dict(program.completion)
+    pass_score = int(completion.get("passScore") or program.pass_score or 75)
+
+    # Une règle éliminatoire violée invalide l'épreuve : le score ne peut pas
+    # compenser une exigence bloquante non satisfaite.
+    blocking = blocking_failures(item.method, item.document, answers)
+    decision = "ECHOUE" if blocking else ("REUSSI" if score >= pass_score else "ECHOUE")
+
+    level_before = int(contenu["levelFrom"])
+    niveau = level_after(contenu, score, decision)
+
+    forces = [
+        f"{critere['label']} : {round(float(critere['earned']) / float(critere['max']) * 100)} %"
+        for critere in corrections
+        if float(critere.get("max") or 0) > 0
+        and float(critere["earned"]) / float(critere["max"]) >= 0.8
+    ]
+    lacunes = [
+        f"{critere['label']} : {round(float(critere['earned']) / float(critere['max']) * 100)} %"
+        for critere in corrections
+        if float(critere.get("max") or 0) > 0
+        and float(critere["earned"]) / float(critere["max"]) < 0.6
+    ]
+    lacunes.extend(blocking)
+
+    rapport = {
+        "id": f"rep-{item.id}",
+        "evaluationId": str(item.id),
+        "requestId": str(request.id),
+        "method": item.method.value,
+        "score": score,
+        "passScore": pass_score,
+        "decision": decision,
+        "criteria": corrections,
+        "strengths": forces,
+        "gaps": lacunes,
+        "blocking": blocking,
+        "feedback": [
+            {
+                "notion": critere["label"],
+                "detail": critere["comment"],
+                "advice": (
+                    "À consolider par la pratique régulière."
+                    if float(critere.get("max") or 0) > 0
+                    and float(critere["earned"]) / float(critere["max"]) >= 0.8
+                    else "À retravailler : reprenez les unités correspondantes "
+                    "avant un nouveau passage."
+                ),
+            }
+            for critere in corrections
+            if critere.get("comment")
+        ],
+        "levelBefore": level_before,
+        "levelAfter": niveau,
+        "recommendations": recommendations(contenu, decision, lacunes),
+        "at": _now().isoformat(),
+        "attempt": int(
+            session.scalar(
+                select(func.count())
+                .select_from(Evaluation)
+                .where(Evaluation.request_id == request.id)
+            )
+            or 1
+        ),
+    }
+
+    record = EvaluationRecord(
+        evaluation_id=item.id,
+        request_id=request.id,
+        employee_id=employee_id,
+        score=float(score),
+        passed=decision == "REUSSI",
+        blocking_failures=list(blocking),
+        criterion_results=list(corrections),
+        report=rapport,
+    )
+    session.add(record)
+
+    item.answers = dict(answers)
+    item.status = EvaluationStatus.CORRIGEE if decision == "REUSSI" else EvaluationStatus.ECHEC
+    item.submitted_at = _now()
+
+    request.evaluation_id = item.id
+
+    _journaliser(
+        session,
+        actor="Agent d’évaluation et de certification",
+        action="Correction d’évaluation",
+        target=str(item.id),
+        detail=f"Score {score}/100 (seuil {pass_score}) — décision {decision}.",
+        employee_id=employee_id,
+    )
+    session.commit()
+    session.refresh(item)
+    session.refresh(record)
+    return item, record
+
+
+def _progression_niveau(
+    session: Session,
+    *,
+    employee_id: str,
+    skill: Skill,
+    gap: SkillGap,
+    niveau: int,
+    reussi: bool,
+    event_id: str,
+) -> None:
+    """Fait progresser le niveau estimé et trace la variation."""
+    estimation = session.scalar(
+        select(SkillEstimate).where(
+            SkillEstimate.employee_id == employee_id,
+            SkillEstimate.skill_id == skill.id,
+        )
+    )
+    if estimation is not None:
+        session.add(
+            SkillEstimateHistory(
+                employee_id=employee_id,
+                skill_id=skill.id,
+                previous_level=estimation.level,
+                new_level=niveau,
+                cause=SkillChangeCause.EVALUATION,
+                confidence=0.95,
+                evidence_ids=[event_id],
+            )
+        )
+        estimation.level = niveau
+        estimation.source = SkillSource.CERTIFIED if reussi else SkillSource.ASSESSED
+        estimation.confidence = 0.95
+        estimation.last_assessed_at = _now()
+        estimation.trend = 1 if reussi else 0
+    gap.current_level = niveau
+
+
+def _reinjecter_resultat(
+    session: Session,
+    *,
+    employee_id: str,
+    request: TrainingRequest,
+    evaluation_id: uuid.UUID,
+    method: EvaluationMethod,
+    skill_code: str,
+    niveau: int,
+    reussi: bool,
+    score: int,
+    note: str,
+) -> str:
+    """Réinjecte le résultat d'évaluation dans la collecte permanente."""
+    libelle = LIBELLES_METHODES[method.value]
+    evenement = CollectionEvent(
+        employee_id=employee_id,
+        event_id=f"er-{evaluation_id}",
+        source=CollectionSource.EVALUATION_RESULT,
+        event_type=CollectionEventType.ASSESSMENT_DONE,
+        occurred_at=_now(),
+        label=f"Évaluation {'réussie' if reussi else 'échouée'} — {libelle}",
+        detail=f"Score {score}/100. {note}",
+        skill_codes=[skill_code],
+        observed=True,
+        confidence=0.95,
+        proof=f"Rapport d’évaluation {evaluation_id}",
+        payload={
+            "requestId": str(request.id),
+            "evaluationId": str(evaluation_id),
+            "method": method.value,
+            "score": score,
+            "passed": reussi,
+            "levelAfter": niveau,
+        },
+    )
+    session.add(evenement)
+    session.flush()
+
+    source = session.scalar(
+        select(DataSource).where(
+            DataSource.employee_id == employee_id,
+            DataSource.code == CollectionSource.EVALUATION_RESULT,
+        )
+    )
+    if source is None:
+        source = DataSource(
+            employee_id=employee_id,
+            code=CollectionSource.EVALUATION_RESULT,
+            label="Résultat d’évaluation",
+            description=None,
+            status=DataSourceStatus.CONNECTED,
+        )
+        session.add(source)
+    source.last_sync = _now()
+    source.records = (source.records or 0) + 1
+    return str(evenement.id)
+
+
+def _prochain_serial(session: Session) -> str:
+    """Numéro de série du prochain certificat."""
+    total = session.scalar(select(func.count()).select_from(Certificate)) or 0
+    return f"WA-{_now().year}-{int(total) + 1:06d}"
+
+
+def _delivrer_certificat(
+    session: Session,
+    *,
+    employee_id: str,
+    request: TrainingRequest,
+    program: Program,
+    evaluation_id: uuid.UUID,
+    method: EvaluationMethod,
+    score: float,
+    rapport: dict[str, Any],
+    serial: str,
+) -> Certificate:
+    """Délivre le certificat interne : uniquement après une réussite."""
+    contenu = _contenu_programme(program)
+    criteres = [
+        critere["label"]
+        for critere in rapport.get("criteria", [])
+        if float(critere.get("max") or 0) > 0
+        and float(critere["earned"]) / float(critere["max"]) >= 0.8
+    ]
+
+    certificat = Certificate(
+        employee_id=employee_id,
+        request_id=request.id,
+        evaluation_id=evaluation_id,
+        formation_title=program.title,
+        skill_label=contenu.get("skillLabel", ""),
+        method=method,
+        format=program.format,
+        score=float(score),
+        level_before=int(rapport.get("levelBefore") or 0),
+        level_after=int(rapport.get("levelAfter") or 0),
+        criteria=criteres,
+        serial=serial,
+    )
+    session.add(certificat)
+    session.flush()
+    request.certificate_id = certificat.id
+    return certificat
+
+
+def _fermer_remediations(session: Session, gap_id: uuid.UUID, motif: str) -> int:
+    """Ferme les remédiations devenues inutiles après une réussite."""
+    demandes = list(
+        session.scalars(select(TrainingRequest).where(TrainingRequest.gap_id == gap_id)).all()
+    )
+    identifiants = [demande.id for demande in demandes]
+    if not identifiants:
+        return 0
+    remediations = list(
+        session.scalars(
+            select(Remediation).where(
+                Remediation.request_id.in_(identifiants),
+                Remediation.status == RemediationStatus.OPEN,
+            )
+        ).all()
+    )
+    for remediation in remediations:
+        remediation.status = RemediationStatus.CLOSED
+        remediation.closed_at = _now()
+        demande = session.get(TrainingRequest, remediation.request_id)
+        if demande is not None and demande.status in (
+            TrainingRequestStatus.PENDING,
+            TrainingRequestStatus.APPROVED,
+            TrainingRequestStatus.CHANGES_REQUESTED,
+        ):
+            demande.status = TrainingRequestStatus.CANCELLED
+            demande.decided_at = _now()
+            demande.supervisor_note = motif
+    return len(remediations)
+
+
+def _creer_remediation(
+    session: Session,
+    *,
+    employee_id: str,
+    request: TrainingRequest,
+    record: EvaluationRecord,
+    rapport: dict[str, Any],
+    motif: str,
+    skill_label: str,
+) -> Remediation | None:
+    """Ouvre une remédiation non bloquante après un échec.
+
+    Un nouveau parcours est généré pour le même écart et soumis au
+    superviseur. La remédiation ne bloque pas la relecture : le collaborateur
+    peut repasser une autre méthode sur la demande d'origine.
+    """
+    gap = session.get(SkillGap, request.gap_id)
+    if gap is None:
+        return None
+
+    try:
+        nouvelle = training.demander_formation(
+            session,
+            employee_id=employee_id,
+            gap_id=gap.id,
+            format=request.format,
+            justification=(
+                f"Remédiation ciblée : {motif} Objectif : repasser de "
+                f"{rapport.get('levelAfter')} à {gap.target_level}/100 sur "
+                f"{skill_label}."
+            ),
+            commit=False,
+        )
+    except training.DuplicateRequest:
+        # Une remédiation est déjà ouverte sur cet écart : on n'en crée pas une
+        # seconde.
+        active = session.scalar(
+            select(TrainingRequest).where(
+                TrainingRequest.gap_id == gap.id,
+                TrainingRequest.status.in_(training.STATUTS_ACTIFS),
+            )
+        )
+        if active is None:
+            return None
+        deja = session.scalar(select(Remediation).where(Remediation.request_id == active.id))
+        if deja is not None:
+            return deja
+        remediation = Remediation(
+            employee_id=employee_id,
+            request_id=active.id,
+            evaluation_id=record.evaluation_id,
+            status=RemediationStatus.OPEN,
+            reason=motif,
+            program={},
+        )
+        session.add(remediation)
+        session.flush()
+        return remediation
+
+    # Le parcours de remédiation vient d'être créé : il est écrit en base
+    # avant d'être relu.
+    session.flush()
+    program = _programme(session, nouvelle.id)
+    remediation = Remediation(
+        employee_id=employee_id,
+        request_id=nouvelle.id,
+        evaluation_id=record.evaluation_id,
+        status=RemediationStatus.OPEN,
+        reason=motif,
+        program=dict(program.content),
+    )
+    session.add(remediation)
+    session.flush()
+
+    _notifier(
+        session,
+        employee_id=employee_id,
+        type=AppNotificationType.REMEDIATION_CREATED,
+        title=f"Remédiation créée : {skill_label}",
+        message=(
+            f"{motif} Un nouveau parcours a été généré et soumis au superviseur. "
+            "La remédiation n’empêche pas de repasser une autre évaluation."
+        ),
+        audience=["EMPLOYEE", "MANAGER"],
+        link=f"/app/validations/{nouvelle.id}",
+    )
+    return remediation
+
+
+def finaliser_evaluation(
+    session: Session, *, evaluation_id: uuid.UUID, employee_id: str
+) -> dict[str, Any]:
+    """Clôture le cycle après correction.
+
+    - réussite → certificat, niveau certifié, écart recalculé, remédiations
+      closes ;
+    - échec → aucun certificat, remédiation non bloquante, relecture possible.
+    """
+    item = evaluation_du_collaborateur(session, evaluation_id, employee_id)
+    record = record_de_evaluation(session, item.id)
+    if record is None:
+        raise NoRecord()
+
+    request = training.demande_du_collaborateur(session, item.request_id, employee_id)
+    program = _programme(session, request.id)
+    gap = session.get(SkillGap, request.gap_id)
+    skill = session.get(Skill, gap.skill_id) if gap is not None else None
+    if gap is None or skill is None:
+        raise InvalidTransition()
+
+    rapport = dict(record.report)
+    rapport.setdefault("method", item.method.value)
+    rapport.setdefault("levelBefore", int(_contenu_programme(program)["levelFrom"]))
+    rapport.setdefault("levelAfter", gap.current_level)
+
+    existant = session.scalar(select(Certificate).where(Certificate.request_id == request.id))
+    if existant is not None:
+        return {
+            "outcome": "ALREADY",
+            "certificate_id": str(existant.id),
+            "serial": existant.serial,
+            "report": rapport,
+        }
+
+    reussi = bool(record.passed)
+    niveau = int(rapport.get("levelAfter") or gap.current_level)
+    skill_code = skill.code
+    skill_label = skill.label
+
+    if reussi:
+        serial = _prochain_serial(session)
+        motif = f"Certificat {serial} délivré."
+    else:
+        blocking = list(record.blocking_failures or [])
+        motif = (
+            f"Une exigence bloquante n’est pas satisfaite : {blocking[0]}"
+            if blocking
+            else f"Score {int(record.score)}/100, inférieur au seuil de "
+            f"{int(rapport.get('passScore') or 75)}."
+        )
+
+    evenement_id = _reinjecter_resultat(
+        session,
+        employee_id=employee_id,
+        request=request,
+        evaluation_id=item.id,
+        method=item.method,
+        skill_code=skill_code,
+        niveau=niveau,
+        reussi=reussi,
+        score=int(record.score),
+        note=motif,
+    )
+
+    _progression_niveau(
+        session,
+        employee_id=employee_id,
+        skill=skill,
+        gap=gap,
+        niveau=niveau,
+        reussi=reussi,
+        event_id=evenement_id,
+    )
+    session.add(
+        Evidence(
+            employee_id=employee_id,
+            gap_id=gap.id,
+            source=CollectionSource.EVALUATION_RESULT,
+            label=(
+                f"Évaluation réussie — {LIBELLES_METHODES[item.method.value]}"
+                if reussi
+                else f"Évaluation non réussie — {LIBELLES_METHODES[item.method.value]}"
+            ),
+            observed_at=_now(),
+            verified=reussi,
+            weight=0.95,
+            payload={
+                "requestId": str(request.id),
+                "evaluationId": str(item.id),
+                "score": int(record.score),
+                "passed": reussi,
+                "niveau": niveau,
+            },
+        )
+    )
+
+    # L'écart suit le niveau atteint : il n'est clos que si le niveau cible est
+    # atteint, et une évaluation échouée le laisse ouvert.
+    if gap.target_level - niveau <= 0:
+        gap.status = GapLifecycle.RESOLU
+        gap.resolved_at = _now()
+    elif not reussi:
+        gap.status = GapLifecycle.TOUJOURS_OUVERT
+        gap.resolved_at = None
+    else:
+        gap.status = GapLifecycle.PARTIELLEMENT_RESOLU
+        gap.resolved_at = None
+
+    if reussi:
+        certificat = _delivrer_certificat(
+            session,
+            employee_id=employee_id,
+            request=request,
+            program=program,
+            evaluation_id=item.id,
+            method=item.method,
+            score=float(record.score),
+            rapport=rapport,
+            serial=serial,
+        )
+        closes = _fermer_remediations(
+            session,
+            gap.id,
+            f"Fermée automatiquement : certificat {certificat.serial} délivré "
+            "après une évaluation réussie.",
+        )
+        _notifier(
+            session,
+            employee_id=employee_id,
+            type=AppNotificationType.CERTIFICATE_ISSUED,
+            title=f"Certificat délivré : {skill_label}",
+            message=(
+                f"{LIBELLES_METHODES[item.method.value]} réussi avec "
+                f"{int(record.score)}/100. Niveau {rapport.get('levelBefore')} → "
+                f"{niveau}."
+            ),
+            audience=["EMPLOYEE", "MANAGER", "RH"],
+            link=f"/app/certificats/{certificat.id}",
+        )
+        if closes > 0:
+            _notifier(
+                session,
+                employee_id=employee_id,
+                type=AppNotificationType.TRAINING_COMPLETED,
+                title=f"Remédiation close : {skill_label}",
+                message=(
+                    "La remédiation n’est plus nécessaire : un certificat a été "
+                    f"délivré (tentative {rapport.get('attempt')})."
+                ),
+                audience=["EMPLOYEE", "MANAGER"],
+                link=f"/app/validations/{request.id}",
+            )
+        _journaliser(
+            session,
+            actor="Agent d’évaluation et de certification",
+            action="Délivrance de certificat",
+            target=str(certificat.id),
+            detail=(
+                f"{program.title} — {int(record.score)}/100, niveau "
+                f"{rapport.get('levelBefore')} → {niveau}."
+            ),
+            employee_id=employee_id,
+        )
+        session.commit()
+        return {
+            "outcome": "CERTIFIED",
+            "certificate_id": str(certificat.id),
+            "serial": certificat.serial,
+            "report": rapport,
+        }
+
+    remediation = _creer_remediation(
+        session,
+        employee_id=employee_id,
+        request=request,
+        record=record,
+        rapport=rapport,
+        motif=motif,
+        skill_label=skill_label,
+    )
+    _notifier(
+        session,
+        employee_id=employee_id,
+        type=AppNotificationType.EVALUATION_FAILED,
+        title=f"Évaluation non réussie : {skill_label}",
+        message=(
+            f"{LIBELLES_METHODES[item.method.value]} — {motif} Aucun certificat "
+            "émis. Une remédiation a été créée : vous pouvez repasser une "
+            "autre méthode."
+        ),
+        audience=["EMPLOYEE", "MANAGER"],
+        link=(
+            f"/app/validations/{remediation.request_id}"
+            if remediation is not None
+            else f"/app/evaluations/{request.id}"
+        ),
+    )
+    _journaliser(
+        session,
+        actor="Agent d’évaluation et de certification",
+        action="Échec d’évaluation",
+        target=str(item.id),
+        detail=f"{motif} Aucun certificat. Remédiation créée.",
+        employee_id=employee_id,
+    )
+    session.commit()
+    return {
+        "outcome": "REMEDIATION",
+        "remediation_id": str(remediation.id) if remediation is not None else None,
+        "report": rapport,
+    }

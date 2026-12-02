@@ -19,6 +19,15 @@ from app.schemas.collection import (
     IngestionBatch,
     IngestionReportOut,
 )
+from app.schemas.evaluation import (
+    CertificateOut,
+    EvaluationAnswersIn,
+    EvaluationOpenIn,
+    EvaluationOut,
+    EvaluationRecordOut,
+    FinalizationOut,
+    RemediationOut,
+)
 from app.schemas.profile import ConsentOut, ConsentUpdate, ProfileOut, ProfileUpdate
 from app.schemas.skills import GapOut, SkillOut, SkillsOverview
 from app.schemas.training import (
@@ -35,6 +44,7 @@ from app.schemas.training import (
 
 __all__ = [
     "CapstoneIn",
+    "CertificateOut",
     "CollectionEventOut",
     "CollectionRunOut",
     "CollectorEvent",
@@ -44,7 +54,12 @@ __all__ = [
     "DeviceOut",
     "DeviceRegistration",
     "DeviceWithToken",
+    "EvaluationAnswersIn",
+    "EvaluationOpenIn",
+    "EvaluationOut",
+    "EvaluationRecordOut",
     "EvidenceItemIn",
+    "FinalizationOut",
     "GapOut",
     "IngestionBatch",
     "IngestionReportOut",
@@ -55,6 +70,7 @@ __all__ = [
     "ProgramOut",
     "RefreshInput",
     "RegisterInput",
+    "RemediationOut",
     "SkillOut",
     "SkillsOverview",
     "StepEvidenceIn",

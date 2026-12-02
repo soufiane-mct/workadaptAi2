@@ -74,6 +74,25 @@ class TrainingRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Dernière épreuve passée pour cette demande, puis certificat délivré.
+    # `certificate_id` non nul ferme la boucle : aucune nouvelle évaluation
+    # n'est ouverte sur cette formation.
+    #
+    # Les deux clés étrangères referment un cycle volontaire (la demande porte
+    # l'épreuve, l'épreuve porte la demande). Elles sont créées en `ALTER
+    # TABLE` après les tables : le schéma reste créable dans les deux ordres,
+    # et PostgreSQL accepte le cycle puisque les deux colonnes sont
+    # nullables et `ON DELETE SET NULL`.
+    evaluation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("evaluations.id", ondelete="SET NULL", use_alter=True),
+        nullable=True,
+        index=True,
+    )
+    certificate_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("certificates.id", ondelete="SET NULL", use_alter=True),
+        nullable=True,
+        index=True,
+    )
 
 
 class Program(Base, UUIDPrimaryKeyMixin, TimestampMixin):

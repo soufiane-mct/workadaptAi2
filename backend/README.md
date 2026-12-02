@@ -250,6 +250,75 @@ Le contrôle est un port fidèle de l'agent de preuves du frontend
   il passe à « Partiellement résolu ». Seule l'évaluation peut prouver la
   maîtrise.
 
+## Évaluation et certification côté serveur (B5)
+
+Le serveur devient l'autorité du domaine Évaluation : le collaborateur
+choisit sa méthode **après** la formation, le serveur construit l'épreuve,
+corrige, décide et certifie. Aucun score, aucun seuil et aucun certificat ne
+sont calculés dans le navigateur.
+
+Le contenu de l'épreuve est un port fidèle des cinq constructeurs du frontend
+(`app/services/evaluation_content.py`) : le document est bâti à partir du
+parcours réellement suivi, jamais d'un gabarit générique. La correction est
+elle aussi un port fidèle de l'agent du frontend
+(`app/services/evaluation.py`), avec les mêmes règles éliminatoires.
+
+| Route | Accès | Effet |
+| --- | --- | --- |
+| `GET /api/v1/evaluations/methodes` | public | Les cinq méthodes d'évaluation disponibles |
+| `GET /api/v1/evaluations/demandes/{id}/epreuves` | `EMPLOYEE` | Épreuves ouvertes sur sa demande |
+| `POST /api/v1/evaluations/demandes/{id}/epreuves` | `EMPLOYEE` | Ouvre une épreuve : la méthode est choisie après la formation |
+| `GET /api/v1/evaluations/epreuves/{id}` | propriétaire | Document d'épreuve et brouillon en cours |
+| `POST /api/v1/evaluations/epreuves/{id}/demarrer` | propriétaire | Démarre la passation |
+| `POST /api/v1/evaluations/epreuves/{id}/brouillon` | propriétaire | Conserve les réponses saisies sans clore l'épreuve |
+| `POST /api/v1/evaluations/epreuves/{id}/remettre` | propriétaire | Remet l'épreuve : le serveur corrige et rend le rapport |
+| `GET /api/v1/evaluations/epreuves/{id}/rapport` | propriétaire | Rapport de correction : score, seuil, exigences bloquantes |
+| `POST /api/v1/evaluations/epreuves/{id}/finaliser` | propriétaire | Clôture le cycle : certificat ou remédiation |
+| `GET /api/v1/evaluations/certificats` | `EMPLOYEE`, `MANAGER`, `ADMIN` | Certificats du collaborateur, ou tous pour les rôles encadrants |
+| `GET /api/v1/evaluations/remediations` | `EMPLOYEE` | Remédiations du collaborateur |
+
+### Les cinq méthodes d'évaluation
+
+Chaque méthode est un instrument réellement distinct : barème, consignes,
+correction et documents propres. Aucune ne réutilise un contenu de formation.
+
+| Méthode | Instrument | Durée indicative | Pondération |
+| --- | --- | --- | --- |
+| Test de connaissances | Examen écrit en 4 sections, 24 questions | 60 min | SectionsQuestion par question |
+| Épreuve technique | 3 tâches exécutables avec critères vérifiables | 150 min | Tâche par tâche |
+| Analyse de cas | Dossier réaliste, 6 questions de raisonnement | 90 min | Question par question |
+| Dossier professionnel | Livrable autonome + entretien de vérification | 4 jours | Dossier 85 % · entretien 15 % |
+| Soutenance professionnelle | Entretien adaptatif, 9 questions | 30 min | Grille normalisée |
+
+### Score, seuil et certificate
+
+- le score est une **moyenne pondérée sur 100**, jamais la somme brute des
+  points, qui dépend du barème de chaque méthode ;
+- le seuil vient du programme : `program.completion.passScore`
+  (`programs.pass_score`, 75/100 par défaut) ;
+- les **exigences éliminatoires sont déclarées** dans le document de l'épreuve
+  (`critical`, `mandatory`, `blockingCriteria`, `blocking`) : elles ne sont
+  jamais déduites d'une position supposée. Une exigence bloquante non
+  satisfaite invalide l'épreuve, même avec un score élevé ;
+- une réponse longue hors sujet **ne démontre pas** la maîtrise : la
+  correction mesure la couverture réelle des notions attendues ;
+- un **certificat n'existe qu'après une réussite**. `certificate_id` non nul
+  sur la demande ferme la boucle : plus aucune évaluation n'est ouverte sur
+  cette formation ;
+- les brouillons sont conservés pendant toute la passation.
+
+### Échec, remédiation et relecture
+
+- un échec **ne délivre aucun certificat** et laisse l'écart « Toujours
+  ouvert » ;
+- une remédiation est **non bloquante** : un nouveau parcours est généré pour
+  le même écart et soumis au superviseur, mais le collaborateur peut
+  repasser **une autre méthode sur la demande d'origine**, immédiatement ;
+- une réussite referme les remédiations devenues inutiles : la demande de
+  remédiation est annulée, la demande d'origine est conservée ;
+- le résultat de l'évaluation est **réinjecté dans la collecte permanente** et
+  visible dans le fil de la collaboration.
+
 ## Commandes
 
 ```powershell
@@ -281,6 +350,10 @@ Invariants garantis par le schéma :
 - `programs.pass_score` porte le **seuil par programme** (75/100 par défaut) ;
 - `training_requests.gap_id` porte un **index unique partiel** : un écart peut
   avoir plusieurs demandes successives, mais une seule demande active ;
+- `training_requests.evaluation_id` et `training_requests.certificate_id`
+  referment un cycle volontaire avec `evaluations` et `certificates` : les deux
+  colonnes sont nullables, `ON DELETE SET NULL`, et `certificate_id` non nul
+  ferme la boucle de certification ;
 - `collection_events.event_id` est unique : l'ingestion déduplique ;
 - scores et niveaux sont contraints entre 0 et 100.
 
@@ -306,6 +379,8 @@ consentements, compétences) et l'ingestion du collecteur sont branchés depuis
 l'incrément B2/B3. La formation côté serveur (génération du curriculum,
 décision du superviseur, modification réelle, progression, preuves d'étape,
 clôture et réinjection dans la collecte) est branchée depuis l'incrément B4.
-Les routers métier restants (évaluation, certification, notifications,
-agrégats RH) et le raccordement du frontend (`apiMode: 'server'`) arrivent dans
-les incréments B5 à B7.
+L'évaluation et la certification côté serveur (cinq méthodes, correction,
+score pondéré, seuil du programme, certificat, remédiation non bloquante et
+relecture) sont branchées depuis l'incrément B5.
+Les routers métier restants (notifications, agrégats RH) et le raccordement du
+frontend (`apiMode: 'server'`) arrivent dans les incréments B6 et B7.
