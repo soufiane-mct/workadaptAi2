@@ -2,18 +2,30 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { Router, RouterLink } from '@angular/router';
 import { Role, ROLE_DESCRIPTIONS, ROLE_LABELS } from '../../core/models';
 import { AuthService } from '../../core/auth/auth.service';
+import { ApiError, apiErrorMessage } from '../../core/api/api.contract';
 
-type RegisterField = 'firstName' | 'lastName' | 'email' | 'jobTitle' | 'accept';
+type RegisterField = 'firstName' | 'lastName' | 'email' | 'jobTitle' | 'accept' | 'password';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const FIELD_ORDER: RegisterField[] = ['firstName', 'lastName', 'email', 'jobTitle', 'accept'];
+const FIELD_ORDER: RegisterField[] = [
+  'firstName',
+  'lastName',
+  'email',
+  'jobTitle',
+  'password',
+  'accept',
+];
 
 /**
- * Création d'un compte local de démonstration.
+ * Création d'un compte.
  *
- * L'identité et le rôle sont collectés ici ; l'étape suivante complète le
- * profil professionnel et les consentements. Aucun mot de passe n'est demandé
- * ni conservé tant que l'authentification serveur n'est pas branchée.
+ * Deux modes, une seule identité :
+ *
+ * - en **démonstration**, le compte est local, aucun mot de passe n'est
+ *   demandé et le rôle choisi ouvre immédiatement son espace simulé ;
+ * - en **mode serveur**, le compte est créé par l'API : un mot de passe est
+ *   exigé, sa politique est vérifiée côté serveur et le rôle accordé est
+ *   celui que le serveur renvoie.
  */
 @Component({
   selector: 'wa-register',
@@ -30,11 +42,15 @@ export class Register {
   readonly labels = ROLE_LABELS;
   readonly descriptions = ROLE_DESCRIPTIONS;
 
+  /** Vrai quand le compte est créé par le serveur. */
+  readonly serverMode = this.auth.serverMode;
+
   readonly firstName = signal('');
   readonly lastName = signal('');
   readonly email = signal('');
   readonly department = signal('');
   readonly jobTitle = signal('');
+  readonly password = signal('');
   readonly selectedRole = signal<Role>('EMPLOYEE');
   readonly accepted = signal(false);
   readonly showErrors = signal(false);
@@ -61,6 +77,14 @@ export class Register {
     if (!this.jobTitle().trim()) {
       errors.jobTitle = 'Le poste occupé est obligatoire.';
     }
+    if (this.serverMode) {
+      const password = this.password();
+      if (password.length < 10) {
+        errors.password = 'Le mot de passe doit contenir au moins 10 caractères.';
+      } else if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        errors.password = 'Le mot de passe doit contenir au moins une lettre et un chiffre.';
+      }
+    }
     if (!this.accepted()) {
       errors.accept = 'Vous devez accepter les conditions pour créer un compte.';
     }
@@ -75,7 +99,7 @@ export class Register {
     return this.errors()[field] ?? '';
   }
 
-  submit(event: Event): void {
+  async submit(event: Event): Promise<void> {
     event.preventDefault();
     this.serverError.set('');
     this.showErrors.set(true);
@@ -89,22 +113,52 @@ export class Register {
 
     this.busy.set(true);
     try {
-      this.auth.register({
-        firstName: this.firstName().trim(),
-        lastName: this.lastName().trim(),
-        email: this.email().trim(),
-        jobTitle: this.jobTitle().trim(),
-        department: this.department().trim(),
-        role: this.selectedRole(),
-      });
+      if (this.serverMode) {
+        await this.auth.registerWithPassword(
+          {
+            firstName: this.firstName().trim(),
+            lastName: this.lastName().trim(),
+            email: this.email().trim(),
+            jobTitle: this.jobTitle().trim(),
+            department: this.department().trim(),
+            role: this.selectedRole(),
+          },
+          this.password(),
+        );
+      } else {
+        this.auth.register({
+          firstName: this.firstName().trim(),
+          lastName: this.lastName().trim(),
+          email: this.email().trim(),
+          jobTitle: this.jobTitle().trim(),
+          department: this.department().trim(),
+          role: this.selectedRole(),
+        });
+      }
+      this.password.set('');
       void this.router.navigate(['/app/onboarding']);
     } catch (error) {
-      this.serverError.set(
-        error instanceof Error ? error.message : 'La création du compte a échoué.',
-      );
+      this.serverError.set(this.messageFor(error));
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /**
+   * Message affichable en cas d'échec.
+   *
+   * Les erreurs de l'API sont déjà formulées en français ; une erreur de
+   * règle métier (adresse déjà utilisée, rôle refusé) porte elle-même son
+   * message. Tout le reste reçoit une formulation neutre.
+   */
+  private messageFor(error: unknown): string {
+    if (error instanceof ApiError) {
+      return error.userMessage;
+    }
+    if (error instanceof Error && error.message.trim()) {
+      return error.message;
+    }
+    return apiErrorMessage(error);
   }
 
   private focusFirstError(): void {

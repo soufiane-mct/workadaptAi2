@@ -264,30 +264,40 @@ import { SkillBar } from '../../shared/ui/skill-bar';
             </a>
           </section>
 
-          <section class="panel">
-            <h2>Données de démonstration</h2>
-            <p class="panel__sub">
-              Efface uniquement votre espace de démonstration : profil, écarts, formations,
-              évaluations, certificats et notifications personnelles. Votre compte reste
-              connecté ; les espaces des autres collaborateurs ne sont pas touchés.
-            </p>
-            <button class="btn btn--danger" type="button" (click)="eraseWorkspace()">
-              <span class="material-symbols-outlined">delete_forever</span>
-              Effacer mon espace
-            </button>
-          </section>
+          @if (!serverMode) {
+            <section class="panel">
+              <h2>Données de démonstration</h2>
+              <p class="panel__sub">
+                Efface uniquement votre espace de démonstration : profil, écarts, formations,
+                évaluations, certificats et notifications personnelles. Votre compte reste
+                connecté ; les espaces des autres collaborateurs ne sont pas touchés.
+              </p>
+              <button class="btn btn--danger" type="button" (click)="eraseWorkspace()">
+                <span class="material-symbols-outlined">delete_forever</span>
+                Effacer mon espace
+              </button>
+            </section>
 
-          <section class="panel">
-            <h2>Transmission à l’IA</h2>
-            <p class="panel__sub" style="margin-bottom: 10px">
-              Le profil est envoyé au Agent d’analyse des compétences à chaque enregistrement. La
-              réponse dépend du consentement.
-            </p>
-            <button class="btn" type="button" [disabled]="busy()" (click)="sendToAi()">
-              <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'send' }}</span>
-              {{ busy() ? 'Transmission…' : 'Envoyer le profil à l’IA' }}
-            </button>
-          </section>
+            <section class="panel">
+              <h2>Transmission à l’IA</h2>
+              <p class="panel__sub" style="margin-bottom: 10px">
+                Le profil est envoyé au Agent d’analyse des compétences à chaque enregistrement. La
+                réponse dépend du consentement.
+              </p>
+              <button class="btn" type="button" [disabled]="busy()" (click)="sendToAi()">
+                <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'send' }}</span>
+                {{ busy() ? 'Transmission…' : 'Envoyer le profil à l’IA' }}
+              </button>
+            </section>
+          } @else {
+            <section class="panel">
+              <h2>Vos données sont hébergées par le serveur</h2>
+              <p class="panel__sub">
+                Le profil, les écarts et les preuves sont conservés côté serveur. Chaque
+                modification est enregistrée et datée ; rien n’est effacé depuis le navigateur.
+              </p>
+            </section>
+          }
         </div>
       </div>
     </div>
@@ -403,6 +413,9 @@ export class ProfilePage {
   readonly saved = signal(true);
   readonly busy = signal(false);
 
+  /** Vrai quand le serveur est l'autorité des données du collaborateur. */
+  readonly serverMode = this.data.serverMode;
+
   toList(value: string): string[] {
     return value
       .split('\n')
@@ -477,7 +490,20 @@ export class ProfilePage {
 
     this.busy.set(true);
     try {
-      this.data.saveProfile(profile);
+      await this.data.saveProfile(profile);
+      await this.data.setConsent({
+        collect: this.consentCollect(),
+        shareWithSupervisor: this.consentShare(),
+      });
+      if (this.serverMode) {
+        // Le serveur est l'autorité : le profil est enregistré chez lui et
+        // le diagnostic est recalculé à partir des observations collectées.
+        this.saved.set(true);
+        this.message.set(
+          'Profil enregistré. Le serveur recalcule votre diagnostic à partir des observations collectées.',
+        );
+        return;
+      }
       const send = await this.api.submitProfile(profile);
       this.saved.set(send.accepted);
       this.message.set(

@@ -272,9 +272,9 @@ simulé par, ni connecté à, ce frontend dans la démonstration actuelle.
 
 ---
 
-## 9. Seam API et environnements
+## 9. Seam API, environnements et mode serveur
 
-Les actions destinées au futur backend passent par un port unique,
+Les actions destinées au backend passent par un port unique,
 `WorkAdaptApi` (`src/app/core/api/api.contract.ts`). Les écrans, les services
 métier et les tests ne connaissent que ce port :
 
@@ -302,12 +302,36 @@ La configuration est séparée par environnement :
 | `src/environments/environment.model.ts` | Type `AppEnvironment` |
 | `src/environments/environment.ts` | Développement (`apiMode: 'demo'`) |
 | `src/environments/environment.production.ts` | Production (`apiMode: 'demo'`, `apiBaseUrl: '/api'`) |
+| `src/environments/environment.server.ts` | Cible serveur (`apiMode: 'server'`, `apiBaseUrl: 'http://127.0.0.1:8010/api/v1'`) |
 
-`angular.json` remplace le fichier d'environnement lors du build de
-production. Pour brancher un serveur, il suffit de passer `apiMode` à
-`'server'` et de renseigner `apiBaseUrl` : aucun composant ne change. Le
-contrat OpenAPI reste à figer avant la Phase B ; l'adaptateur HTTP n'est pas
-encore activé. L'API de développement répond sur `http://localhost:8010`
+### Mode serveur
+
+La cible `server` d'`angular.json` remplace le fichier d'environnement par
+`environment.server.ts` et fournit la pile serveur (`src/app/core/server/`) :
+client HTTP avec rotation du jeton, session, magasin de jetons, état serveur et
+mappage vers les types de l'interface.
+
+```powershell
+npm run start:server     # développement sur http://localhost:4200
+npm run build:server     # build livrable branchée sur l'API
+```
+
+Points importants :
+
+- la pile serveur n'existe **que** dans cette cible : en démonstration elle est
+  absente de l'injecteur, aucun chemin de code ne peut donc appeler le serveur
+  par accident ;
+- la façade `DataService` est commune aux deux modes : elle lit des signaux et
+  délègue les mutations, en mode serveur comme en démonstration ;
+- le serveur reste l'autorité : score, seuil, certification, consentement,
+  propriété des ressources et agrégats sont décidés par l'API ;
+- une session est restaurée avec le jeton d'accès d'abord ; le jeton de
+  rafraîchissement n'est échangé (et l'ancien n'est révoqué) que si le
+  jeton d'accès n'est plus valable ;
+- la build serveur doit être servie sur `http://localhost:4200`, seule origine
+  autorisée par le CORS du backend.
+
+L'API de développement répond sur `http://127.0.0.1:8010`
 (voir `backend/README.md`).
 
 Les écrans concernés exposent des états explicites de chargement, de succès et
@@ -479,6 +503,10 @@ fichier. Ils sont explicitement étiquetés comme tels.
 
 ## 13. Limites de la démonstration
 
+Ces limites décrivent le **mode démonstration**, qui reste la référence par
+défaut. Le mode serveur, lui, s'appuie sur l'API de `backend/` : c'est là que
+les données, les scores, les certificats et les agrégats sont calculés.
+
 - Les données sont fictives et locales à un navigateur ; aucune
   synchronisation multi-appareil n'est disponible.
 - L'authentification et les gardes sont simulés côté client.
@@ -488,11 +516,8 @@ fichier. Ils sont explicitement étiquetés comme tels.
   démonstration statiques.
 - Les certificats sont des documents internes sans valeur réglementaire.
 - L'impression dépend du navigateur et des imprimantes installées.
-- L'adaptateur HTTP existe et compile, mais `apiMode` reste à `demo` : aucun
-  serveur n'est appelé et le contrat OpenAPI n'est pas encore figé.
-- Un backend FastAPI et une base PostgreSQL existent désormais dans
-  `backend/` (schéma et migrations en place) : l'authentification serveur et le
-  branchement des écrans restent à faire.
+- En mode serveur, l'origine servie doit être `http://localhost:4200` (CORS du
+  backend) et l'API doit être démarrée sur `http://127.0.0.1:8010`.
 - L'image Docker n'est pas construite par la recette locale (Docker n'est pas
   requis pour développer) ; le `Dockerfile` et `nginx.conf` sont versionnés
   pour le déploiement.

@@ -596,7 +596,7 @@ export class AiTutoredWorkspace extends WorkspaceBase {
    * La session n’est validée que si l’agent valide le teach-back : notions
    * couvertes, exercice réalisé et échange avec le tuteur.
    */
-  finish(session: TutorSession): void {
+  async finish(session: TutorSession): Promise<void> {
     if (!this.canFinish(session)) {
       return;
     }
@@ -638,7 +638,7 @@ export class AiTutoredWorkspace extends WorkspaceBase {
       expectedMinutes: session.estimatedMinutes,
     };
 
-    const verification = this.verifyStep({
+    const verification = await this.verifyStep({
       unitId: session.id,
       unitTitle: session.topic,
       format: 'AI_TUTORED',
@@ -646,7 +646,7 @@ export class AiTutoredWorkspace extends WorkspaceBase {
       evidence,
     });
 
-    this.completeValidated(session.id, session.estimatedMinutes, verification);
+    await this.completeValidated(session.id, session.estimatedMinutes, verification);
   }
 
   private initialMessages(): ChatMessage[] {

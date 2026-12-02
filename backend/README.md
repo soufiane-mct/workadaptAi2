@@ -423,6 +423,67 @@ Quatre exports sont proposés, tous au format CSV, tous **anonymisés** :
 > il est **anonymisé** (chaque compte devient « Compte MANAGER », « Compte RH »,
 > etc.). Le journal **nominatif** reste accessible au seul administrateur.
 
+## Raccordement du frontend (B7)
+
+Le frontend consomme maintenant l'API réelle dans une **cible de build
+explicite**. La démonstration hors ligne reste la référence par défaut : les
+deux modes partagent la même façade (`DataService`), mais la pile serveur
+n'existe que dans la cible `server`.
+
+```powershell
+cd frontend
+npm run start:server     # développement sur http://localhost:4200
+npm run build:server     # build livrable branchée sur l'API
+```
+
+| Élément | Valeur |
+| --- | --- |
+| Environnement | `frontend/src/environments/environment.server.ts` (`apiMode: 'server'`) |
+| Adresse de l'API | `http://127.0.0.1:8010/api/v1` |
+| Origines autorisées (CORS) | `http://localhost:4200` |
+
+> La build serveur doit être servie sur `http://localhost:4200` : c'est la
+> seule origine autorisée par le CORS du backend. Un port différent donne un
+> refus d'origine, pas une erreur de logique.
+
+### Ce que le serveur expose en plus pour l'interface
+
+| Route | Accès | Rôle dans l'interface |
+| --- | --- | --- |
+| `GET /api/v1/profil/competences/historique` | collaborateur | Historique des niveaux par compétence et par mois |
+| `GET /api/v1/formations/equipe` | `MANAGER`, `ADMIN` | Suivi d'équipe, filtré par le consentement de partage |
+
+Le contrat `TrainingRequestOut` a été étendu (`employee_name`, `subject`,
+`objective`, `domain`, `level_from`, `level_to`) pour que l'interface affiche
+le parcours réel sans recalculer ni deviner le contenu du curriculum.
+
+### Règles appliquées côté serveur
+
+- le serveur reste l'autorité : score, seuil, certification, consentement,
+  propriété des ressources et agrégats sont décidés par l'API ; le frontend
+  n'affiche que ce qu'il reçoit ;
+- une évaluation ne s'ouvre qu'après la fin complète du parcours et tant qu'aucun
+  certificat n'a été délivré (règle `can_evaluate`) ;
+- la méthode d'évaluation se choisit **après** la formation ; aucune épreuve
+  n'est générée avant ;
+- les brouillons sont conservés pendant la passation ;
+- un rapport de correction n'existe qu'une fois l'épreuve corrigée
+  (`CORRIGEE` ou `ECHEC`) ;
+- les vues RH restent agrégées et non nominatives, le journal d'audit reste
+  réservé à l'administrateur.
+
+### Sessions et erreurs
+
+- la restauration d'une session tente d'abord le **jeton d'accès** : un
+  rechargement simple ne consomme donc pas le jeton de rafraîchissement, dont
+  l'échange (et la révocation de l'ancien) reste réservé au cas où le jeton
+  d'accès a réellement expiré ;
+- un appel public refusé (connexion, inscription) renvoie le message français du
+  serveur (« Adresse e-mail ou mot de passe incorrect. ») ; sur une route
+  authentifiée, un refus d'accès signifie « session close » ;
+- la déconnexion révoque le jeton de rafraîchissement côté serveur, puis ferme
+  la session locale.
+
 ## Commandes
 
 ```powershell
@@ -499,7 +560,13 @@ relecture) sont branchées depuis l'incrément B5. Les notifications, le journal
 d'audit, les agrégats RH, les 13 KPI calculés et les exports anonymisés sont
 branchés depuis l'incrément B6.
 
-Il reste le **raccordement du frontend** (`apiMode: 'server'`) : les écrans
-consomment alors les surfaces serveur ci-dessus au lieu de l'adaptateur de
-démonstration hors ligne. Ce raccordement est l'incrément B7 ; le frontend
-conserve son mode démonstration pour rester utilisable sans serveur.
+L'interface consomme cette API dans une cible de build dédiée depuis
+l'incrément B7 : session serveur, données du rôle, curriculum, épreuves,
+certificats, notifications, journal d'audit et agrégats RH proviennent de
+l'API. Le frontend conserve son mode démonstration pour rester utilisable sans
+serveur : les deux modes partagent la même façade, et la pile serveur est
+absente du mode démonstration — aucun chemin de code ne peut donc appeler le
+serveur par accident.
+
+Le backend ne dépend plus du frontend : il est utilisable avec n'importe quel
+client HTTP conforme au contrat documenté ci-dessus.

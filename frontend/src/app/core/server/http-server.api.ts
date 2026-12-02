@@ -1,0 +1,510 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { ApiError } from '../api/api.contract';
+import { EvaluationMethod, Role, TrainingFormat } from '../models';
+import {
+  ServerApi,
+  ServerAuditEntry,
+  ServerCertificate,
+  ServerCollectionEvent,
+  ServerCollectionRun,
+  ServerConsent,
+  ServerDataSource,
+  ServerEvaluation,
+  ServerEvaluationRecord,
+  ServerExport,
+  ServerExportContent,
+  ServerFinalization,
+  ServerGap,
+  ServerKpi,
+  ServerKpiCapture,
+  ServerNotification,
+  ServerNotificationSummary,
+  ServerProfile,
+  ServerProgram,
+  ServerRemediation,
+  ServerSkillsOverview,
+  ServerSkillHistory,
+  ServerSkillTrend,
+  ServerStepEvidence,
+  ServerStepEvidenceIn,
+  ServerTokenPair,
+  ServerTrainingNeed,
+  ServerTrainingProgress,
+  ServerTrainingRequest,
+  ServerUser,
+} from './server.contract';
+import { ServerTokenStore } from './server-token.store';
+
+/**
+ * Adaptateur HTTP du serveur WorkAdapt.
+ *
+ * C'est le seul endroit qui connaît les URL, les verbes HTTP et la forme
+ * brute des réponses. Le reste de l'interface parle le port `ServerApi` et
+ * les types de `core/models.ts`.
+ *
+ * Deux garanties sont tenues ici :
+ *
+ * - une session expirée est **renouvelée automatiquement** : sur un refus
+ *   `401`, l'adaptateur échange le jeton de rafraîchissement et rejoue la
+ *   requête une seule fois ;
+ * - aucune erreur technique n'atteint l'écran : tout est converti en
+ *   `ApiError`, dont `userMessage` est la seule formulation affichable.
+ */
+@Injectable()
+export class HttpServerApi extends ServerApi {
+  private readonly baseUrl = environment.apiBaseUrl.replace(/\/+$/, '');
+  private readonly http = inject(HttpClient);
+  private readonly tokens = inject(ServerTokenStore);
+
+  /** Rotation en cours : partagée par toutes les requêtes concurrentes. */
+  private refreshing: Promise<boolean> | null = null;
+
+  /* ------------------------------------------------------------------ *
+   * Authentification
+   * ------------------------------------------------------------------ */
+
+  register(input: {
+    email: string;
+    password: string;
+    first_name: string;
+    last_name: string;
+    role: Role;
+    department?: string | null;
+    job_title?: string | null;
+  }): Promise<ServerTokenPair> {
+    return this.post('/auth/register', input, false);
+  }
+
+  login(input: { email: string; password: string }): Promise<ServerTokenPair> {
+    return this.post('/auth/login', input, false);
+  }
+
+  refresh(refreshToken: string): Promise<ServerTokenPair> {
+    return this.post('/auth/refresh', { refresh_token: refreshToken }, false);
+  }
+
+  async logout(refreshToken: string): Promise<void> {
+    try {
+      await this.post<void>('/auth/logout', { refresh_token: refreshToken });
+    } catch {
+      // La session locale est fermée quoi qu'il arrive : l'utilisateur
+      // ne doit pas rester bloqué sur une erreur réseau.
+    }
+  }
+
+  me(): Promise<ServerUser> {
+    return this.get('/auth/me');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Profil et compétences
+   * ------------------------------------------------------------------ */
+
+  profile(): Promise<ServerProfile> {
+    return this.get('/profil');
+  }
+
+  updateProfile(patch: Record<string, unknown>): Promise<ServerProfile> {
+    return this.patch('/profil', patch);
+  }
+
+  consent(): Promise<ServerConsent> {
+    return this.get('/profil/consentements');
+  }
+
+  updateConsent(patch: {
+    collect?: boolean;
+    share_with_supervisor?: boolean;
+    reason?: string;
+  }): Promise<ServerConsent> {
+    return this.put('/profil/consentements', patch);
+  }
+
+  skills(): Promise<ServerSkillsOverview> {
+    return this.get('/profil/competences');
+  }
+
+  gaps(): Promise<ServerGap[]> {
+    return this.get('/profil/ecarts');
+  }
+
+  skillHistory(): Promise<ServerSkillHistory[]> {
+    return this.get('/profil/competences/historique');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Collecte
+   * ------------------------------------------------------------------ */
+
+  collectionEvents(jours = 30): Promise<ServerCollectionEvent[]> {
+    return this.get(`/collecte/evenements?jours=${jours}`);
+  }
+
+  collectionRuns(): Promise<ServerCollectionRun[]> {
+    return this.get('/collecte/executions');
+  }
+
+  collectionSources(): Promise<ServerDataSource[]> {
+    return this.get('/collecte/sources');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Formation
+   * ------------------------------------------------------------------ */
+
+  trainingRequests(): Promise<ServerTrainingRequest[]> {
+    return this.get('/formations/demandes');
+  }
+
+  pendingTrainingRequests(): Promise<ServerTrainingRequest[]> {
+    return this.get('/formations/validations');
+  }
+
+  teamTrainingRequests(): Promise<ServerTrainingRequest[]> {
+    return this.get('/formations/equipe');
+  }
+
+  trainingRequest(requestId: string): Promise<ServerTrainingRequest> {
+    return this.get(`/formations/demandes/${requestId}`);
+  }
+
+  trainingProgram(requestId: string): Promise<ServerProgram> {
+    return this.get(`/formations/demandes/${requestId}/programme`);
+  }
+
+  trainingProgress(requestId: string): Promise<ServerTrainingProgress> {
+    return this.get(`/formations/demandes/${requestId}/progression`);
+  }
+
+  createTrainingRequest(input: {
+    gap_id: string;
+    format: TrainingFormat;
+    justification?: string;
+  }): Promise<ServerTrainingRequest> {
+    return this.post('/formations/demandes', input);
+  }
+
+  decideTrainingRequest(
+    requestId: string,
+    input: {
+      decision: 'APPROVE' | 'REJECT' | 'CHANGES';
+      note?: string;
+      removed_unit_ids?: string[];
+      adjusted_hours?: number | null;
+    },
+  ): Promise<ServerTrainingRequest> {
+    return this.post(`/formations/demandes/${requestId}/decision`, input);
+  }
+
+  startTraining(requestId: string): Promise<ServerTrainingProgress> {
+    return this.post(`/formations/demandes/${requestId}/demarrer`, {});
+  }
+
+  submitStepEvidence(
+    requestId: string,
+    evidence: ServerStepEvidenceIn,
+  ): Promise<ServerStepEvidence> {
+    return this.post(`/formations/demandes/${requestId}/preuves`, evidence);
+  }
+
+  completeTrainingUnit(
+    requestId: string,
+    unitId: string,
+  ): Promise<ServerTrainingProgress> {
+    return this.post(`/formations/demandes/${requestId}/unites/${unitId}/terminer`, {});
+  }
+
+  submitCapstone(requestId: string, proof: string): Promise<ServerTrainingProgress> {
+    return this.post(`/formations/demandes/${requestId}/preuve-fin`, { proof });
+  }
+
+  closeTraining(requestId: string): Promise<ServerTrainingRequest> {
+    return this.post(`/formations/demandes/${requestId}/cloturer`, {});
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Évaluation et certification
+   * ------------------------------------------------------------------ */
+
+  evaluationsForRequest(requestId: string): Promise<ServerEvaluation[]> {
+    return this.get(`/evaluations/demandes/${requestId}/epreuves`);
+  }
+
+  openEvaluation(requestId: string, method: EvaluationMethod): Promise<ServerEvaluation> {
+    return this.post(`/evaluations/demandes/${requestId}/epreuves`, { method });
+  }
+
+  evaluation(evaluationId: string): Promise<ServerEvaluation> {
+    return this.get(`/evaluations/epreuves/${evaluationId}`);
+  }
+
+  startEvaluation(evaluationId: string): Promise<ServerEvaluation> {
+    return this.post(`/evaluations/epreuves/${evaluationId}/demarrer`, {});
+  }
+
+  saveEvaluationDraft(
+    evaluationId: string,
+    answers: Record<string, unknown>,
+  ): Promise<ServerEvaluation> {
+    return this.post(`/evaluations/epreuves/${evaluationId}/brouillon`, { answers });
+  }
+
+  submitEvaluation(
+    evaluationId: string,
+    answers: Record<string, unknown>,
+  ): Promise<ServerEvaluationRecord> {
+    return this.post(`/evaluations/epreuves/${evaluationId}/remettre`, { answers });
+  }
+
+  evaluationReport(evaluationId: string): Promise<ServerEvaluationRecord> {
+    return this.get(`/evaluations/epreuves/${evaluationId}/rapport`);
+  }
+
+  finalizeEvaluation(evaluationId: string): Promise<ServerFinalization> {
+    return this.post(`/evaluations/epreuves/${evaluationId}/finaliser`, {});
+  }
+
+  certificates(): Promise<ServerCertificate[]> {
+    return this.get('/evaluations/certificats');
+  }
+
+  remediations(): Promise<ServerRemediation[]> {
+    return this.get('/evaluations/remediations');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Notifications
+   * ------------------------------------------------------------------ */
+
+  notifications(): Promise<ServerNotification[]> {
+    return this.get('/notifications');
+  }
+
+  unreadNotifications(): Promise<ServerNotificationSummary> {
+    return this.get('/notifications/non-lues');
+  }
+
+  markNotificationRead(notificationId: string): Promise<ServerNotification> {
+    return this.post(`/notifications/${notificationId}/lue`, {});
+  }
+
+  markAllNotificationsRead(): Promise<ServerNotificationSummary> {
+    return this.post('/notifications/tout-lire', {});
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Audit et pilotage
+   * ------------------------------------------------------------------ */
+
+  auditEntries(maximum = 100): Promise<ServerAuditEntry[]> {
+    return this.get(`/audit?maximum=${maximum}`);
+  }
+
+  kpis(): Promise<ServerKpi[]> {
+    return this.get('/rh/kpi');
+  }
+
+  trainingNeeds(): Promise<ServerTrainingNeed[]> {
+    return this.get('/rh/besoins');
+  }
+
+  skillTrends(mois = 6): Promise<ServerSkillTrend[]> {
+    return this.get(`/rh/tendances?mois=${mois}`);
+  }
+
+  exports(): Promise<ServerExport[]> {
+    return this.get('/rh/exports');
+  }
+
+  generateExport(type: string): Promise<ServerExportContent> {
+    return this.post(`/rh/exports?type=${encodeURIComponent(type)}`, {});
+  }
+
+  kpiCaptures(): Promise<ServerKpiCapture[]> {
+    return this.get('/rh/kpi/captures');
+  }
+
+  captureKpis(): Promise<ServerKpiCapture> {
+    return this.post('/rh/kpi/captures', {});
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Transport
+   * ------------------------------------------------------------------ */
+
+  private get<T>(path: string): Promise<T> {
+    return this.request<T>('GET', path, undefined, true);
+  }
+
+  private post<T>(path: string, body: unknown, authenticated = true): Promise<T> {
+    return this.request<T>('POST', path, body, authenticated);
+  }
+
+  private put<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>('PUT', path, body, true);
+  }
+
+  private patch<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>('PATCH', path, body, true);
+  }
+
+  /**
+   * Exécute une requête, avec renewed-once sur refus d'accès.
+   *
+   * `authenticated` distingue les appels publics (connexion, inscription,
+   * rafraîchissement) : leur échec ne doit pas déclencher de rotation.
+   */
+  private async request<T>(
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH',
+    path: string,
+    body: unknown,
+    authenticated: boolean,
+    renewed = false,
+  ): Promise<T> {
+    if (authenticated && !this.tokens.accessToken()) {
+      // Aucun jeton d'accès disponible : la session a été fermée ou doit être
+      // renouvelée. Interrompre ici évite un aller-retour inutile et un
+      // message d'erreur technique dans la console.
+      const renewedNow = await this.renew();
+      if (!renewedNow) {
+        throw new ApiError(
+          'Votre session a expiré. Reconnectez-vous pour continuer.',
+          401,
+        );
+      }
+    }
+    try {
+      return await firstValueFrom(this.send<T>(method, path, body, authenticated));
+    } catch (error) {
+      if (authenticated && !renewed && this.isUnauthorized(error)) {
+        const ok = await this.renew();
+        if (ok) {
+          return this.request<T>(method, path, body, authenticated, true);
+        }
+      }
+      throw this.toApiError(error, authenticated);
+    }
+  }
+
+  private send<T>(
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH',
+    path: string,
+    body: unknown,
+    authenticated: boolean,
+  ) {
+    const url = `${this.baseUrl}${path}`;
+    const token = this.tokens.accessToken();
+    const headers =
+      authenticated && token ? { Authorization: `Bearer ${token}` } : undefined;
+    switch (method) {
+      case 'GET':
+        return this.http.get<T>(url, { headers });
+      case 'POST':
+        return this.http.post<T>(url, body ?? {}, { headers });
+      case 'PUT':
+        return this.http.put<T>(url, body ?? {}, { headers });
+      case 'PATCH':
+        return this.http.patch<T>(url, body ?? {}, { headers });
+    }
+  }
+
+  /**
+   * Échange le jeton de rafraîchissement contre un nouveau couple.
+   *
+   * L'ancien jeton est révoqué par le serveur au moment de l'échange :
+   * une seule rotation à la fois est partagée par les requêtes concurrentes.
+   */
+  private renew(): Promise<boolean> {
+    if (this.refreshing) {
+      return this.refreshing;
+    }
+    const refreshToken = this.tokens.refreshToken();
+    if (!refreshToken) {
+      return Promise.resolve(false);
+    }
+    this.refreshing = this.refresh(refreshToken)
+      .then((pair) => {
+        this.tokens.save(pair);
+        return true;
+      })
+      .catch(() => {
+        this.tokens.clear();
+        return false;
+      })
+      .finally(() => {
+        this.refreshing = null;
+      });
+    return this.refreshing;
+  }
+
+  private isUnauthorized(error: unknown): boolean {
+    return error instanceof HttpErrorResponse && error.status === 401;
+  }
+
+  /**
+   * Convertit une erreur HTTP en message affichable.
+   *
+   * Le serveur renvoie des messages en français dans `detail` : ils sont
+   * repris tels quels. Les cas techniques (réseau coupé, réponse illisible)
+   * reçoivent une formulation neutre.
+   *
+   * Un refus d'accès ne dit pas la même chose selon le moment : à la
+   * connexion, il signale des identifiants erronés ; sur une route
+   * authentifiée, il signale une session close.
+   */
+  private toApiError(error: unknown, authenticated: boolean): ApiError {
+    if (error instanceof ApiError) {
+      return error;
+    }
+    if (error instanceof HttpErrorResponse) {
+      const detail = this.detailOf(error.error);
+      return new ApiError(this.messageFor(error.status, detail, authenticated), error.status, {
+        cause: error,
+      });
+    }
+    return new ApiError(
+      'La communication avec le service a échoué. Réessayez dans un instant.',
+      0,
+      { cause: error },
+    );
+  }
+
+  private detailOf(body: unknown): string {
+    if (typeof body === 'string' && body.trim()) {
+      return body.trim();
+    }
+    if (body && typeof body === 'object' && 'detail' in body) {
+      const detail = (body as { detail?: unknown }).detail;
+      if (typeof detail === 'string') {
+        return detail.trim();
+      }
+    }
+    return '';
+  }
+
+  private messageFor(status: number, detail: string, authenticated = true): string {
+    switch (status) {
+      case 0:
+        return 'Le service est injoignable. Vérifiez votre connexion puis réessayez.';
+      case 401:
+        if (!authenticated) {
+          // Connexion ou inscription : le serveur a dit ce qui cloche.
+          return detail || 'Connexion impossible : vérifiez votre adresse et votre mot de passe.';
+        }
+        return 'Votre session a expiré. Reconnectez-vous pour continuer.';
+      case 403:
+        return detail || 'Accès refusé pour votre rôle.';
+      case 404:
+        return detail || 'Cette ressource n’existe plus.';
+      case 409:
+        return detail || 'Cette action n’est pas possible dans l’état actuel.';
+      case 422:
+        return detail || 'Les informations fournies sont incomplètes ou invalides.';
+      default:
+        return detail || 'Le service n’a pas pu traiter la demande. Réessayez dans un instant.';
+    }
+  }
+}

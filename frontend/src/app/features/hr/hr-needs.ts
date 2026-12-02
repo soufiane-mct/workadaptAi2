@@ -34,7 +34,7 @@ import { DataService } from '../../core/data/data.service';
       <div class="stat-grid">
         <div class="stat">
           <span>Besoins ouverts</span>
-          <strong>{{ needs.length }}</strong>
+          <strong>{{ needs().length }}</strong>
           <small>Compétences distinctes</small>
         </div>
         <div class="stat">
@@ -330,7 +330,7 @@ export class HrNeedsPage {
 
   readonly department = signal<string>('ALL');
   readonly priority = signal<'ALL' | TrainingNeed['priority']>('ALL');
-  readonly selected = signal<TrainingNeed | undefined>(this.needs[0]);
+  readonly selected = signal<TrainingNeed | undefined>(this.needs()[0]);
   readonly message = signal('');
 
   readonly priorityFilters: { value: 'ALL' | TrainingNeed['priority']; label: string }[] = [
@@ -340,18 +340,18 @@ export class HrNeedsPage {
     { value: 'LOW', label: 'Basse' },
   ];
 
-  readonly departments = computed(() => [...new Set(this.needs.map((need) => need.department))]);
+  readonly departments = computed(() => [...new Set(this.needs().map((need) => need.department))]);
   readonly departmentFilters = computed(() => ['ALL', ...this.departments()]);
 
-  readonly high = computed(() => this.needs.filter((need) => need.priority === 'HIGH'));
+  readonly high = computed(() => this.needs().filter((need) => need.priority === 'HIGH'));
   readonly concerned = computed(() =>
-    this.needs.reduce((sum, need) => sum + need.employeesConcerned, 0),
+    this.needs().reduce((sum, need) => sum + need.employeesConcerned, 0),
   );
 
   readonly filtered = computed(() => {
     const department = this.department();
     const priority = this.priority();
-    return this.needs.filter(
+    return this.needs().filter(
       (need) =>
         (department === 'ALL' || need.department === department) &&
         (priority === 'ALL' || need.priority === priority),

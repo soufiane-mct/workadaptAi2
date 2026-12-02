@@ -594,7 +594,7 @@ export class CollaborativeWorkspace extends WorkspaceBase {
    * Le sprint n’est clôturé que si l’agent valide la trace : contribution
    * individuelle, revues par les pairs et dépôt du livrable d’équipe.
    */
-  close(sprint: TeamSprint): void {
+  async close(sprint: TeamSprint): Promise<void> {
     if (!this.canClose(sprint)) {
       return;
     }
@@ -638,7 +638,7 @@ export class CollaborativeWorkspace extends WorkspaceBase {
       expectedMinutes: sprint.estimatedMinutes,
     };
 
-    const verification = this.verifyStep({
+    const verification = await this.verifyStep({
       unitId: sprint.id,
       unitTitle: sprint.title,
       format: 'COLLABORATIVE',
@@ -646,6 +646,6 @@ export class CollaborativeWorkspace extends WorkspaceBase {
       evidence,
     });
 
-    this.completeValidated(sprint.id, sprint.estimatedMinutes, verification);
+    await this.completeValidated(sprint.id, sprint.estimatedMinutes, verification);
   }
 }

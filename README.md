@@ -48,9 +48,29 @@ Les actions destinées au futur backend passent par le port `WorkAdaptApi`
 (`frontend/src/app/core/api/`) : l'adaptateur de démonstration est actif et
 l'adaptateur HTTP est prêt, mais désactivé par `environment.apiMode`.
 
-L'API PostgreSQL du produit vit dans `backend/` : c'est elle qui prendra la
-main au raccordement, pas le collecteur Python. Celui-ci reste un agent de
+L'API PostgreSQL du produit vit dans `backend/` : c'est elle qui prend la main
+au raccordement, pas le collecteur Python. Celui-ci reste un agent de
 collecte, et n'est pas le backend de la démonstration frontend.
+
+### Mode serveur (API réelle)
+
+Le frontend se branche sur l'API dans une cible de build dédiée :
+
+```powershell
+cd frontend
+npm run start:server     # développement sur http://localhost:4200
+npm run build:server     # build livrable branchée sur l'API
+```
+
+L'API doit tourner sur `http://127.0.0.1:8010` et la build serveur doit être
+servie sur `http://localhost:4200` (seule origine autorisée par le CORS du
+backend). Dans ce mode, la session, les compétences, les écarts, les parcours,
+les épreuves, les certificats, les notifications, le journal d'audit et les
+indicateurs RH proviennent de l'API ; le serveur est l'autorité, l'interface
+n'affiche que ce qu'elle reçoit.
+
+Le mode démonstration reste la référence par défaut : il fonctionne sans
+serveur et sans base de données.
 
 Documentation :
 
@@ -84,13 +104,15 @@ uvicorn app.main:app --port 8010 --reload
 > Le port 8010 est retenu pour l'API parce que le port 8000 est déjà occupé sur
 > cette machine.
 
-Le frontend reste volontairement en mode démonstration autonome ; le port
-`WorkAdaptApi` est déjà en place. Le serveur prend en charge
-l'authentification (B1), l'espace collaborateur et la collecte permanente
-(B2/B3), la formation (B4), l'évaluation et la certification (B5), puis les
-notifications, le journal d'audit, les agrégats RH et les 13 KPI calculés
-(B6). Le raccordement des écrans au serveur (`apiMode: 'server'`) est
-l'étape suivante : le frontend est prêt à consommer ces surfaces.
+Le frontend est branché sur cette API dans une cible de build dédiée
+(`npm run build:server`) : session, données du rôle, curriculum, épreuves,
+certificats, notifications, journal d'audit et agrégats RH proviennent de
+l'API. Il conserve son mode démonstration autonome, utilisable sans serveur.
+Le serveur prend en charge l'authentification (B1), l'espace collaborateur et
+la collecte permanente (B2/B3), la formation (B4), l'évaluation et la
+certification (B5), les notifications, le journal d'audit, les agrégats RH et
+les 13 KPI calculés (B6) ; le raccordement des écrans au serveur
+(`apiMode: 'server'`) est l'incrément B7.
 
 - [README du backend](backend/README.md)
 

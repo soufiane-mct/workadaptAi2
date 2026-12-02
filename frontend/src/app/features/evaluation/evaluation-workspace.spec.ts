@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { vi } from 'vitest';
 import {
@@ -72,9 +73,8 @@ describe('Évaluation — messages de résultat', () => {
       evaluationDraft: vi.fn().mockReturnValue({}),
       myCertificateFor: vi.fn().mockReturnValue(undefined),
       evaluationAttempts: vi.fn().mockReturnValue(1),
-      evaluationService: {
-        canEvaluate: vi.fn().mockReturnValue({ allowed: true, reason: '' }),
-      },
+      canEvaluate: vi.fn().mockReturnValue({ allowed: true, reason: '' }),
+      loading: signal(false),
     };
 
     TestBed.configureTestingModule({

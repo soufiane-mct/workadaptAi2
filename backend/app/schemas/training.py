@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import TrainingFormat, TrainingRequestStatus
+from app.models.enums import Domain, TrainingFormat, TrainingRequestStatus
 
 
 class TrainingRequestIn(BaseModel):
@@ -69,10 +69,16 @@ class TrainingRequestOut(BaseModel):
 
     id: UUID
     employee_id: str
+    employee_name: str
     gap_id: UUID
     skill_code: str
     skill_label: str
+    subject: str
+    objective: str
+    domain: Domain
     format: TrainingFormat
+    level_from: int
+    level_to: int
     status: TrainingRequestStatus
     justification: str | None
     estimated_hours: float

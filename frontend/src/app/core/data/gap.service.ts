@@ -6,6 +6,19 @@ import { ProfileService } from './profile.service';
 import { DemoStateStore } from './demo-state.store';
 
 /**
+ * Statuts qui signifient « l'écart a déjà été repris ».
+ *
+ * Ouvrir une nouvelle demande sur un tel écart ne le fait pas redescendre à
+ * « pris en compte » : la reprise est confirmée, pas effacée. La liste est
+ * identique à celle du serveur.
+ */
+const STATUTS_DEJA_REPRIS: GapLifecycle[] = [
+  'EN_FORMATION',
+  'PARTIELLEMENT_RESOLU',
+  'TOUJOURS_OUVERT',
+];
+
+/**
  * Écarts de compétence et leur cycle de vie.
  *
  * Un écart détecté pendant une formation active est mis EN_ATTENTE : il est
@@ -67,7 +80,22 @@ export class GapService {
     return this._gaps().find((gap) => gap.skillCode === code && gap.employeeId === employeeId);
   }
 
+  /**
+   * Passe l'écart au statut « pris en compte ».
+   *
+   * Un écart **déjà repris** ne redescend jamais : ouvrir une nouvelle
+   * demande (remédiation après un échec, approfondissement après une réussite
+   * partielle) confirme la reprise, elle ne l'efface pas. La règle est
+   * identique à celle du serveur.
+   */
   acknowledge(id: string, employeeId = this.profileService.employeeId()): void {
+    const gap = this.byId(id, employeeId);
+    if (!gap) {
+      return;
+    }
+    if (STATUTS_DEJA_REPRIS.includes(gap.status)) {
+      return;
+    }
     this.patch(id, { status: 'RECONNU' }, employeeId);
   }
 

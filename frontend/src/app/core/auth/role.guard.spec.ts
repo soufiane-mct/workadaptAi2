@@ -26,43 +26,49 @@ describe('Gardes de route', () => {
 
   afterEach(() => localStorage.clear());
 
-  /** Sérialise une redirection pour la comparer sans dépendre du type concret. */
-  function redirectTo(result: unknown): string {
-    return result === true ? 'AUTORISÉ' : router.serializeUrl(result as UrlTree);
+  /**
+   * Sérialise une redirection pour la comparer sans dépendre du type concret.
+   *
+   * Les gardes peuvent être asynchrones : en mode serveur, la session est
+   * restaurée avant la décision.
+   */
+  async function redirectTo(result: unknown): Promise<string> {
+    const attendu = await result;
+    return attendu === true ? 'AUTORISÉ' : router.serializeUrl(attendu as UrlTree);
   }
 
   describe('authGuard', () => {
-    it('laisse passer un utilisateur authentifié', () => {
+    it('laisse passer un utilisateur authentifié', async () => {
       auth.login('EMPLOYEE');
 
-      const result = TestBed.runInInjectionContext(() => authGuard(route, state));
+      const result = await TestBed.runInInjectionContext(() => authGuard(route, state));
       expect(result).toBe(true);
     });
 
-    it('redirige vers la connexion en conservant l’URL demandée', () => {
-      const result = TestBed.runInInjectionContext(() => authGuard(route, state));
+    it('redirige vers la connexion en conservant l’URL demandée', async () => {
+      const result = await TestBed.runInInjectionContext(() => authGuard(route, state));
 
-      expect(redirectTo(result)).toBe('/connexion?redirect=%2Fapp%2Fvalidations');
+      expect(await redirectTo(result)).toBe('/connexion?redirect=%2Fapp%2Fvalidations');
     });
   });
 
   describe('roleGuard', () => {
-    it('redirige vers la connexion sans session', () => {
+    it('redirige vers la connexion sans session', async () => {
       const result = TestBed.runInInjectionContext(() =>
         roleGuard(['MANAGER'])(route, state),
       );
 
-      expect(redirectTo(result)).toBe('/connexion');
+      expect(await redirectTo(result)).toBe('/connexion');
     });
 
-    it('refuse un rôle non autorisé via la page d’accès refusé', () => {
+    it('refuse un rôle non autorisé via la page d’accès refusé', async () => {
       auth.login('EMPLOYEE');
 
       const result = TestBed.runInInjectionContext(() =>
         roleGuard(['MANAGER', 'ADMIN'])(route, state),
       );
 
-      expect(redirectTo(result)).toBe('/app/acces-refuse');
+      expect(await redirectTo(result)).toBe('/app/acces-refuse');
     });
 
     it('autorise un rôle présent dans la liste', () => {

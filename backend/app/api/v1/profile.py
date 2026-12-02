@@ -1,11 +1,19 @@
 """Espace collaborateur : profil, consentements et compétences."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import employee_id_de
 from app.core.db import get_db
-from app.schemas.profile import ConsentOut, ConsentUpdate, ProfileOut, ProfileUpdate
+from app.models import Skill, SkillEstimateHistory
+from app.schemas.profile import (
+    ConsentOut,
+    ConsentUpdate,
+    ProfileOut,
+    ProfileUpdate,
+    SkillHistoryOut,
+)
 from app.schemas.skills import GapOut, SkillsOverview
 from app.services.profile import (
     UnknownProfile,
@@ -128,3 +136,34 @@ def lire_ecarts(
 ) -> list[GapOut]:
     """Écarts actionnables du collaborateur connecté."""
     return ecarts_du_collaborateur(session, employee_id)
+
+
+@router.get("/competences/historique", response_model=list[SkillHistoryOut])
+def lire_historique(
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> list[SkillHistoryOut]:
+    """Historique des niveaux du collaborateur connecté.
+
+    Chaque évolution est conservée : elle explique d'où vient le niveau
+    affiché et à quoi elle est due (observation, formation, évaluation).
+    """
+    lignes = session.execute(
+        select(SkillEstimateHistory, Skill)
+        .join(Skill, Skill.id == SkillEstimateHistory.skill_id)
+        .where(SkillEstimateHistory.employee_id == employee_id)
+        .order_by(SkillEstimateHistory.at.desc())
+    ).all()
+    return [
+        SkillHistoryOut(
+            id=historique.id,
+            at=historique.at,
+            skill_code=skill.code,
+            skill_label=skill.label,
+            previous_level=historique.previous_level,
+            new_level=historique.new_level,
+            cause=historique.cause.value,
+            confidence=historique.confidence,
+        )
+        for historique, skill in lignes
+    ]

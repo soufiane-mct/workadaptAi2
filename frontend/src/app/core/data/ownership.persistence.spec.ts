@@ -76,7 +76,7 @@ describe('Isolation des espaces collaborateur', () => {
     expect(profile.profile().tools).not.toContain('Outil du compte isolé');
   });
 
-  it('restaure le compte, son profil et son parcours après un rechargement', () => {
+  it('restaure le compte, son profil et son parcours après un rechargement', async () => {
     const registered = registerEmployee();
     profile.updateProfile({
       tools: ['Outil persistant'],
@@ -100,7 +100,7 @@ describe('Isolation des espaces collaborateur', () => {
         confidence: 0.8,
       },
     });
-    const request = data.generateTrainingForGap(gap.id, 'MULTIMEDIA');
+    const request = await data.generateTrainingForGap(gap.id, 'MULTIMEDIA');
     expect(request).toBeDefined();
 
     TestBed.resetTestingModule();

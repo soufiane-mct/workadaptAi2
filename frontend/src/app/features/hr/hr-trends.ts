@@ -258,7 +258,7 @@ export class HrTrendsPage {
   readonly height = HEIGHT;
 
   readonly series = this.data.trends;
-  readonly cards = computed(() => this.series.map((serie) => this.toCard(serie)));
+  readonly cards = computed(() => this.series().map((serie) => this.toCard(serie)));
 
   readonly progressing = computed(() => this.cards().filter((card) => card.delta > 0).length);
   readonly averageGain = computed(() => {

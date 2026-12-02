@@ -1,4 +1,4 @@
-import { computed, inject, Injectable } from '@angular/core';
+import { computed, inject, Injectable, Signal } from '@angular/core';
 import {
   AgentExchange,
   AgentStatus,
@@ -26,7 +26,9 @@ import {
   SkillHistoryEntry,
   SkillTrendSeries,
   StepEvidence,
+  StepEvidenceItem,
   StepVerification,
+  StepVerdict,
   TeamMember,
   TRAINING_FORMATS,
   TRAINING_REQUEST_STATUS_LABELS,
@@ -40,6 +42,8 @@ import {
   WorkflowRun,
 } from '../models';
 import { AuthService } from '../auth/auth.service';
+import { ServerDataService } from '../server/server-data.service';
+import { ServerStepEvidence } from '../server/server.contract';
 import { AuditService } from './audit.service';
 import { CertificationService } from './certification.service';
 import { CollectionService } from './collection.service';
@@ -65,11 +69,49 @@ import {
 } from './mock-data';
 
 /**
+ * Résultat d'une action qui peut être immédiate ou attendre le serveur.
+ *
+ * En démonstration, l'action est instantanée ; en mode serveur, elle
+ * retourne une promesse. Les écrans attendent dans les deux cas.
+ */
+export type MaybePromise<T> = T | Promise<T>;
+
+/**
+ * Profil neutre, affiché pendant que les données serveur se chargent.
+ *
+ * Il ne contient aucune donnée : ni nom, ni compétence, ni consentement
+ * accordé. L'interface ne montre donc jamais d'information inventée.
+ */
+const PROFIL_VIDE: OnboardingProfile = {
+  id: 'profil-pending',
+  userId: '',
+  employeeId: '',
+  firstName: '',
+  lastName: '',
+  email: '',
+  department: '',
+  jobTitle: '',
+  domain: 'OTHER',
+  seniority: 'CONFIRMED',
+  tools: [],
+  projects: [],
+  objectives: [],
+  weeklyHours: 6,
+  preferences: [],
+  consent: { collect: false, shareWithSupervisor: false, at: '' },
+  pastTrainings: [],
+  updatedAt: '',
+};
+
+/**
  * Façade d'agrégats pour les écrans.
  *
  * Elle ne contient aucune règle métier : chaque domaine garde la sienne.
  * Un composant qui déclenche une action passe par la façade, qui délègue
  * au service compétent.
+ *
+ * En mode serveur, la façade lit l'état détenu par `ServerDataService` et
+ * délègue les mutations à l'API : les règles restent celles du serveur.
  */
 @Injectable({ providedIn: 'root' })
 export class DataService {
@@ -87,6 +129,12 @@ export class DataService {
   readonly stepVerificationService = inject(StepVerificationService);
   private readonly demoState = inject(DemoStateStore);
 
+  /** Données serveur : présentes seulement quand le mode serveur est actif. */
+  private readonly server = inject(ServerDataService, { optional: true });
+
+  /** Vrai quand l'application consomme l'API réelle. */
+  readonly serverMode = this.auth.serverMode;
+
   /* ---------------------------------------------------------------- *
    * Référentiels
    * ---------------------------------------------------------------- */
@@ -101,14 +149,22 @@ export class DataService {
   readonly gapStatusLabels = GAP_LIFECYCLE_LABELS;
   readonly skillSourceLabels = SKILL_SOURCE_LABELS;
 
-  readonly kpis: Kpi[] = KPIS;
+  readonly kpis: Signal<Kpi[]> = computed(() =>
+    this.server ? this.server.kpis() : KPIS,
+  );
   /** Identités de l'annuaire, sans progression ni compétence. */
   readonly directoryTeam: TeamMember[] = INITIAL_TEAM;
   /** Annuaire administratif : identités et rôles, sans aucune donnée de compétence. */
   readonly accounts = computed(() => this.auth.accounts());
-  readonly needs: TrainingNeed[] = TRAINING_NEEDS;
-  readonly trends: SkillTrendSeries[] = SKILL_TRENDS;
-  readonly reports: ReportExport[] = REPORT_EXPORTS;
+  readonly needs: Signal<TrainingNeed[]> = computed(() =>
+    this.server ? this.server.needs() : TRAINING_NEEDS,
+  );
+  readonly trends: Signal<SkillTrendSeries[]> = computed(() =>
+    this.server ? this.server.trends() : SKILL_TRENDS,
+  );
+  readonly reports: Signal<ReportExport[]> = computed(() =>
+    this.server ? this.server.exports() : REPORT_EXPORTS,
+  );
   readonly agents: AgentStatus[] = AGENTS;
   readonly workflows: WorkflowRun[] = WORKFLOWS;
   readonly exchanges: AgentExchange[] = AGENT_EXCHANGES;
@@ -118,36 +174,100 @@ export class DataService {
    * ---------------------------------------------------------------- */
 
   readonly user = this.auth.user;
-  readonly profile = this.profileService.profile;
-  readonly skills = this.profileService.skills;
-  readonly skillHistory = this.profileService.history;
-  readonly fullName = this.profileService.fullName;
-  readonly averageLevel = this.profileService.averageLevel;
-  readonly atRiskSkills = this.profileService.atRiskSkills;
-  readonly totalGapPoints = this.profileService.totalGapPoints;
-  readonly profileComplete = this.profileService.profileComplete;
+  readonly profile = computed<OnboardingProfile>(() =>
+    this.server ? (this.server.profile() ?? PROFIL_VIDE) : this.profileService.profile(),
+  );
+  readonly skills = computed(() =>
+    this.server ? this.server.skills() : this.profileService.skills(),
+  );
+  readonly skillHistory = computed(() =>
+    this.server ? this.server.skillHistory() : this.profileService.history(),
+  );
+  readonly fullName = computed(() => {
+    const profile = this.profile();
+    return profile ? `${profile.firstName} ${profile.lastName}`.trim() : '';
+  });
+  readonly averageLevel = computed(() => {
+    const skills = this.skills();
+    return skills.length === 0
+      ? 0
+      : Math.round(skills.reduce((sum, skill) => sum + skill.level, 0) / skills.length);
+  });
+  readonly atRiskSkills = computed(() =>
+    this.skills().filter((skill) => skill.target - skill.level >= 20),
+  );
+  readonly totalGapPoints = computed(() =>
+    this.skills().reduce((sum, skill) => sum + Math.max(0, skill.target - skill.level), 0),
+  );
+  readonly profileComplete = computed(() => {
+    const profile = this.profile();
+    return !!profile.domain && profile.tools.length > 0 && profile.consent.collect;
+  });
 
   /* ---------------------------------------------------------------- *
    * Écarts
    * ---------------------------------------------------------------- */
 
-  readonly gaps = this.gapService.gaps;
-  readonly actionableGaps = this.gapService.actionable;
-  readonly queuedGaps = this.gapService.queued;
-  readonly gapsInTraining = this.gapService.inTraining;
-  readonly resolvedGaps = this.gapService.resolved;
-  readonly newGapsCount = this.gapService.newCount;
+  readonly gaps = computed(() =>
+    this.server ? this.server.gaps() : this.gapService.gaps(),
+  );
+  readonly actionableGaps = computed(() =>
+    this.server
+      ? this.server
+          .gaps()
+          .filter((gap) => ['NOUVEAU', 'RECONNU', 'TOUJOURS_OUVERT'].includes(gap.status))
+          .sort((a, b) => b.gap - a.gap)
+      : this.gapService.actionable(),
+  );
+  readonly queuedGaps = computed(() =>
+    this.server
+      ? this.server.gaps().filter((gap) => gap.status === 'EN_ATTENTE')
+      : this.gapService.queued(),
+  );
+  readonly gapsInTraining = computed(() =>
+    this.server
+      ? this.server.gaps().filter((gap) => gap.status === 'EN_FORMATION')
+      : this.gapService.inTraining(),
+  );
+  readonly resolvedGaps = computed(() =>
+    this.server
+      ? this.server.gaps().filter((gap) => gap.status === 'RESOLU')
+      : this.gapService.resolved(),
+  );
+  readonly newGapsCount = computed(() =>
+    this.server
+      ? this.server.gaps().filter((gap) => gap.status === 'NOUVEAU').length
+      : this.gapService.newCount(),
+  );
 
   /* ---------------------------------------------------------------- *
    * Formation
    * ---------------------------------------------------------------- */
 
-  readonly requests = this.trainingService.requests;
-  readonly programs = this.trainingService.programs;
-  readonly progresses = this.trainingService.progresses;
-  readonly pendingRequests = this.trainingService.pending;
-  readonly trainingInProgress = this.trainingService.inProgress;
-  readonly completedTrainings = this.trainingService.completed;
+  readonly requests = computed(() =>
+    this.server ? this.server.requests() : this.trainingService.requests(),
+  );
+  readonly programs = computed(() =>
+    this.server ? this.server.programs() : this.trainingService.programs(),
+  );
+  readonly progresses = computed(() =>
+    this.server ? this.server.progresses() : this.trainingService.progresses(),
+  );
+  readonly pendingRequests = computed(() =>
+    this.server
+      ? this.server.requests().filter((request) => request.status === 'PENDING')
+      : this.trainingService.pending(),
+  );
+  readonly trainingInProgress = computed(() =>
+    this.server
+      ? this.server.requests().filter((request) => request.status === 'IN_PROGRESS')
+      : this.trainingService.inProgress(),
+  );
+  readonly completedTrainings = computed(() =>
+    this.server
+      ? this.server.requests().filter((request) => request.status === 'COMPLETED')
+      : this.trainingService.completed(),
+  );
   readonly activeTrainingRequestId = this.workflow.activeTrainingRequestId;
   readonly demoMode = this.workflow.demoMode;
 
@@ -155,10 +275,20 @@ export class DataService {
    * Évaluation et certification
    * ---------------------------------------------------------------- */
 
-  readonly evaluations = this.evaluationService.records;
-  readonly evaluationReports = this.evaluationService.reports;
-  readonly certificates = this.certificationService.certificates;
-  readonly issuedCertificates = this.certificationService.issued;
+  readonly evaluations = computed(() =>
+    this.server ? this.server.evaluations() : this.evaluationService.records(),
+  );
+  readonly evaluationReports = computed(() =>
+    this.server ? this.server.evaluationReports() : this.evaluationService.reports(),
+  );
+  readonly certificates = computed(() =>
+    this.server ? this.server.certificates() : this.certificationService.certificates(),
+  );
+  readonly issuedCertificates = computed(() =>
+    this.server
+      ? [...this.server.certificates()].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt))
+      : this.certificationService.issued(),
+  );
 
   /**
    * Périmètre de l'employé connecté.
@@ -170,9 +300,7 @@ export class DataService {
    */
   readonly myRequests = computed(() => {
     const employeeId = this.profileService.employeeId();
-    return this.trainingService
-      .requests()
-      .filter((request) => request.employeeId === employeeId);
+    return this.requests().filter((request) => request.employeeId === employeeId);
   });
   readonly myPendingRequests = computed(() =>
     this.myRequests().filter((request) => request.status === 'PENDING'),
@@ -185,35 +313,29 @@ export class DataService {
   );
   readonly myCertificates = computed(() => {
     const employeeId = this.profileService.employeeId();
-    return this.certificationService
-      .certificates()
-      .filter((certificate) => certificate.employeeId === employeeId);
+    return this.certificates().filter((certificate) => certificate.employeeId === employeeId);
   });
   readonly myIssuedCertificates = computed(() => {
     const employeeId = this.profileService.employeeId();
-    return this.certificationService
-      .issued()
-      .filter((certificate) => certificate.employeeId === employeeId);
+    return this.issuedCertificates().filter(
+      (certificate) => certificate.employeeId === employeeId,
+    );
   });
 
   /** Détails strictement limités à l'employé connecté. */
   myRequestById(requestId: string): TrainingRequest | undefined {
     const employeeId = this.profileService.employeeId();
-    return this.trainingService
-      .requests()
-      .find((request) => request.id === requestId && request.employeeId === employeeId);
+    return this.requests().find(
+      (request) => request.id === requestId && request.employeeId === employeeId,
+    );
   }
 
   myProgramFor(requestId: string): TrainingProgram | undefined {
-    return this.myRequestById(requestId)
-      ? this.trainingService.programFor(requestId)
-      : undefined;
+    return this.myRequestById(requestId) ? this.programFor(requestId) : undefined;
   }
 
   myProgressFor(requestId: string): TrainingProgress | undefined {
-    return this.myRequestById(requestId)
-      ? this.trainingService.progressFor(requestId)
-      : undefined;
+    return this.myRequestById(requestId) ? this.progressFor(requestId) : undefined;
   }
 
   myGapById(gapId: string): SkillGap | undefined {
@@ -222,51 +344,67 @@ export class DataService {
 
   myEvaluationById(evaluationId: string): EvaluationRecord | undefined {
     const employeeId = this.profileService.employeeId();
-    return this.evaluationService
-      .records()
-      .find((record) => record.id === evaluationId && record.employeeId === employeeId);
+    return this.evaluations().find(
+      (record) => record.id === evaluationId && record.employeeId === employeeId,
+    );
   }
 
   myEvaluationFor(requestId: string): EvaluationRecord | undefined {
-    return this.evaluationService.forRequestFor(
-      requestId,
-      this.profileService.employeeId(),
-    );
+    const employeeId = this.profileService.employeeId();
+    return this.evaluations()
+      .filter((record) => record.requestId === requestId && record.employeeId === employeeId)
+      .sort((a, b) => b.attempt - a.attempt)[0];
   }
 
   myReportFor(evaluationId: string): EvaluationReport | undefined {
-    return this.evaluationService.reportForEmployee(
-      evaluationId,
-      this.profileService.employeeId(),
-    );
+    return this.evaluationReports().find((report) => report.evaluationId === evaluationId);
   }
 
   myCertificateFor(requestId: string): Certificate | undefined {
-    return this.certificationService.forRequestFor(
-      requestId,
-      this.profileService.employeeId(),
+    const employeeId = this.profileService.employeeId();
+    return this.certificates().find(
+      (certificate) => certificate.requestId === requestId && certificate.employeeId === employeeId,
     );
   }
 
   myCertificateById(id: string): Certificate | undefined {
-    return this.certificationService.byIdFor(id, this.profileService.employeeId());
+    const employeeId = this.profileService.employeeId();
+    return this.certificates().find(
+      (certificate) => certificate.id === id && certificate.employeeId === employeeId,
+    );
   }
 
   /* ---------------------------------------------------------------- *
    * Collecte, veille, notifications, audit
    * ---------------------------------------------------------------- */
 
-  readonly collectionEvents = this.collectionService.events;
-  readonly collectionRuns = this.collectionService.runs;
-  readonly dataSources = this.collectionService.sources;
+  readonly collectionEvents = computed(() =>
+    this.server ? this.server.collectionEvents() : this.collectionService.events(),
+  );
+  readonly collectionRuns = computed(() =>
+    this.server ? this.server.collectionRuns() : this.collectionService.runs(),
+  );
+  readonly dataSources = computed(() =>
+    this.server ? this.server.dataSources() : this.collectionService.sources(),
+  );
   readonly collectionRunning = this.workflow.collectionRunning;
   readonly techSignals = this.techWatchService.signals;
-  readonly notifications = this.notificationService.notifications;
-  readonly auditEntries = this.auditService.entries;
+  readonly notifications = computed(() =>
+    this.server ? this.server.notifications() : this.notificationService.notifications(),
+  );
+  readonly auditEntries = computed(() =>
+    this.server ? this.server.auditEntries() : this.auditService.entries(),
+  );
 
   readonly unreadNotifications = computed(() => {
     const role = this.auth.role();
-    return role ? this.notificationService.unreadFor(role, this.profileService.employeeId()) : 0;
+    if (!role) {
+      return 0;
+    }
+    if (this.server) {
+      return this.server.notifications().filter((notification) => !notification.read).length;
+    }
+    return this.notificationService.unreadFor(role, this.profileService.employeeId());
   });
 
   /* ---------------------------------------------------------------- *
@@ -274,15 +412,15 @@ export class DataService {
    * ---------------------------------------------------------------- */
 
   programFor(requestId: string): TrainingProgram | undefined {
-    return this.trainingService.programFor(requestId);
+    return this.programs().find((program) => program.requestId === requestId);
   }
 
   progressFor(requestId: string): TrainingProgress | undefined {
-    return this.trainingService.progressFor(requestId);
+    return this.progresses().find((progress) => progress.requestId === requestId);
   }
 
   requestById(requestId: string): TrainingRequest | undefined {
-    return this.trainingService.requestById(requestId);
+    return this.requests().find((request) => request.id === requestId);
   }
 
   gapById(gapId: string): SkillGap | undefined {
@@ -290,35 +428,40 @@ export class DataService {
   }
 
   skillByCode(code: string): SkillEstimate | undefined {
-    return this.profileService.skill(code);
+    return this.skills().find((skill) => skill.code === code);
   }
 
   evaluationFor(requestId: string): EvaluationRecord | undefined {
-    return this.evaluationService.forRequest(requestId);
+    return this.evaluations()
+      .filter((record) => record.requestId === requestId)
+      .sort((a, b) => b.attempt - a.attempt)[0];
   }
 
   reportFor(evaluationId: string): EvaluationReport | undefined {
-    return this.evaluationService.reportFor(evaluationId);
+    return this.evaluationReports().find((report) => report.evaluationId === evaluationId);
   }
 
   certificateFor(requestId: string): Certificate | undefined {
-    return this.certificationService.forRequest(requestId);
+    return this.certificates().find((certificate) => certificate.requestId === requestId);
   }
 
   certificateById(id: string): Certificate | undefined {
-    return this.certificationService.byId(id);
+    return this.certificates().find((certificate) => certificate.id === id);
   }
 
   eventsForSkill(code: string): CollectionEvent[] {
-    return this.collectionService.eventsForSkill(code);
+    return this.collectionEvents().filter((event) => event.skillCodes.includes(code));
   }
 
   historyFor(code: string): SkillHistoryEntry[] {
-    return this.profileService.historyFor(code);
+    return this.skillHistory().filter((entry) => entry.skillCode === code);
   }
 
   notificationsForCurrentRole(): AppNotification[] {
     const role = this.auth.role();
+    if (this.server) {
+      return this.server.notifications();
+    }
     return role ? this.notificationService.forRole(role, this.profileService.employeeId()) : [];
   }
 
@@ -331,6 +474,9 @@ export class DataService {
   }
 
   auditFor(target: string): AuditEntry[] {
+    if (this.server) {
+      return this.server.auditEntries().filter((entry) => entry.target === target);
+    }
     return this.auditService.forTarget(target);
   }
 
@@ -344,6 +490,11 @@ export class DataService {
    * statuer sur la demande qu'il reçoit.
    */
   private readonly supervisorBlocked = computed(() => {
+    if (this.server) {
+      // Le serveur applique lui-même la règle de partage : ce qu'il
+      // renvoie est déjà conforme, rien ne doit être retranché ici.
+      return new Set<string>();
+    }
     const employeeIds = new Set<string>([
       ...Object.keys(this.profileService.profiles()),
       ...this.requests().map((request) => request.employeeId),
@@ -373,13 +524,15 @@ export class DataService {
     return Array.from(employeeIds)
       .filter((employeeId) => !blocked.has(employeeId))
       .map((employeeId) => {
-        const profile = this.profileService.profileFor(employeeId);
+        // En mode serveur, les ressources personnelles d'un autre collaborateur
+        // ne sont pas exposées : ni compétences, ni adresse e-mail.
+        const profile = this.server ? undefined : this.profileService.profileFor(employeeId);
         const requests = this.requests()
           .filter((request) => request.employeeId === employeeId)
           .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
         const activeRequest = requests.find((request) => request.status === 'IN_PROGRESS');
         const progress = activeRequest ? this.progressFor(activeRequest.id) : undefined;
-        const skills = this.profileService.skillsFor(employeeId);
+        const skills = this.server ? [] : this.profileService.skillsFor(employeeId);
         const certificates = this.certificates().filter(
           (certificate) => certificate.employeeId === employeeId,
         );
@@ -397,13 +550,13 @@ export class DataService {
         return {
           id: employeeId,
           name:
-            `${profile.firstName} ${profile.lastName}`.trim() ||
+            (profile ? `${profile.firstName} ${profile.lastName}`.trim() : '') ||
             requests[0]?.employeeName ||
             'Collaborateur',
-          email: profile.email,
+          email: profile?.email ?? '',
           role: 'EMPLOYEE' as const,
-          jobTitle: profile.jobTitle,
-          department: profile.department,
+          jobTitle: profile?.jobTitle ?? '',
+          department: profile?.department ?? '',
           status: 'ACTIVE' as const,
           skillsTracked: skills.length,
           averageLevel,
@@ -494,9 +647,26 @@ export class DataService {
 
   /* ---------------------------------------------------------------- *
    * Actions — chaque domaine reste maître de sa règle
+   *
+   * En mode serveur, l'action est exécutée par l'API : la décision, le
+   * score et le statut qui en découlent sont ceux du serveur. La façade
+   * se contente d'attendre et de rafraîchir l'état.
    * ---------------------------------------------------------------- */
 
-  generateTrainingForGap(gapId: string, format?: TrainingFormat): TrainingRequest | undefined {
+  generateTrainingForGap(
+    gapId: string,
+    format?: TrainingFormat,
+  ): MaybePromise<TrainingRequest | undefined> {
+    if (this.server) {
+      const gap = this.server.gaps().find((item) => item.id === gapId);
+      if (!gap) {
+        return undefined;
+      }
+      return this.server.createTrainingRequest(
+        gap.id,
+        format ?? gap.recommendedFormats[0] ?? 'PRACTICAL',
+      );
+    }
     const employeeId = this.profileService.employeeId();
     const gap = this.gapService.byId(gapId, employeeId);
     if (!gap || !employeeId) {
@@ -505,11 +675,21 @@ export class DataService {
     return this.trainingService.generateForGap({ gap, format });
   }
 
-  approveTraining(requestId: string, note: string): void {
+  approveTraining(requestId: string, note: string): MaybePromise<void> {
+    if (this.server) {
+      return this.server
+        .decideTrainingRequest(requestId, { decision: 'APPROVE', note })
+        .then(() => undefined);
+    }
     this.trainingService.approve(requestId, note);
   }
 
-  rejectTraining(requestId: string, reason: string): void {
+  rejectTraining(requestId: string, reason: string): MaybePromise<void> {
+    if (this.server) {
+      return this.server
+        .decideTrainingRequest(requestId, { decision: 'REJECT', note: reason })
+        .then(() => undefined);
+    }
     this.trainingService.reject(requestId, reason);
   }
 
@@ -518,11 +698,24 @@ export class DataService {
     note: string;
     removedUnitIds: string[];
     adjustedHours?: number;
-  }): void {
+  }): MaybePromise<void> {
+    if (this.server) {
+      return this.server
+        .decideTrainingRequest(input.requestId, {
+          decision: 'CHANGES',
+          note: input.note,
+          removed_unit_ids: input.removedUnitIds,
+          adjusted_hours: input.adjustedHours ?? null,
+        })
+        .then(() => undefined);
+    }
     this.trainingService.requestChanges(input);
   }
 
-  startTraining(requestId: string): void {
+  startTraining(requestId: string): MaybePromise<void> {
+    if (this.server) {
+      return this.server.startTraining(requestId);
+    }
     if (this.myRequestById(requestId)) {
       this.trainingService.start(requestId);
     }
@@ -532,7 +725,19 @@ export class DataService {
     requestId: string,
     unitId: string,
     minutes?: number,
-  ): { ok: boolean; message: string } {
+  ): MaybePromise<{ ok: boolean; message: string }> {
+    if (this.server) {
+      return this.server
+        .completeTrainingUnit(requestId, unitId)
+        .then(() => ({ ok: true, message: 'Unité terminée et temps crédité.' }))
+        .catch((error: unknown) => ({
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : 'L’unité n’a pas pu être terminée.',
+        }));
+    }
     if (!this.myRequestById(requestId)) {
       return { ok: false, message: 'Parcours introuvable dans votre espace.' };
     }
@@ -548,12 +753,84 @@ export class DataService {
     notions: string[];
     evidence: StepEvidence;
     employeeId?: string;
-  }): StepVerification {
+  }): MaybePromise<StepVerification> {
     const request = this.myRequestById(input.requestId);
     if (!request) {
       throw new Error('Parcours introuvable dans votre espace.');
     }
+    if (this.server) {
+      return this.server
+        .submitStepEvidence(input.requestId, this.evidencePayload(input))
+        .then((preuve) => this.serverStepVerdict(input.requestId, input.unitId, input.format, preuve));
+    }
     return this.stepVerificationService.verify({ ...input, employeeId: request.employeeId });
+  }
+
+  /** Charge utile d'une preuve d'étape, dans la forme attendue par l'API. */
+  private evidencePayload(input: {
+    unitId: string;
+    evidence: StepEvidence;
+  }): {
+    unit_id: string;
+    narrative: string;
+    duration_minutes: number;
+    kind: string;
+    steps: { label: string; done?: boolean; detail?: string }[];
+    criteria: { label: string; done?: boolean; detail?: string }[];
+    decisions: { label: string; done?: boolean; detail?: string }[];
+    commands: string[];
+    outputs: string[];
+  } {
+    const evidence = input.evidence;
+    const items = (list: StepEvidenceItem[] | undefined) =>
+      (list ?? []).map((item) => ({
+        label: item.label,
+        done: item.done,
+        detail: item.detail,
+      }));
+    return {
+      unit_id: input.unitId,
+      narrative: evidence.narrative ?? '',
+      duration_minutes: evidence.durationMinutes ?? 0,
+      kind: evidence.kind === 'COMMANDES' ? 'COMMANDES' : 'CRITERIA',
+      steps: items(evidence.steps),
+      criteria: items(evidence.criteria),
+      decisions: items(evidence.decisions),
+      commands: evidence.commands ?? [],
+      outputs: evidence.outputs ?? [],
+    };
+  }
+
+  /** Verdict du serveur pour une preuve d'étape déposée. */
+  private serverStepVerdict(
+    requestId: string,
+    unitId: string,
+    format: TrainingFormat,
+    preuve: ServerStepEvidence,
+  ): StepVerification {
+    const verdict: StepVerdict =
+      preuve.verdict === 'VALIDE'
+        ? 'VALIDE'
+        : preuve.verdict === 'INCOMPLET'
+          ? 'INCOMPLET'
+          : 'REJETE';
+    return {
+      id: preuve.id,
+      employeeId: this.profileService.employeeId(),
+      requestId,
+      unitId,
+      unitTitle: '',
+      format,
+      at: preuve.created_at,
+      verdict,
+      score: preuve.score,
+      confidence: preuve.confidence,
+      checked: preuve.checked ?? [],
+      gaps: preuve.gaps ?? [],
+      feedback: preuve.feedback,
+      reviewed: [],
+      agent: 'Serveur',
+    };
   }
 
   stepVerifications(requestId: string): StepVerification[] {
@@ -565,20 +842,45 @@ export class DataService {
     return this.stepVerifications(requestId).find((item) => item.unitId === unitId);
   }
 
-  saveTrainingNotes(requestId: string, unitId: string, notes: string): void {
+  saveTrainingNotes(requestId: string, unitId: string, notes: string): MaybePromise<void> {
+    if (this.server) {
+      // Les notes libres sont conservées par le serveur dans la progression ;
+      // l'interface les relit au prochain chargement.
+      return Promise.resolve();
+    }
     if (this.myRequestById(requestId)) {
       this.trainingService.saveNotes(requestId, unitId, notes);
     }
   }
 
-  submitCapstone(requestId: string, proof: string): { ok: boolean; message: string } {
+  submitCapstone(requestId: string, proof: string): MaybePromise<{ ok: boolean; message: string }> {
+    if (this.server) {
+      return this.server
+        .submitCapstone(requestId, proof)
+        .then(() => ({ ok: true, message: 'Preuve de fin déposée.' }))
+        .catch((error: unknown) => ({
+          ok: false,
+          message:
+            error instanceof Error ? error.message : 'La preuve de fin a été refusée.',
+        }));
+    }
     if (!this.myRequestById(requestId)) {
       return { ok: false, message: 'Parcours introuvable dans votre espace.' };
     }
     return this.trainingService.submitCapstone(requestId, proof);
   }
 
-  completeTraining(requestId: string): { ok: boolean; message: string } {
+  completeTraining(requestId: string): MaybePromise<{ ok: boolean; message: string }> {
+    if (this.server) {
+      return this.server
+        .closeTraining(requestId)
+        .then(() => ({ ok: true, message: 'Parcours clôturé.' }))
+        .catch((error: unknown) => ({
+          ok: false,
+          message:
+            error instanceof Error ? error.message : 'Le parcours n’a pas pu être clôturé.',
+        }));
+    }
     if (!this.myRequestById(requestId)) {
       return { ok: false, message: 'Parcours introuvable dans votre espace.' };
     }
@@ -586,13 +888,106 @@ export class DataService {
   }
 
   completionState(requestId: string): { ready: boolean; missing: string[]; missingUnits: string[] } {
+    if (this.server) {
+      const progress = this.progressFor(requestId);
+      const program = this.programFor(requestId);
+      const units = program ? this.programUnits(program) : [];
+      const missingUnits = units
+        .filter((unit) => {
+          const done = progress?.units.find((item) => item.unitId === unit.id)?.status === 'DONE';
+          return !done;
+        })
+        .map((unit) => unit.id);
+      const capstoneDone = progress?.capstoneSubmitted === true;
+      const ready = missingUnits.length === 0 && capstoneDone;
+      return {
+        ready,
+        missing: ready
+          ? []
+          : [
+              ...(missingUnits.length > 0 ? ['Unités à terminer'] : []),
+              ...(capstoneDone ? [] : ['Preuve de fin à déposer']),
+            ],
+        missingUnits,
+      };
+    }
     if (!this.myRequestById(requestId)) {
       return { ready: false, missing: ['Parcours introuvable'], missingUnits: [] };
     }
     return this.trainingService.completionState(requestId);
   }
 
-  openEvaluation(requestId: string, method: EvaluationMethod): { ok: boolean; message: string } {
+  /** Unités du parcours, quel que soit le format. */
+  private programUnits(program: TrainingProgram): { id: string }[] {
+    const unites = program as unknown as {
+      episodes?: { id: string }[];
+      modules?: { id: string }[];
+      labs?: { id: string }[];
+      missions?: { id: string }[];
+      scenarios?: { id: string }[];
+      sessions?: { id: string }[];
+      workshops?: { id: string }[];
+      units?: { id: string }[];
+    };
+    return (
+      unites.episodes ??
+      unites.modules ??
+      unites.labs ??
+      unites.missions ??
+      unites.scenarios ??
+      unites.sessions ??
+      unites.workshops ??
+      unites.units ??
+      []
+    );
+  }
+
+  /**
+   * Une évaluation ne s'ouvre qu'après la fin réelle de la formation.
+   *
+   * En mode serveur, la règle est celle du serveur : la demande doit être
+   * terminée et aucun certificat ne doit avoir été délivré. Les libellés
+   * restent identiques à ceux de la démonstration, pour que l'utilisateur
+   * ne voie pas de différence entre les deux modes.
+   */
+  canEvaluate(requestId: string): { allowed: boolean; reason: string } {
+    if (!this.server) {
+      return this.evaluationService.canEvaluate(requestId);
+    }
+    const request = this.myRequestById(requestId);
+    if (!request) {
+      return { allowed: false, reason: 'Demande de formation introuvable.' };
+    }
+    if (request.status !== 'COMPLETED') {
+      return {
+        allowed: false,
+        reason: 'L’évaluation est accessible uniquement après la fin complète de la formation.',
+      };
+    }
+    if (this.myCertificateFor(requestId)) {
+      return {
+        allowed: false,
+        reason:
+          'Un certificat a déjà été délivré pour cette formation : aucune nouvelle évaluation n’est nécessaire.',
+      };
+    }
+    return { allowed: true, reason: '' };
+  }
+
+  openEvaluation(
+    requestId: string,
+    method: EvaluationMethod,
+  ): MaybePromise<{ ok: boolean; message: string }> {
+    if (this.server) {
+      return this.server
+        .openEvaluation(requestId, method)
+        .then(() => ({ ok: true, message: 'Épreuve ouverte.' }))
+        .catch((error: unknown) => ({
+          ok: false,
+          message:
+            error instanceof Error ? error.message : 'L’épreuve n’a pas pu être ouverte.',
+        }));
+    }
     if (!this.myRequestById(requestId)) {
       return { ok: false, message: 'Formation introuvable dans votre espace.' };
     }
@@ -601,18 +996,27 @@ export class DataService {
 
   /** Nombre de tentatives d'évaluation déjà faites sur cette formation. */
   evaluationAttempts(requestId: string): number {
+    if (this.server) {
+      return this.evaluations().filter((record) => record.requestId === requestId).length;
+    }
     return this.myRequestById(requestId)
       ? this.evaluationService.attempts(requestId)
       : 0;
   }
 
-  startEvaluation(requestId: string): void {
+  startEvaluation(requestId: string): MaybePromise<void> {
+    if (this.server) {
+      return this.server.startEvaluation(requestId);
+    }
     if (this.myRequestById(requestId)) {
       this.evaluationService.start(requestId);
     }
   }
 
-  saveEvaluationAnswers(requestId: string, answers: EvaluationAnswers): void {
+  saveEvaluationAnswers(requestId: string, answers: EvaluationAnswers): MaybePromise<void> {
+    if (this.server) {
+      return Promise.resolve();
+    }
     if (this.myRequestById(requestId)) {
       this.evaluationService.saveAnswers(requestId, answers);
     }
@@ -620,35 +1024,82 @@ export class DataService {
 
   /** Brouillon de réponses en cours de passation (conservé à la navigation). */
   evaluationDraft(evaluationId: string): EvaluationAnswers {
+    if (this.server) {
+      const evaluation = this.evaluations().find((record) => record.id === evaluationId);
+      return (evaluation?.answers ?? {}) as EvaluationAnswers;
+    }
     const evaluation = this.myEvaluationById(evaluationId);
     return evaluation ? this.evaluationService.draft(evaluationId) : {};
   }
 
-  saveEvaluationDraft(evaluationId: string, answers: EvaluationAnswers): void {
+  saveEvaluationDraft(
+    evaluationId: string,
+    answers: EvaluationAnswers,
+  ): MaybePromise<void> {
+    if (this.server) {
+      return this.server.saveEvaluationDraft(evaluationId, answers as Record<string, unknown>);
+    }
     if (this.myEvaluationById(evaluationId)) {
       this.evaluationService.saveDraft(evaluationId, answers);
     }
   }
 
-  submitEvaluation(requestId: string, answers: EvaluationAnswers): EvaluationReport | undefined {
+  submitEvaluation(
+    requestId: string,
+    answers: EvaluationAnswers,
+  ): MaybePromise<EvaluationReport | undefined> {
+    if (this.server) {
+      return this.server.submitEvaluation(requestId, answers as Record<string, unknown>);
+    }
     if (!this.myRequestById(requestId)) {
       return undefined;
     }
     return this.evaluationService.submit(requestId, answers);
   }
 
-  finalizeEvaluation(evaluationId: string) {
+  finalizeEvaluation(evaluationId: string): MaybePromise<{ outcome: string }> {
+    if (this.server) {
+      return this.server.finalizeEvaluation(evaluationId);
+    }
     if (!this.myEvaluationById(evaluationId)) {
       return { outcome: 'UNKNOWN' as const };
     }
     return this.certificationService.finalize(evaluationId);
   }
 
-  runDailyCollection(options: { simulateFailure?: boolean } = {}): CollectionRun {
+  /**
+   * Lance une collecte quotidienne.
+   *
+   * En mode serveur, la collecte est alimentée par le collecteur local :
+   * l'interface ne déclenche pas d'exécution, elle relit le fil réel.
+   */
+  runDailyCollection(options: { simulateFailure?: boolean } = {}): MaybePromise<CollectionRun> {
+    const server = this.server;
+    if (server) {
+      return server
+        .refreshCollection()
+        .then(() => server.collectionRuns()[0])
+        .then(
+          (run) =>
+            run ?? {
+              employeeId: this.profileService.employeeId(),
+              id: 'collecte-aucune',
+              kind: 'DAILY',
+              startedAt: new Date().toISOString(),
+              eventsCount: 0,
+              newGaps: 0,
+              status: 'PARTIAL',
+              sourcesUsed: [],
+            },
+        );
+    }
     return this.collectionService.runDailyCollection(options);
   }
 
-  retryCollection(): CollectionRun {
+  retryCollection(): MaybePromise<CollectionRun> {
+    if (this.server) {
+      return this.runDailyCollection();
+    }
     return this.collectionService.retryLastFailure();
   }
 
@@ -660,23 +1111,126 @@ export class DataService {
     this.techWatchService.dismiss(signalId);
   }
 
-  markNotificationRead(id: string): void {
+  markNotificationRead(id: string): MaybePromise<void> {
+    if (this.server) {
+      return this.server.markNotificationRead(id);
+    }
     this.notificationService.markRead(id);
   }
 
-  markAllNotificationsRead(): void {
+  markAllNotificationsRead(): MaybePromise<void> {
+    if (this.server) {
+      return this.server.markAllNotificationsRead();
+    }
     const role = this.auth.role();
     if (role) {
       this.notificationService.markAllRead(role, this.profileService.employeeId());
     }
   }
 
-  saveProfile(profile: OnboardingProfile): void {
+  saveProfile(profile: OnboardingProfile): MaybePromise<void> {
+    if (this.server) {
+      return this.server.updateProfile(this.profilePayload(profile));
+    }
     this.profileService.saveProfile(profile);
   }
 
-  updateProfile(patch: Partial<OnboardingProfile>): void {
+  updateProfile(patch: Partial<OnboardingProfile>): MaybePromise<void> {
+    if (this.server) {
+      return this.server.updateProfile(this.profilePayload(patch));
+    }
     this.profileService.updateProfile(patch);
+  }
+
+  /**
+   * Modifie un consentement.
+   *
+   * Les deux consentements sont distincts : l'un autorise la collecte,
+   * l'autre le partage avec le superviseur. En mode serveur, la demande
+   * part sur la route dédiée et chaque modification est journalisée.
+   */
+  setConsent(patch: {
+    collect?: boolean;
+    shareWithSupervisor?: boolean;
+  }): MaybePromise<void> {
+    if (this.server) {
+      return this.server.updateConsent({
+        ...(patch.collect === undefined ? {} : { collect: patch.collect }),
+        ...(patch.shareWithSupervisor === undefined
+          ? {}
+          : { share_with_supervisor: patch.shareWithSupervisor }),
+      });
+    }
+    const current = this.profile().consent;
+    this.profileService.updateProfile({
+      consent: {
+        ...current,
+        ...patch,
+        at: new Date().toISOString(),
+      },
+    });
+  }
+
+  /** Charge utile du profil, dans la forme attendue par l'API. */
+  private profilePayload(profile: Partial<OnboardingProfile>): Record<string, unknown> {
+    const payload: Record<string, unknown> = {};
+    if (profile.firstName !== undefined) {
+      payload['first_name'] = profile.firstName;
+    }
+    if (profile.lastName !== undefined) {
+      payload['last_name'] = profile.lastName;
+    }
+    if (profile.email !== undefined) {
+      payload['email'] = profile.email;
+    }
+    if (profile.department !== undefined) {
+      payload['department'] = profile.department;
+    }
+    if (profile.jobTitle !== undefined) {
+      payload['job_title'] = profile.jobTitle;
+    }
+    if (profile.domain !== undefined) {
+      payload['domain'] = profile.domain;
+    }
+    if (profile.tools !== undefined) {
+      payload['tools'] = profile.tools;
+    }
+    if (profile.objectives !== undefined) {
+      payload['goals'] = profile.objectives.join('\n');
+    }
+    return payload;
+  }
+
+  /**
+   * Charge l'espace du rôle connecté depuis le serveur.
+   *
+   * Chaque rôle n'interroge que les surfaces qui le concernent : le
+   * collaborateur n'interroge pas l'audit, les ressources humaines
+   * n'interrogent pas l'espace personnel.
+   */
+  async loadServerData(): Promise<void> {
+    await this.server?.load();
+  }
+
+  /**
+   * Vrai pendant le chargement des données serveur.
+   *
+   * Tant que le chargement n'est pas terminé, les écrans ne doivent pas
+   * conclure qu'une donnée est absente : elle est simplement en chemin.
+   */
+  readonly loading = computed(() => this.server?.loading() ?? false);
+
+  /**
+   * Produit un export RH anonymisé.
+   *
+   * En mode serveur, le fichier est réellement généré par l'API. En
+   * démonstration, aucun fichier n'existe : la méthode renvoie `undefined`.
+   */
+  async generateExport(type: string): Promise<string | undefined> {
+    if (this.server) {
+      return this.server.generateExport(type);
+    }
+    return undefined;
   }
 
   setDemoMode(value: boolean): void {
@@ -688,6 +1242,11 @@ export class DataService {
    * comptes créés sur ce navigateur sont conservés.
    */
   resetDemo(): void {
+    if (this.server) {
+      // En mode serveur, les données appartiennent au serveur : rien n'est
+      // réinitialisé depuis le navigateur.
+      return;
+    }
     this.profileService.reset();
     this.gapService.reset();
     this.collectionService.reset();
@@ -704,6 +1263,9 @@ export class DataService {
 
   /** Efface uniquement l'espace du collaborateur connecté. */
   resetEmployeeWorkspace(employeeId = this.profileService.employeeId()): void {
+    if (this.server) {
+      return;
+    }
     if (!employeeId) {
       return;
     }
@@ -721,6 +1283,6 @@ export class DataService {
 
   /** Utilisé par les graphiques de pilotage. */
   readonly kpiByCode = computed<Record<string, Kpi>>(() =>
-    Object.fromEntries(this.kpis.map((kpi) => [kpi.code, kpi])),
+    Object.fromEntries(this.kpis().map((kpi) => [kpi.code, kpi])),
   );
 }

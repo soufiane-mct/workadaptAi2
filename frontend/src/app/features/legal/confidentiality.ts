@@ -227,16 +227,12 @@ export class ConfidentialityPage {
   readonly consent = computed(() => this.data.profile().consent.collect);
   readonly share = computed(() => this.data.profile().consent.shareWithSupervisor);
 
-  toggleConsent(value: boolean): void {
-    this.data.updateProfile({
-      consent: { ...this.data.profile().consent, collect: value, at: new Date().toISOString() },
-    });
+  async toggleConsent(value: boolean): Promise<void> {
+    await this.data.setConsent({ collect: value });
   }
 
-  toggleShare(value: boolean): void {
-    this.data.updateProfile({
-      consent: { ...this.data.profile().consent, shareWithSupervisor: value, at: new Date().toISOString() },
-    });
+  async toggleShare(value: boolean): Promise<void> {
+    await this.data.setConsent({ shareWithSupervisor: value });
   }
 
   statusLabel(status: string): string {

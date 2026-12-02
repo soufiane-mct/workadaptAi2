@@ -252,8 +252,8 @@ export class GapsPage {
     return gap.status !== 'EN_ATTENTE' && gap.status !== 'EN_FORMATION' && gap.status !== 'RESOLU';
   }
 
-  generate(gap: SkillGap): void {
-    const request = this.data.generateTrainingForGap(gap.id);
+  async generate(gap: SkillGap): Promise<void> {
+    const request = await this.data.generateTrainingForGap(gap.id);
     if (request) {
       void this.router.navigate(['/app/formations', request.id]);
     }

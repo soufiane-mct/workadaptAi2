@@ -410,7 +410,7 @@ export class ProjectWorkspace extends WorkspaceBase {
    * Le jalon n’est accepté que si l’agent valide le livrable déposé : tâches
    * réalisées, critères couverts et preuve vérifiable.
    */
-  deliver(milestone: Milestone): void {
+  async deliver(milestone: Milestone): Promise<void> {
     if (!this.canDeliver(milestone)) {
       return;
     }
@@ -435,7 +435,7 @@ export class ProjectWorkspace extends WorkspaceBase {
       expectedMinutes: milestone.estimatedMinutes,
     };
 
-    const verification = this.verifyStep({
+    const verification = await this.verifyStep({
       unitId: milestone.id,
       unitTitle: milestone.title,
       format: 'PROJECT',
@@ -446,7 +446,7 @@ export class ProjectWorkspace extends WorkspaceBase {
     // Le temps crédité correspond à la durée de curriculum du jalon : la
     // condition de fin exige la somme des durées unitaires, un crédit
     // partiel rendrait le parcours impossible à terminer.
-    if (this.completeValidated(milestone.id, milestone.estimatedMinutes, verification)) {
+    if (await this.completeValidated(milestone.id, milestone.estimatedMinutes, verification)) {
       this.delivered.update((list) => [...list, milestone.id]);
     }
   }

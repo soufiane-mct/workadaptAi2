@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -47,6 +48,19 @@ class ConsentOut(BaseModel):
     employee_id: str
     collect: bool
     share_with_supervisor: bool
+
+
+class SkillHistoryOut(BaseModel):
+    """Trace d'une évolution de niveau, telle que l'interface la restitue."""
+
+    id: UUID
+    at: datetime
+    skill_code: str
+    skill_label: str
+    previous_level: int
+    new_level: int
+    cause: str
+    confidence: float
 
 
 class ConsentUpdate(BaseModel):

@@ -15,56 +15,102 @@
       <li><span class="material-symbols-outlined">route</span> Un curriculum complet avant validation.</li>
       <li><span class="material-symbols-outlined">verified</span> Certificat uniquement après réussite.</li>
     </ul>
-    <p class="intro__note">Démonstration : données simulées, aucun serveur connecté.</p>
+    @if (serverMode) {
+      <p class="intro__note">Vos données sont conservées par le serveur WorkAdapt.</p>
+    } @else {
+      <p class="intro__note">Démonstration : données simulées, aucun serveur connecté.</p>
+    }
   </section>
 
   <section class="auth__panel">
     <header class="panel__head">
       <h2>Connexion</h2>
-      <p>Choisissez un compte de démonstration pour explorer la boucle.</p>
+      @if (serverMode) {
+        <p>Saisissez votre adresse professionnelle et votre mot de passe.</p>
+      } @else {
+        <p>Choisissez un compte de démonstration pour explorer la boucle.</p>
+      }
     </header>
 
-    <form (submit)="submit($event)">
-      <div class="roles" role="radiogroup" aria-label="Rôle">
-        @for (role of roles; track role) {
-          <button
-            type="button"
-            class="role"
-            [class.role--selected]="selected() === role"
-            (click)="select(role)"
-            role="radio"
-            [attr.aria-checked]="selected() === role"
-          >
-            <strong>{{ labels[role] }}</strong>
-            <small>{{ descriptions[role] }}</small>
-          </button>
+    @if (serverMode) {
+      <form (submit)="submit($event)">
+        <label class="wa-field">
+          <span class="wa-field__label">Adresse professionnelle</span>
+          <input
+            class="wa-input"
+            type="email"
+            name="email"
+            autocomplete="username"
+            [value]="email()"
+            (input)="setEmail($any($event.target).value)"
+            placeholder="prenom.nom@exemple.fr"
+          />
+        </label>
+
+        <label class="wa-field">
+          <span class="wa-field__label">Mot de passe</span>
+          <input
+            class="wa-input"
+            type="password"
+            name="password"
+            autocomplete="current-password"
+            [value]="password()"
+            (input)="setPassword($any($event.target).value)"
+          />
+        </label>
+
+        @if (error()) {
+          <p class="server-error" role="alert">{{ error() }}</p>
         }
-      </div>
 
-      @if (selectedAccount(); as account) {
-        <div class="selected-account" aria-live="polite">
-          <span class="material-symbols-outlined">account_circle</span>
-          <div>
-            <strong>{{ account.name }}</strong>
-            <small>{{ account.email }}</small>
-          </div>
-          <span class="wa-chip wa-chip--neutral">Compte de démonstration</span>
+        <button class="submit" type="submit" [disabled]="busy()">
+          <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'login' }}</span>
+          {{ busy() ? 'Connexion…' : 'Se connecter' }}
+        </button>
+      </form>
+    } @else {
+      <form (submit)="submit($event)">
+        <div class="roles" role="radiogroup" aria-label="Rôle">
+          @for (role of roles; track role) {
+            <button
+              type="button"
+              class="role"
+              [class.role--selected]="selected() === role"
+              (click)="select(role)"
+              role="radio"
+              [attr.aria-checked]="selected() === role"
+            >
+              <strong>{{ labels[role] }}</strong>
+              <small>{{ descriptions[role] }}</small>
+            </button>
+          }
         </div>
-      }
 
-      <p class="demo-note">
-        <span class="material-symbols-outlined">info</span>
-        Cette démonstration ne demande aucun mot de passe et ne valide aucun secret. Le rôle
-        sélectionné ouvre directement un espace local, entièrement simulé.
-      </p>
+        @if (selectedAccount(); as account) {
+          <div class="selected-account" aria-live="polite">
+            <span class="material-symbols-outlined">account_circle</span>
+            <div>
+              <strong>{{ account.name }}</strong>
+              <small>{{ account.email }}</small>
+            </div>
+            <span class="wa-chip wa-chip--neutral">Compte de démonstration</span>
+          </div>
+        }
 
-      <button class="submit" type="submit">
-        <span class="material-symbols-outlined">login</span>
-        Ouvrir la démonstration — {{ labels[selected()] }}
-      </button>
-    </form>
+        <p class="demo-note">
+          <span class="material-symbols-outlined">info</span>
+          Cette démonstration ne demande aucun mot de passe et ne valide aucun secret. Le rôle
+          sélectionné ouvre directement un espace local, entièrement simulé.
+        </p>
 
-    @if (registeredAccounts().length > 0) {
+        <button class="submit" type="submit">
+          <span class="material-symbols-outlined">login</span>
+          Ouvrir la démonstration — {{ labels[selected()] }}
+        </button>
+      </form>
+    }
+
+    @if (!serverMode && registeredAccounts().length > 0) {
       <section class="registered" aria-labelledby="registered-title">
         <h3 id="registered-title">Comptes créés sur cet appareil</h3>
         <p>Ces comptes conservent leur espace de démonstration personnel et leur rôle.</p>

@@ -161,6 +161,21 @@ form {
   filter: brightness(1.06);
 }
 
+.submit:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+.server-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--wa-danger-soft);
+  color: var(--wa-danger);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
 .selected-account {
   display: flex;
   align-items: center;

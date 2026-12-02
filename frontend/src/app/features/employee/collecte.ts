@@ -20,12 +20,14 @@ import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
         <div class="page-head__actions">
           <button class="btn btn--primary" type="button" [disabled]="running() || busy()" (click)="run()">
             <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'sync' }}</span>
-            {{ busy() ? 'Collecte en cours…' : 'Lancer une collecte' }}
+            {{ busy() ? 'Collecte en cours…' : 'Relire la collecte' }}
           </button>
-          <button class="btn" type="button" [disabled]="running() || busy()" (click)="simulateFailure()">
-            <span class="material-symbols-outlined">wifi_off</span>
-            Simuler un échec
-          </button>
+          @if (!serverMode) {
+            <button class="btn" type="button" [disabled]="running() || busy()" (click)="simulateFailure()">
+              <span class="material-symbols-outlined">wifi_off</span>
+              Simuler un échec
+            </button>
+          }
           @if (failed()) {
             <button class="btn" type="button" [disabled]="busy()" (click)="retry()">
               <span class="material-symbols-outlined">restart_alt</span>
@@ -265,6 +267,9 @@ export class CollectePage {
   readonly busy = signal(false);
   readonly apiError = signal(false);
 
+  /** Vrai quand le fil de collecte est alimenté par le serveur. */
+  readonly serverMode = this.data.serverMode;
+
   async run(): Promise<void> {
     if (this.busy()) {
       return;
@@ -272,6 +277,15 @@ export class CollectePage {
     this.busy.set(true);
     this.apiError.set(false);
     try {
+      if (this.serverMode) {
+        // En mode serveur, l'interface ne déclenche pas d'exécution : elle
+        // relit le fil réel, alimenté par le collecteur local.
+        const run = await this.data.runDailyCollection();
+        this.message.set(
+          `Collecte relue : ${run.eventsCount} événement(s) enregistré(s), ${run.newGaps} écart(s) mis à jour.`,
+        );
+        return;
+      }
       const run = await this.api.runCollection();
       this.message.set(
         `Collecte terminée : ${run.eventsCount} événement(s), ${run.newGaps} écart(s) mis à jour.`,
@@ -310,6 +324,11 @@ export class CollectePage {
     this.busy.set(true);
     this.apiError.set(false);
     try {
+      if (this.serverMode) {
+        const run = await this.data.retryCollection();
+        this.message.set(`Reprise effectuée : ${run.eventsCount} événement(s) collecté(s).`);
+        return;
+      }
       const run = await this.api.retryCollection();
       this.message.set(`Reprise effectuée : ${run.eventsCount} événement(s) collecté(s).`);
     } catch (error) {

@@ -519,7 +519,7 @@ export class PracticalWorkspace extends WorkspaceBase {
    * commandes exécutées, sorties observées, étapes, critères et constats.
    * L'agent statue : l'unité n'est terminée que si la preuve est validée.
    */
-  validate(lab: Lab): void {
+  async validate(lab: Lab): Promise<void> {
     if (!this.canValidate(lab)) {
       return;
     }
@@ -557,7 +557,7 @@ export class PracticalWorkspace extends WorkspaceBase {
       expectedMinutes: lab.estimatedMinutes,
     };
 
-    const verification = this.verifyStep({
+    const verification = await this.verifyStep({
       unitId: lab.id,
       unitTitle: lab.title,
       format: 'PRACTICAL',
@@ -565,7 +565,7 @@ export class PracticalWorkspace extends WorkspaceBase {
       evidence,
     });
 
-    if (this.completeValidated(lab.id, lab.estimatedMinutes, verification)) {
+    if (await this.completeValidated(lab.id, lab.estimatedMinutes, verification)) {
       // L'état du lab n'est pas effacé après une validation réussie : le
       // parcours reste relisible (commandes, cases, console et verdict).
     }

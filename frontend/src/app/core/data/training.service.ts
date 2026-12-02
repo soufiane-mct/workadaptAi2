@@ -203,9 +203,9 @@ export class TrainingService {
     ]);
     this.patchRequest(requestId, { trainingId: program.id });
 
-    if (gap.status !== 'EN_FORMATION') {
-      this.gapService.acknowledge(gap.id);
-    }
+    // La règle de non-déclassement de l'écart appartient au cycle de vie :
+    // un écart déjà repris ne redescend jamais à « pris en compte ».
+    this.gapService.acknowledge(gap.id);
 
     for (const manager of ['MANAGER', 'EMPLOYEE'] as const) {
       this.notifications.notify({

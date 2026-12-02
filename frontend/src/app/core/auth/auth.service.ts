@@ -1,6 +1,8 @@
-import { computed, Injectable, signal } from '@angular/core';
+import { computed, Injectable, inject, signal } from '@angular/core';
+import { environment } from '../../../environments/environment';
 import { Role, User } from '../models';
 import { DEMO_ACCOUNTS } from '../data/mock-data';
+import { ServerSessionService } from '../server/server-session.service';
 
 const STORAGE_KEY = 'workadapt.session';
 const ACCOUNTS_KEY = 'workadapt.accounts';
@@ -25,26 +27,54 @@ export interface RegistrationInput {
 }
 
 /**
- * Authentification simulée et locale.
+ * Session de l'application.
  *
- * Les comptes de démonstration sont sélectionnables par rôle. Les comptes
- * créés dans l'application restent disponibles sur ce navigateur et peuvent
- * être rouverts sans les confondre avec les profils de démonstration.
- * Aucun secret ni jeton réel n'est stocké : le backend remplacera cette couche
- * sans modifier les règles de rôle du frontend.
+ * Deux modes, une seule façade :
+ *
+ * - en **démonstration**, les comptes sont sélectionnés localement, sans
+ *   secret ;
+ * - en **mode serveur**, la session est celle du serveur : le rôle affiché
+ *   vient de sa réponse, et les jetons sont conservés par la
+ *   `ServerSessionService`.
+ *
+ * Dans les deux cas, les écrans ne manipulent que `user`, `role` et
+ * `isAuthenticated`.
  */
 @Injectable({ providedIn: 'root' })
 export class AuthService {
+  /** Vrai quand l'application est branchée sur le serveur. */
+  readonly serverMode = environment.apiMode === 'server';
+
+  private readonly serverSession = inject(ServerSessionService, { optional: true });
   private readonly _registeredAccounts = signal<User[]>(this.restoreRegisteredAccounts());
-  private readonly _user = signal<User | null>(this.restore());
+  private readonly _demoUser = signal<User | null>(this.restore());
 
-  readonly user = this._user.asReadonly();
-  readonly registeredAccounts = this._registeredAccounts.asReadonly();
-  readonly accounts = computed(() => [...DEMO_ACCOUNTS, ...this._registeredAccounts()]);
-  readonly isAuthenticated = computed(() => this._user() !== null);
-  readonly role = computed<Role | null>(() => this._user()?.role ?? null);
+  private restorePromise: Promise<void> | undefined;
 
+  readonly user = computed<User | null>(() =>
+    this.serverMode ? (this.serverSession?.user() ?? null) : this._demoUser(),
+  );
+  readonly registeredAccounts = computed(() =>
+    this.serverMode ? [] : this._registeredAccounts(),
+  );
+  readonly accounts = computed(() => {
+    if (this.serverMode) {
+      const user = this.user();
+      return user ? [user] : [];
+    }
+    return [...DEMO_ACCOUNTS, ...this._registeredAccounts()];
+  });
+  readonly isAuthenticated = computed(() => this.user() !== null);
+  readonly role = computed<Role | null>(() => this.user()?.role ?? null);
+
+  /**
+   * Ouvre une session de démonstration pour un rôle.
+   *
+   * Réservé au mode hors ligne : en mode serveur, la connexion exige une
+   * adresse e-mail et un mot de passe.
+   */
   login(role: Role): User {
+    this.assertDemo();
     const account = DEMO_ACCOUNTS.find((candidate) => candidate.role === role);
     if (!account) {
       throw new Error(`Aucun compte de démonstration pour le rôle ${role}`);
@@ -55,17 +85,13 @@ export class AuthService {
 
   /** Rouvre un compte créé sur ce navigateur. */
   loginById(id: string): User | undefined {
+    this.assertDemo();
     const account = this.accounts().find((candidate) => candidate.id === id);
     if (!account) {
       return undefined;
     }
     this.openSession(account);
     return account;
-  }
-
-  logout(): void {
-    this._user.set(null);
-    localStorage.removeItem(STORAGE_KEY);
   }
 
   /**
@@ -75,6 +101,7 @@ export class AuthService {
    * donc pas à usurper un autre espace.
    */
   register(input: RegistrationInput): User {
+    this.assertDemo();
     if (!ROLES.includes(input.role)) {
       throw new Error('Rôle inconnu : la création du compte est refusée.');
     }
@@ -111,17 +138,79 @@ export class AuthService {
     return user;
   }
 
+  /** Connexion serveur : l'adresse et le mot de passe sont vérifiés par l'API. */
+  async loginWithPassword(email: string, password: string): Promise<User> {
+    const session = this.requireServerSession();
+    return session.login(email, password);
+  }
+
+  /** Inscription serveur : le compte est créé par l'API, pas dans le navigateur. */
+  async registerWithPassword(input: RegistrationInput, password: string): Promise<User> {
+    const session = this.requireServerSession();
+    return session.register({ ...input, password });
+  }
+
+  /**
+   * Ferme la session, démonstration ou serveur.
+   *
+   * En mode serveur, le jeton de rafraîchissement est révoqué côté API :
+   * l'opération est donc asynchrone. En démonstration, la fermeture est
+   * immédiate.
+   */
+  async logout(): Promise<void> {
+    if (this.serverMode) {
+      await this.serverSession?.logout();
+      return;
+    }
+    this._demoUser.set(null);
+    localStorage.removeItem(STORAGE_KEY);
+  }
+
+  /**
+   * Attend que la session soit connue.
+   *
+   * En mode serveur, la session est restaurée à partir du jeton de
+   * rafraîchissement : les gardes de route doivent attendre ce verdict pour
+   * ne pas renvoyer un utilisateur connecté vers l'écran de connexion.
+   */
+  async ready(): Promise<void> {
+    if (!this.serverMode) {
+      return;
+    }
+    this.restorePromise ??= (this.serverSession?.restore() ?? Promise.resolve(null)).then(
+      () => undefined,
+    );
+    await this.restorePromise;
+  }
+
   hasRole(...roles: Role[]): boolean {
-    const current = this._user()?.role;
+    const current = this.user()?.role;
     return !!current && roles.includes(current);
   }
 
   private openSession(account: User): void {
-    this._user.set(account);
+    this._demoUser.set(account);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(account));
   }
 
+  private assertDemo(): void {
+    if (this.serverMode) {
+      throw new Error('Cette action est réservée à la démonstration hors ligne.');
+    }
+  }
+
+  private requireServerSession(): ServerSessionService {
+    const session = this.serverSession;
+    if (!session) {
+      throw new Error('Le service de session n’est pas disponible.');
+    }
+    return session;
+  }
+
   private restore(): User | null {
+    if (this.serverMode) {
+      return null;
+    }
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
@@ -137,6 +226,9 @@ export class AuthService {
   }
 
   private restoreRegisteredAccounts(): User[] {
+    if (this.serverMode) {
+      return [];
+    }
     try {
       const raw = localStorage.getItem(ACCOUNTS_KEY);
       if (!raw) {

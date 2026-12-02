@@ -1,0 +1,534 @@
+import { EvaluationMethod, Role, TrainingFormat } from '../models';
+
+/**
+ * Port d'accès à l'API WorkAdapt.
+ *
+ * Les DTO ci-dessous reprennent **exactement** les charges utiles échangées
+ * avec le serveur (`snake_case`). La conversion vers les types de l'interface
+ * (`camelCase`) est faite dans `server.mappers.ts`, jamais dans les écrans.
+ *
+ * L'interface ne connaît que ce port : en mode démonstration, aucun appel n'est
+ * fait ; en mode serveur, chaque méthode correspond à une route de l'API.
+ */
+
+/* -------------------------------------------------------------------------- */
+/* Authentification                                                            */
+/* -------------------------------------------------------------------------- */
+
+export interface ServerTokenPair {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface ServerUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+  employee_id: string | null;
+  department: string | null;
+  job_title: string | null;
+  role_source: string;
+  role_validated: boolean;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Profil, compétences et écarts                                               */
+/* -------------------------------------------------------------------------- */
+
+export interface ServerProfile {
+  employee_id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  department: string | null;
+  job_title: string | null;
+  domain: string | null;
+  tools: unknown[];
+  goals: string | null;
+  cv: Record<string, unknown> | null;
+  past_trainings: unknown[];
+  preferences: Record<string, unknown>;
+  onboarding_completed_at: string | null;
+}
+
+export interface ServerConsent {
+  employee_id: string;
+  collect: boolean;
+  share_with_supervisor: boolean;
+}
+
+export interface ServerSkill {
+  code: string;
+  label: string;
+  category: string;
+  level: number;
+  target: number;
+  confidence: number;
+  trend: number;
+  source: string;
+  last_assessed_at: string | null;
+}
+
+export interface ServerGap {
+  id: string;
+  skill_code: string;
+  skill_label: string;
+  current_level: number;
+  target_level: number;
+  gap: number;
+  priority: string;
+  confidence: number;
+  inference: string;
+  sources: string[];
+  recommended_formats: string[];
+  status: string;
+  detected_at: string;
+}
+
+export interface ServerSkillsOverview {
+  employee_id: string;
+  skills: ServerSkill[];
+  gaps: ServerGap[];
+}
+
+/** Trace d'une évolution de niveau. */
+export interface ServerSkillHistory {
+  id: string;
+  at: string;
+  skill_code: string;
+  skill_label: string;
+  previous_level: number;
+  new_level: number;
+  cause: string;
+  confidence: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Collecte                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface ServerCollectionEvent {
+  id: string;
+  at: string;
+  source: string;
+  type: string;
+  label: string;
+  detail: string;
+  skill_codes: string[];
+  observed: boolean;
+  confidence: number;
+  proof: string;
+}
+
+export interface ServerCollectionRun {
+  id: string;
+  kind: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  events_count: number;
+  new_gaps: number;
+  sources_used: string[];
+  error: string | null;
+}
+
+export interface ServerDataSource {
+  code: string;
+  label: string;
+  description: string | null;
+  status: string;
+  last_sync: string | null;
+  records: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Formation                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface ServerTrainingRequest {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  gap_id: string;
+  skill_code: string;
+  skill_label: string;
+  subject: string;
+  objective: string;
+  domain: string;
+  format: TrainingFormat;
+  level_from: number;
+  level_to: number;
+  status: string;
+  justification: string | null;
+  estimated_hours: number;
+  supervisor_note: string | null;
+  modifications: unknown[];
+  requested_at: string;
+  decided_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  program_id: string | null;
+  progress_percent: number;
+}
+
+export interface ServerProgram {
+  id: string;
+  request_id: string;
+  format: TrainingFormat;
+  title: string;
+  pass_score: number;
+  duration_minutes: number;
+  content: Record<string, unknown>;
+  completion: Record<string, unknown>;
+  version: number;
+}
+
+export interface ServerTrainingProgress {
+  request_id: string;
+  employee_id: string;
+  percent: number;
+  current_unit_id: string | null;
+  units: Record<string, unknown>[];
+  notes: Record<string, unknown>;
+  completed_at: string | null;
+}
+
+export interface ServerStepEvidence {
+  id: string;
+  request_id: string;
+  unit_id: string;
+  verified: boolean;
+  verdict: string;
+  score: number;
+  confidence: number;
+  checked: string[];
+  gaps: string[];
+  feedback: string;
+  created_at: string;
+}
+
+export interface ServerStepEvidenceIn {
+  unit_id: string;
+  narrative?: string;
+  duration_minutes?: number;
+  kind?: string;
+  steps?: { label: string; done?: boolean; detail?: string }[];
+  criteria?: { label: string; done?: boolean; detail?: string }[];
+  decisions?: { label: string; done?: boolean; detail?: string }[];
+  commands?: string[];
+  outputs?: string[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Évaluation et certification                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface ServerEvaluation {
+  id: string;
+  request_id: string;
+  employee_id: string;
+  method: EvaluationMethod;
+  status: string;
+  document: Record<string, unknown>;
+  answers: Record<string, unknown>;
+  duration_minutes: number;
+  attempt: number;
+  draft_saved_at: string | null;
+  opened_at: string | null;
+  submitted_at: string | null;
+}
+
+export interface ServerEvaluationRecord {
+  id: string;
+  evaluation_id: string;
+  request_id: string;
+  score: number;
+  passed: boolean;
+  pass_score: number;
+  decision: string;
+  blocking_failures: string[];
+  criterion_results: unknown[];
+  report: Record<string, unknown>;
+  corrected_at: string;
+}
+
+export interface ServerCertificate {
+  id: string;
+  serial: string;
+  request_id: string;
+  evaluation_id: string;
+  employee_id: string;
+  formation_title: string;
+  skill_label: string;
+  method: EvaluationMethod;
+  format: string;
+  score: number;
+  level_before: number;
+  level_after: number;
+  criteria: unknown[];
+  issued_at: string;
+}
+
+export interface ServerRemediation {
+  id: string;
+  request_id: string;
+  evaluation_id: string | null;
+  employee_id: string;
+  status: string;
+  reason: string;
+  created_at: string;
+  closed_at: string | null;
+}
+
+export interface ServerFinalization {
+  outcome: string;
+  certificate_id: string | null;
+  serial: string | null;
+  remediation_id: string | null;
+  report: Record<string, unknown>;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Notifications, audit et pilotage                                           */
+/* -------------------------------------------------------------------------- */
+
+export interface ServerNotification {
+  id: string;
+  employee_id: string | null;
+  type: string;
+  title: string;
+  message: string;
+  link: string | null;
+  audience: string[];
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface ServerNotificationSummary {
+  unread: number;
+  total: number;
+}
+
+export interface ServerAuditEntry {
+  id: string;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  detail: string;
+  employee_id: string | null;
+  ip: string | null;
+}
+
+export interface ServerKpi {
+  code: string;
+  label: string;
+  definition: string;
+  target: number;
+  current: number;
+  unit: string;
+  direction: string;
+}
+
+export interface ServerTrainingNeed {
+  id: string;
+  skill: string;
+  department: string;
+  employeesConcerned: number;
+  averageGap: number;
+  priority: string;
+  recommendedFormats: string[];
+  trend: number;
+}
+
+export interface ServerSkillTrend {
+  skill: string;
+  points: { month: string; level: number }[];
+}
+
+export interface ServerExport {
+  id: string;
+  type: string;
+  title: string;
+  format: string;
+  scope: string;
+  records: number;
+  anonymised: boolean;
+}
+
+export interface ServerExportContent {
+  type: string;
+  title: string;
+  format: string;
+  scope: string;
+  records: number;
+  anonymised: boolean;
+  generated_at: string;
+  content: string;
+}
+
+export interface ServerKpiCapture {
+  id: string;
+  captured_at: string;
+  payload: ServerKpi[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Port                                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Surface serveur exposée à l'interface.
+ *
+ * Chaque méthode correspond à une route de l'API. Les erreurs sont levées sous
+ * forme de `ApiError` : l'interface ne voit jamais de code HTTP ni de message
+ * technique.
+ */
+export abstract class ServerApi {
+  /* Authentification */
+  abstract register(input: {
+    email: string;
+    password: string;
+    first_name: string;
+    last_name: string;
+    role: Role;
+    department?: string | null;
+    job_title?: string | null;
+  }): Promise<ServerTokenPair>;
+
+  abstract login(input: { email: string; password: string }): Promise<ServerTokenPair>;
+
+  abstract refresh(refreshToken: string): Promise<ServerTokenPair>;
+
+  abstract logout(refreshToken: string): Promise<void>;
+
+  abstract me(): Promise<ServerUser>;
+
+  /* Profil et compétences */
+  abstract profile(): Promise<ServerProfile>;
+
+  abstract updateProfile(patch: Record<string, unknown>): Promise<ServerProfile>;
+
+  abstract consent(): Promise<ServerConsent>;
+
+  abstract updateConsent(patch: {
+    collect?: boolean;
+    share_with_supervisor?: boolean;
+    reason?: string;
+  }): Promise<ServerConsent>;
+
+  abstract skills(): Promise<ServerSkillsOverview>;
+
+  abstract gaps(): Promise<ServerGap[]>;
+
+  abstract skillHistory(): Promise<ServerSkillHistory[]>;
+
+  /* Collecte */
+  abstract collectionEvents(jours?: number): Promise<ServerCollectionEvent[]>;
+
+  abstract collectionRuns(): Promise<ServerCollectionRun[]>;
+
+  abstract collectionSources(): Promise<ServerDataSource[]>;
+
+  /* Formation */
+  abstract trainingRequests(): Promise<ServerTrainingRequest[]>;
+
+  abstract pendingTrainingRequests(): Promise<ServerTrainingRequest[]>;
+
+  /** Toutes les demandes de l'équipe, pour le superviseur. */
+  abstract teamTrainingRequests(): Promise<ServerTrainingRequest[]>;
+
+  abstract trainingRequest(requestId: string): Promise<ServerTrainingRequest>;
+
+  abstract trainingProgram(requestId: string): Promise<ServerProgram>;
+
+  abstract trainingProgress(requestId: string): Promise<ServerTrainingProgress>;
+
+  abstract createTrainingRequest(input: {
+    gap_id: string;
+    format: TrainingFormat;
+    justification?: string;
+  }): Promise<ServerTrainingRequest>;
+
+  abstract decideTrainingRequest(
+    requestId: string,
+    input: {
+      decision: 'APPROVE' | 'REJECT' | 'CHANGES';
+      note?: string;
+      removed_unit_ids?: string[];
+      adjusted_hours?: number | null;
+    },
+  ): Promise<ServerTrainingRequest>;
+
+  abstract startTraining(requestId: string): Promise<ServerTrainingProgress>;
+
+  abstract submitStepEvidence(
+    requestId: string,
+    evidence: ServerStepEvidenceIn,
+  ): Promise<ServerStepEvidence>;
+
+  abstract completeTrainingUnit(
+    requestId: string,
+    unitId: string,
+  ): Promise<ServerTrainingProgress>;
+
+  abstract submitCapstone(requestId: string, proof: string): Promise<ServerTrainingProgress>;
+
+  abstract closeTraining(requestId: string): Promise<ServerTrainingRequest>;
+
+  /* Évaluation et certification */
+  abstract evaluationsForRequest(requestId: string): Promise<ServerEvaluation[]>;
+
+  abstract openEvaluation(requestId: string, method: EvaluationMethod): Promise<ServerEvaluation>;
+
+  abstract evaluation(evaluationId: string): Promise<ServerEvaluation>;
+
+  abstract startEvaluation(evaluationId: string): Promise<ServerEvaluation>;
+
+  abstract saveEvaluationDraft(
+    evaluationId: string,
+    answers: Record<string, unknown>,
+  ): Promise<ServerEvaluation>;
+
+  abstract submitEvaluation(
+    evaluationId: string,
+    answers: Record<string, unknown>,
+  ): Promise<ServerEvaluationRecord>;
+
+  abstract evaluationReport(evaluationId: string): Promise<ServerEvaluationRecord>;
+
+  abstract finalizeEvaluation(evaluationId: string): Promise<ServerFinalization>;
+
+  abstract certificates(): Promise<ServerCertificate[]>;
+
+  abstract remediations(): Promise<ServerRemediation[]>;
+
+  /* Notifications */
+  abstract notifications(): Promise<ServerNotification[]>;
+
+  abstract unreadNotifications(): Promise<ServerNotificationSummary>;
+
+  abstract markNotificationRead(notificationId: string): Promise<ServerNotification>;
+
+  abstract markAllNotificationsRead(): Promise<ServerNotificationSummary>;
+
+  /* Audit et pilotage */
+  abstract auditEntries(maximum?: number): Promise<ServerAuditEntry[]>;
+
+  abstract kpis(): Promise<ServerKpi[]>;
+
+  abstract trainingNeeds(): Promise<ServerTrainingNeed[]>;
+
+  abstract skillTrends(mois?: number): Promise<ServerSkillTrend[]>;
+
+  abstract exports(): Promise<ServerExport[]>;
+
+  abstract generateExport(type: string): Promise<ServerExportContent>;
+
+  abstract kpiCaptures(): Promise<ServerKpiCapture[]>;
+
+  abstract captureKpis(): Promise<ServerKpiCapture>;
+}

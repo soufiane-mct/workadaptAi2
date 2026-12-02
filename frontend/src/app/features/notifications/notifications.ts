@@ -262,12 +262,12 @@ export class NotificationsPage {
     return this.items().filter((item) => item.type.startsWith('EVALUATION')).length;
   }
 
-  read(notification: AppNotification): void {
-    this.data.markNotificationRead(notification.id);
+  async read(notification: AppNotification): Promise<void> {
+    await this.data.markNotificationRead(notification.id);
   }
 
-  markAll(): void {
-    this.data.markAllNotificationsRead();
+  async markAll(): Promise<void> {
+    await this.data.markAllNotificationsRead();
   }
 
   iconFor(type: AppNotificationType): string {

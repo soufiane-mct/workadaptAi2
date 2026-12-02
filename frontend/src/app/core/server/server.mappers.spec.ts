@@ -1,0 +1,338 @@
+import {
+  ServerCertificate,
+  ServerCollectionEvent,
+  ServerEvaluationRecord,
+  ServerGap,
+  ServerKpi,
+  ServerNotification,
+  ServerProfile,
+  ServerSkill,
+  ServerSkillHistory,
+  ServerTrainingRequest,
+  ServerUser,
+} from './server.contract';
+import {
+  initialsDe,
+  toCertificate,
+  toCollectionEvent,
+  toGap,
+  toHistoryEntry,
+  toKpi,
+  toNotification,
+  toProfile,
+  toReport,
+  toSkill,
+  toTrainingRequest,
+  toUser,
+} from './server.mappers';
+
+/**
+ * Conversion des charges utiles du serveur.
+ *
+ * Le serveur parle `snake_case`, l'interface parle `camelCase`. Ces tests
+ * verrouillent la conversion : une valeur perdue ou mal nommée se
+ * traduirait par un écran vide ou une donnée inventée.
+ */
+describe('Conversion des charges utiles serveur', () => {
+  it('convertit le compte et son rôle', () => {
+    const dto: ServerUser = {
+      id: 'usr-1',
+      email: 'nora.martin@exemple.fr',
+      full_name: 'Nora Martin',
+      role: 'MANAGER',
+      employee_id: 'emp-1',
+      department: 'Opérations',
+      job_title: 'Responsable de mission',
+      role_source: 'SELF_REGISTRATION',
+      role_validated: false,
+    };
+
+    const user = toUser(dto);
+
+    expect(user.name).toBe('Nora Martin');
+    expect(user.initials).toBe('NM');
+    expect(user.role).toBe('MANAGER');
+    expect(user.employeeId).toBe('emp-1');
+    expect(user.department).toBe('Opérations');
+  });
+
+  it('retombe sur le rôle le plus prudent si le serveur en envoie un inconnu', () => {
+    const dto = { ...compteDeBase(), role: 'INCONNU' as never };
+    expect(toUser(dto).role).toBe('EMPLOYEE');
+  });
+
+  it('conserve les deux consentements distincts', () => {
+    const dto: ServerProfile = profilDeBase();
+    const profil = toProfile(dto, {
+      employee_id: 'emp-1',
+      collect: true,
+      share_with_supervisor: false,
+    });
+
+    expect(profil.consent.collect).toBe(true);
+    expect(profil.consent.shareWithSupervisor).toBe(false);
+    expect(profil.firstName).toBe('Nora');
+    expect(profil.tools).toEqual(['TypeScript']);
+  });
+
+  it('convertit une compétence et un écart sans en perdre les champs', () => {
+    const skill: ServerSkill = {
+      code: 'TS',
+      label: 'TypeScript',
+      category: 'DEV',
+      level: 62,
+      target: 85,
+      confidence: 0.8,
+      trend: 4,
+      source: 'OBSERVED',
+      last_assessed_at: '2026-11-03T10:00:00Z',
+    };
+    expect(toSkill(skill, 'emp-1').level).toBe(62);
+    expect(toSkill(skill, 'emp-1').source).toBe('OBSERVED');
+
+    const gap: ServerGap = {
+      id: 'gap-1',
+      skill_code: 'TS',
+      skill_label: 'TypeScript',
+      current_level: 62,
+      target_level: 85,
+      gap: 23,
+      priority: 'HIGH',
+      confidence: 0.8,
+      inference: 'Écart déduit d’une observation.',
+      sources: ['OBSERVED'],
+      recommended_formats: ['PRACTICAL', 'FORMAT_INCONNU'],
+      status: 'NOUVEAU',
+      detected_at: '2026-11-03T10:00:00Z',
+    };
+    const converti = toGap(gap, 'emp-1');
+
+    expect(converti.gap).toBe(23);
+    expect(converti.priority).toBe('HIGH');
+    // Un format inconnu ne doit jamais atteindre l'écran.
+    expect(converti.recommendedFormats).toEqual(['PRACTICAL']);
+  });
+
+  it('convertit une demande de formation avec les champs exposés par l’interface', () => {
+    const dto: ServerTrainingRequest = demandeDeBase();
+    const demande = toTrainingRequest(dto);
+
+    expect(demande.employeeName).toBe('Nora Martin');
+    expect(demande.subject).toBe('TypeScript');
+    expect(demande.levelFrom).toBe(45);
+    expect(demande.levelTo).toBe(80);
+    expect(demande.format).toBe('PRACTICAL');
+    expect(demande.status).toBe('PENDING');
+  });
+
+  it('convertit le rapport d’évaluation avec le seuil du serveur', () => {
+    const dto: ServerEvaluationRecord = {
+      id: 'rec-1',
+      evaluation_id: 'ev-1',
+      request_id: 'req-1',
+      score: 84,
+      passed: true,
+      pass_score: 75,
+      decision: 'REUSSITE',
+      blocking_failures: [],
+      criterion_results: [],
+      report: {
+        id: 'rap-1',
+        evaluationId: 'ev-1',
+        requestId: 'req-1',
+        method: 'KNOWLEDGE_TEST',
+        criteria: [],
+        strengths: [],
+        gaps: [],
+        feedback: [],
+        levelBefore: 62,
+        levelAfter: 70,
+        recommendations: [],
+        at: '2026-11-03T10:00:00Z',
+        attempt: 1,
+      },
+      corrected_at: '2026-11-03T10:00:00Z',
+    };
+
+    const rapport = toReport(dto);
+
+    expect(rapport.score).toBe(84);
+    expect(rapport.passScore).toBe(75);
+    expect(rapport.levelBefore).toBe(62);
+    expect(rapport.levelAfter).toBe(70);
+    expect(rapport.attempt).toBe(1);
+  });
+
+  it('convertit un certificat en conservant le score et les niveaux', () => {
+    const dto: ServerCertificate = {
+      id: 'cert-1',
+      serial: 'WA-2026-000001',
+      request_id: 'req-1',
+      evaluation_id: 'ev-1',
+      employee_id: 'emp-1',
+      formation_title: 'TypeScript',
+      skill_label: 'TypeScript',
+      method: 'KNOWLEDGE_TEST',
+      format: 'PRACTICAL',
+      score: 100,
+      level_before: 45,
+      level_after: 80,
+      criteria: ['Critère vérifié'],
+      issued_at: '2026-11-03T10:00:00Z',
+    };
+
+    const certificat = toCertificate(dto, 'Nora Martin');
+
+    expect(certificat.employeeName).toBe('Nora Martin');
+    expect(certificat.score).toBe(100);
+    expect(certificat.criteriaValidated).toEqual(['Critère vérifié']);
+  });
+
+  it('convertit une notification et son état de lecture', () => {
+    const dto: ServerNotification = {
+      id: 'not-1',
+      employee_id: null,
+      type: 'TRAINING_APPROVED',
+      title: 'Parcours approuvé',
+      message: 'Votre parcours est validé.',
+      link: '/app/formations/req-1',
+      audience: ['MANAGER', 'ADMIN'],
+      read_at: null,
+      created_at: '2026-11-03T10:00:00Z',
+    };
+
+    const notification = toNotification(dto);
+
+    expect(notification.read).toBe(false);
+    expect(notification.audience).toEqual(['MANAGER', 'ADMIN']);
+  });
+
+  it('convertit un indicateur en conservant sa définition', () => {
+    const dto: ServerKpi = {
+      code: 'SKILL_PRECISION',
+      label: 'Précision des compétences',
+      definition: 'Compétences adossées à une preuve vérifiée ÷ compétences suivies.',
+      target: 80,
+      current: 67,
+      unit: 'PERCENT',
+      direction: 'UP',
+    };
+
+    const kpi = toKpi(dto);
+
+    expect(kpi.current).toBe(67);
+    expect(kpi.target).toBe(80);
+    expect(kpi.definition).toContain('preuve vérifiée');
+  });
+
+  it('convertit l’historique des niveaux', () => {
+    const dto: ServerSkillHistory = {
+      id: 'hist-1',
+      at: '2026-11-03T10:00:00Z',
+      skill_code: 'TS',
+      skill_label: 'TypeScript',
+      previous_level: 45,
+      new_level: 62,
+      cause: 'EVALUATION',
+      confidence: 0.9,
+    };
+
+    const entree = toHistoryEntry('emp-1', dto);
+
+    expect(entree.skillCode).toBe('TS');
+    expect(entree.previousLevel).toBe(45);
+    expect(entree.newLevel).toBe(62);
+    expect(entree.cause).toBe('EVALUATION');
+  });
+
+  it('convertit un événement de collecte sans perte', () => {
+    const dto: ServerCollectionEvent = {
+      id: 'evt-1',
+      at: '2026-11-03T10:00:00Z',
+      source: 'COLLECTOR',
+      type: 'SKILL_ACTIVITY',
+      label: 'Révision de code',
+      detail: 'Deux fichiers modifiés.',
+      skill_codes: ['TS'],
+      observed: true,
+      confidence: 0.9,
+      proof: 'Journal du collecteur.',
+    };
+
+    const evenement = toCollectionEvent(dto, 'emp-1');
+
+    expect(evenement.skillCodes).toEqual(['TS']);
+    expect(evenement.observed).toBe(true);
+    expect(evenement.source).toBe('COLLECTOR');
+  });
+
+  it('déduit des initiales lisibles', () => {
+    expect(initialsDe('Nora Martin')).toBe('NM');
+    expect(initialsDe('Nora')).toBe('NO');
+    expect(initialsDe('  ')).toBe('?');
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Fixtures                                                                    */
+/* -------------------------------------------------------------------------- */
+
+function compteDeBase(): ServerUser {
+  return {
+    id: 'usr-1',
+    email: 'nora.martin@exemple.fr',
+    full_name: 'Nora Martin',
+    role: 'EMPLOYEE',
+    employee_id: 'emp-1',
+    department: 'Opérations',
+    job_title: 'Analyste',
+    role_source: 'SELF_REGISTRATION',
+    role_validated: false,
+  };
+}
+
+function profilDeBase(): ServerProfile {
+  return {
+    employee_id: 'emp-1',
+    first_name: 'Nora',
+    last_name: 'Martin',
+    email: 'nora.martin@exemple.fr',
+    department: 'Opérations',
+    job_title: 'Analyste',
+    domain: 'DEV',
+    tools: ['TypeScript'],
+    goals: 'Maîtriser le typage advanced.',
+    cv: null,
+    past_trainings: [],
+    preferences: { formats: ['PRACTICAL'], seniority: 'CONFIRMED' },
+    onboarding_completed_at: '2026-11-03T10:00:00Z',
+  };
+}
+
+function demandeDeBase(): ServerTrainingRequest {
+  return {
+    id: 'req-1',
+    employee_id: 'emp-1',
+    employee_name: 'Nora Martin',
+    gap_id: 'gap-1',
+    skill_code: 'TS',
+    skill_label: 'TypeScript',
+    subject: 'TypeScript',
+    objective: 'Écrire un code typé',
+    domain: 'DEV',
+    format: 'PRACTICAL',
+    level_from: 45,
+    level_to: 80,
+    status: 'PENDING',
+    justification: 'Écart observé pendant la collecte.',
+    estimated_hours: 15,
+    supervisor_note: null,
+    modifications: [],
+    requested_at: '2026-11-03T10:00:00Z',
+    decided_at: null,
+    started_at: null,
+    completed_at: null,
+    program_id: 'prog-1',
+    progress_percent: 0,
+  };
+}

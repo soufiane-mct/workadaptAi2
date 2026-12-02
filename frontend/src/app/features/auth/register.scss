@@ -32,6 +32,14 @@
   line-height: 1.35;
 }
 
+.field-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--wa-ink-soft);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
 .wa-input[aria-invalid='true'],
 .consent-check input[aria-invalid='true'] {
   outline: 1px solid var(--wa-danger);

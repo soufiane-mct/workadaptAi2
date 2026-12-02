@@ -374,7 +374,7 @@ export class MultimediaWorkspace extends WorkspaceBase {
    * L’épisode n’est terminé que si l’agent valide la restitution : cocher
    * « j’ai restitué » sans écrire ne suffit pas.
    */
-  finish(unitId: string): void {
+  async finish(unitId: string): Promise<void> {
     const episode = this.episode();
     if (!episode) {
       return;
@@ -405,7 +405,7 @@ export class MultimediaWorkspace extends WorkspaceBase {
       expectedMinutes: episode.estimatedMinutes,
     };
 
-    const verification = this.verifyStep({
+    const verification = await this.verifyStep({
       unitId,
       unitTitle: episode.title,
       format: 'MULTIMEDIA',
@@ -413,6 +413,6 @@ export class MultimediaWorkspace extends WorkspaceBase {
       evidence,
     });
 
-    this.completeValidated(unitId, episode.estimatedMinutes, verification);
+    await this.completeValidated(unitId, episode.estimatedMinutes, verification);
   }
 }

@@ -545,7 +545,7 @@ export class SimulationWorkspace extends WorkspaceBase {
    * Le scénario n’est clôturé que si l’agent valide la trace : décisions
    * prises, conséquences observées et débriefing rédigé.
    */
-  close(scenario: SimulationScenario): void {
+  async close(scenario: SimulationScenario): Promise<void> {
     if (!this.canClose(scenario)) {
       return;
     }
@@ -578,7 +578,7 @@ export class SimulationWorkspace extends WorkspaceBase {
       expectedMinutes: scenario.estimatedMinutes,
     };
 
-    const verification = this.verifyStep({
+    const verification = await this.verifyStep({
       unitId: scenario.id,
       unitTitle: scenario.title,
       format: 'SIMULATION',
@@ -586,7 +586,7 @@ export class SimulationWorkspace extends WorkspaceBase {
       evidence,
     });
 
-    this.completeValidated(scenario.id, scenario.estimatedMinutes, verification);
+    await this.completeValidated(scenario.id, scenario.estimatedMinutes, verification);
   }
 
   letter(index: number): string {

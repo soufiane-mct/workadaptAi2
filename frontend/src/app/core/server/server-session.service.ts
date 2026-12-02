@@ -1,0 +1,131 @@
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { Role, User } from '../models';
+import { ServerApi } from './server.contract';
+import { ServerTokenStore } from './server-token.store';
+import { toUser } from './server.mappers';
+
+/** Identité demandée à l'inscription, telle que le serveur la reçoit. */
+export interface ServerRegistrationInput {
+  firstName: string;
+  lastName: string;
+  email: string;
+  jobTitle: string;
+  department: string;
+  role: Role;
+  password: string;
+}
+
+/**
+ * Session serveur : compte connecté, jetons et restauration.
+ *
+ * Le serveur est l'autorité : le rôle affiché vient de la réponse du
+ * serveur, jamais d'une valeur choisie dans le navigateur. La session
+ * survit à un rechargement grâce au jeton de rafraîchissement, dont la
+ * rotation est pilotée par l'adaptateur HTTP.
+ *
+ * Ce service n'est **pas** fourni à la racine : en mode démonstration, la
+ * pile serveur est absente de l'injecteur et aucun chemin de code ne peut
+ * donc l'appeler par accident.
+ */
+@Injectable()
+export class ServerSessionService {
+  private readonly api = inject(ServerApi);
+  private readonly tokens = inject(ServerTokenStore);
+
+  private readonly _user = signal<User | null>(null);
+  private readonly _restored = signal(false);
+
+  readonly user = this._user.asReadonly();
+  readonly isAuthenticated = computed(() => this._user() !== null);
+  readonly role = computed<Role | null>(() => this._user()?.role ?? null);
+  /** Vrai une fois la restauration tentée, quoi qu'elle ait produit. */
+  readonly restored = this._restored.asReadonly();
+
+  /** Ouvre une session à partir d'une adresse e-mail et d'un mot de passe. */
+  async login(email: string, password: string): Promise<User> {
+    const pair = await this.api.login({ email: email.trim(), password });
+    this.tokens.save(pair);
+    const user = toUser(await this.api.me());
+    this._user.set(user);
+    return user;
+  }
+
+  /** Crée un compte et ouvre la session. */
+  async register(input: ServerRegistrationInput): Promise<User> {
+    const pair = await this.api.register({
+      email: input.email.trim(),
+      password: input.password,
+      first_name: input.firstName.trim(),
+      last_name: input.lastName.trim(),
+      role: input.role,
+      department: input.department.trim() || null,
+      job_title: input.jobTitle.trim() || null,
+    });
+    this.tokens.save(pair);
+    const user = toUser(await this.api.me());
+    this._user.set(user);
+    return user;
+  }
+
+  /**
+   * Ferme la session.
+   *
+   * Le jeton de rafraîchissement est révoqué côté serveur ; la session
+   * locale est fermée quoi qu'il arrive, pour ne jamais laisser
+   * l'utilisateur coincé sur une erreur réseau.
+   */
+  async logout(): Promise<void> {
+    const refreshToken = this.tokens.refreshToken();
+    this._user.set(null);
+    try {
+      if (refreshToken) {
+        await this.api.logout(refreshToken);
+      }
+    } finally {
+      // Si une nouvelle session a été ouverte entre-temps, ses jetons sont
+      // conservés : on ne ferme que la session qui part.
+      if (this.tokens.refreshToken() === refreshToken) {
+        this.tokens.clear();
+      }
+    }
+  }
+
+  /**
+   * Restaure la session au démarrage.
+   *
+   * Le jeton d'accès est essayé en premier : un simple rechargement de page
+   * ne consomme donc pas le jeton de rafraîchissement, dont l'échange est
+   * réservé au cas où le jeton d'accès a réellement expiré.
+   *
+   * Le renouvellement n'est tenté qu'ensuite. S'il échoue, l'utilisateur
+   * repart simplement de l'écran de connexion.
+   */
+  async restore(): Promise<User | null> {
+    const refreshToken = this.tokens.refreshToken();
+    if (!refreshToken) {
+      this._restored.set(true);
+      return null;
+    }
+
+    if (this.tokens.accessToken()) {
+      try {
+        this._user.set(toUser(await this.api.me()));
+        this._restored.set(true);
+        return this._user();
+      } catch {
+        // Le jeton d'accès n'est plus valable : on passe au renouvellement.
+      }
+    }
+
+    try {
+      const pair = await this.api.refresh(refreshToken);
+      this.tokens.save(pair);
+      this._user.set(toUser(await this.api.me()));
+    } catch {
+      this.tokens.clear();
+      this._user.set(null);
+    }
+    this._restored.set(true);
+    return this._user();
+  }
+}

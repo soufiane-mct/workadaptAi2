@@ -241,7 +241,19 @@ export class Onboarding {
 
     this.busy.set(true);
     try {
-      this.data.saveProfile(profile);
+      await this.data.saveProfile(profile);
+      await this.data.setConsent({
+        collect: this.consentCollect(),
+        shareWithSupervisor: this.consentShare(),
+      });
+      if (this.data.serverMode) {
+        // Le serveur applique le profil et les consentements : le fil de
+        // collecte réel alimente ensuite le diagnostic.
+        this.message.set(
+          'Profil enregistré. Le serveur applique vos consentements et continue la collecte : vos écarts se précisent au fil des observations.',
+        );
+        return;
+      }
       const send = await this.api.submitProfile(profile);
       if (!send.accepted) {
         this.error.set(send.summary);

@@ -1,0 +1,632 @@
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { apiErrorMessage } from '../api/api.contract';
+import {
+  AppNotification,
+  AuditEntry,
+  Certificate,
+  CollectionEvent,
+  CollectionRun,
+  DataSource,
+  EvaluationMethod,
+  EvaluationRecord,
+  EvaluationReport,
+  Kpi,
+  OnboardingProfile,
+  ReportExport,
+  SkillEstimate,
+  SkillGap,
+  SkillHistoryEntry,
+  SkillTrendSeries,
+  TrainingFormat,
+  TrainingNeed,
+  TrainingProgram,
+  TrainingProgress,
+  TrainingRequest,
+} from '../models';
+import { ServerApi, ServerStepEvidence } from './server.contract';
+import {
+  toAuditEntry,
+  toCertificate,
+  toCollectionEvent,
+  toCollectionRun,
+  toDataSource,
+  toEvaluation,
+  toGap,
+  toHistoryEntry,
+  toKpi,
+  toNotification,
+  toProfile,
+  toProgress,
+  toProgram,
+  toReport,
+  toReportExport,
+  toSkill,
+  toSkillTrend,
+  toTrainingNeed,
+  toTrainingRequest,
+} from './server.mappers';
+import { ServerSessionService } from './server-session.service';
+
+/**
+ * Statuts d'une épreuve déjà corrigée par le serveur.
+ *
+ * Le rapport de correction n'existe qu'à partir de ces statuts : le
+ * demander plus tôt serait un appel voué à l'échec.
+ */
+const STATUTS_CORRIGES: string[] = ['CORRIGEE', 'ECHEC'];
+
+/**
+ * État serveur de l'interface.
+ *
+ * Ce service **possède** les données quand l'application tourne en mode
+ * serveur : il les charge, les tient à jour après chaque action et les
+ * expose sous la forme des types de `core/models.ts`. La façade
+ * `DataService` ne fait que lire ces signaux.
+ *
+ * Deux règles :
+ *
+ * - le serveur est l'autorité : le score, le seuil, la certification, le
+ *   consentement et les périmètres sont décidés côté serveur, jamais
+ *   recalculés ici ;
+ * - les données sont filtrées par le rôle connecté : le collaborateur ne
+ *   voit que son espace, l'encadrement voit les demandes à valider, les
+ *   ressources humaines ne voient que des agrégats.
+ */
+@Injectable()
+export class ServerDataService {
+  private readonly api = inject(ServerApi);
+  private readonly session = inject(ServerSessionService);
+
+  private readonly _profile = signal<OnboardingProfile | undefined>(undefined);
+  private readonly _skills = signal<SkillEstimate[]>([]);
+  private readonly _history = signal<SkillHistoryEntry[]>([]);
+  private readonly _gaps = signal<SkillGap[]>([]);
+  private readonly _collectionEvents = signal<CollectionEvent[]>([]);
+  private readonly _collectionRuns = signal<CollectionRun[]>([]);
+  private readonly _dataSources = signal<DataSource[]>([]);
+  private readonly _requests = signal<TrainingRequest[]>([]);
+  private readonly _validationQueue = signal<TrainingRequest[]>([]);
+  private readonly _programs = signal<TrainingProgram[]>([]);
+  private readonly _progresses = signal<TrainingProgress[]>([]);
+  private readonly _evaluations = signal<EvaluationRecord[]>([]);
+  private readonly _reports = signal<EvaluationReport[]>([]);
+  private readonly _certificates = signal<Certificate[]>([]);
+  private readonly _notifications = signal<AppNotification[]>([]);
+  private readonly _auditEntries = signal<AuditEntry[]>([]);
+  private readonly _kpis = signal<Kpi[]>([]);
+  private readonly _needs = signal<TrainingNeed[]>([]);
+  private readonly _trends = signal<SkillTrendSeries[]>([]);
+  private readonly _exports = signal<ReportExport[]>([]);
+  private readonly _loading = signal(false);
+  private readonly _error = signal('');
+
+  readonly profile = this._profile.asReadonly();
+  readonly skills = this._skills.asReadonly();
+  readonly skillHistory = this._history.asReadonly();
+  readonly gaps = this._gaps.asReadonly();
+  readonly collectionEvents = this._collectionEvents.asReadonly();
+  readonly collectionRuns = this._collectionRuns.asReadonly();
+  readonly dataSources = this._dataSources.asReadonly();
+  readonly requests = this._requests.asReadonly();
+  /** File des demandes en attente de décision du superviseur. */
+  readonly validationQueue = this._validationQueue.asReadonly();
+  readonly programs = this._programs.asReadonly();
+  readonly progresses = this._progresses.asReadonly();
+  readonly evaluations = this._evaluations.asReadonly();
+  readonly evaluationReports = this._reports.asReadonly();
+  readonly certificates = this._certificates.asReadonly();
+  readonly notifications = this._notifications.asReadonly();
+  readonly auditEntries = this._auditEntries.asReadonly();
+  readonly kpis = this._kpis.asReadonly();
+  readonly needs = this._needs.asReadonly();
+  readonly trends = this._trends.asReadonly();
+  readonly exports = this._exports.asReadonly();
+  readonly loading = this._loading.asReadonly();
+  readonly error = this._error.asReadonly();
+
+  /** Identifiant métier du collaborateur connecté, quand il en a un. */
+  readonly employeeId = computed(() => this.session.user()?.employeeId ?? '');
+
+  /* ------------------------------------------------------------------ *
+   * Chargement
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Charge l'espace du rôle connecté.
+   *
+   * Chaque rôle n'appelle que les surfaces qui le concernent : le
+   * collaborateur n'interroge pas l'audit, les ressources humaines
+   * n'interrogent pas l'espace personnel.
+   */
+  async load(): Promise<void> {
+    this._loading.set(true);
+    this._error.set('');
+    const role = this.session.role();
+    try {
+      await this.loadNotifications();
+      if (role === 'EMPLOYEE') {
+        await this.loadPersonal();
+      }
+      if (role === 'MANAGER' || role === 'ADMIN') {
+        await this.loadValidations();
+      }
+      if (role === 'RH' || role === 'ADMIN') {
+        await this.loadPilotage();
+      }
+      if (role === 'ADMIN') {
+        await this.loadAudit();
+      }
+    } catch (error) {
+      this._error.set(apiErrorMessage(error));
+    } finally {
+      this._loading.set(false);
+    }
+  }
+
+  /** Espace personnel du collaborateur : profil, compétences, collecte, parcours. */
+  async loadPersonal(): Promise<void> {
+    const employeeId = this.employeeId();
+    const [profil, consent, competences, historique, evenements, executions, sources, demandes, certificats] =
+      await Promise.all([
+        this.api.profile(),
+        this.api.consent(),
+        this.api.skills(),
+        this.api.skillHistory(),
+        this.api.collectionEvents(),
+        this.api.collectionRuns(),
+        this.api.collectionSources(),
+        this.api.trainingRequests(),
+        this.api.certificates(),
+      ]);
+
+    this._profile.set(toProfile(profil, consent));
+    this._skills.set(competences.skills.map((skill) => toSkill(skill, employeeId)));
+    this._gaps.set(competences.gaps.map((gap) => toGap(gap, employeeId)));
+    this._history.set(
+      historique.map((entree) => toHistoryEntry(employeeId, entree)),
+    );
+    this._collectionEvents.set(
+      evenements.map((evenement) => toCollectionEvent(evenement, employeeId)),
+    );
+    this._collectionRuns.set(
+      executions.map((execution) => toCollectionRun(execution, employeeId)),
+    );
+    this._dataSources.set(sources.map((source) => toDataSource(source, employeeId)));
+    this._requests.set(demandes.map(toTrainingRequest));
+    this._validationQueue.set(
+      demandes.filter((demande) => demande.status === 'PENDING').map(toTrainingRequest),
+    );
+    this._certificates.set(
+      certificats.map((certificat) => toCertificate(certificat, this.employeeName())),
+    );
+
+    await this.loadTrainingDetails(demandes.map(toTrainingRequest));
+  }
+
+  /** Curriculum, progression, épreuves et rapports de chaque parcours. */
+  private async loadTrainingDetails(demandes: TrainingRequest[]): Promise<void> {
+    const programmes: TrainingProgram[] = [];
+    const progressions: TrainingProgress[] = [];
+    const evaluations: EvaluationRecord[] = [];
+    const reports: EvaluationReport[] = [];
+
+    for (const demande of demandes) {
+      // La session peut avoir été fermée pendant le chargement (déconnexion
+      // en cours de lecture) : inutile de poursuivre des appels qui
+      // échoueraient tous.
+      if (!this.session.isAuthenticated()) {
+        return;
+      }
+      const programme = await this.tryOrUndefined(() =>
+        this.api.trainingProgram(demande.id),
+      );
+      if (programme) {
+        programmes.push(toProgram(programme));
+      }
+      const progression = await this.tryOrUndefined(() =>
+        this.api.trainingProgress(demande.id),
+      );
+      if (progression) {
+        progressions.push(
+          toProgress(progression, programme?.id ?? demande.trainingId, demande.startedAt),
+        );
+      }
+      const epreuves = await this.tryOrUndefined(() =>
+        this.api.evaluationsForRequest(demande.id),
+      );
+      for (const epreuve of epreuves ?? []) {
+        evaluations.push(toEvaluation(epreuve, demande.trainingId, demande.employeeName));
+        // Le rapport n'existe qu'une fois l'épreuve corrigée : le demander
+        // avant serait un appel qui échoue par construction.
+        if (STATUTS_CORRIGES.includes(epreuve.status)) {
+          const rapport = await this.tryOrUndefined(() =>
+            this.api.evaluationReport(epreuve.id),
+          );
+          if (rapport) {
+            reports.push(toReport(rapport));
+          }
+        }
+      }
+    }
+
+    this._programs.set(programmes);
+    this._progresses.set(progressions);
+    this._evaluations.set(evaluations);
+    this._reports.set(reports);
+  }
+
+  /** Demandes en attente de décision, pour le superviseur. */
+  async loadValidations(): Promise<void> {
+    const [equipe, validations] = await Promise.all([
+      this.api.teamTrainingRequests(),
+      this.api.pendingTrainingRequests(),
+    ]);
+    this._requests.set(equipe.map(toTrainingRequest));
+    this._validationQueue.set(validations.map(toTrainingRequest));
+    await this.loadTrainingDetails(equipe.map(toTrainingRequest));
+  }
+
+  /** Relit le fil de collecte réel, alimenté par le collecteur local. */
+  async refreshCollection(): Promise<void> {
+    const employeeId = this.employeeId();
+    const [evenements, executions, sources] = await Promise.all([
+      this.api.collectionEvents(),
+      this.api.collectionRuns(),
+      this.api.collectionSources(),
+    ]);
+    this._collectionEvents.set(
+      evenements.map((evenement) => toCollectionEvent(evenement, employeeId)),
+    );
+    this._collectionRuns.set(
+      executions.map((execution) => toCollectionRun(execution, employeeId)),
+    );
+    this._dataSources.set(sources.map((source) => toDataSource(source, employeeId)));
+  }
+
+  /** Agrégats RH : KPI calculés, besoins, tendances, exports. */
+  async loadPilotage(): Promise<void> {
+    const [kpis, besoins, tendances, exports] = await Promise.all([
+      this.api.kpis(),
+      this.api.trainingNeeds(),
+      this.api.skillTrends(),
+      this.api.exports(),
+    ]);
+    this._kpis.set(kpis.map(toKpi));
+    this._needs.set(besoins.map(toTrainingNeed));
+    this._trends.set(tendances.map(toSkillTrend));
+    this._exports.set(exports.map(toReportExport));
+  }
+
+  /** Journal d'audit nominatif, réservé à l'administrateur. */
+  async loadAudit(): Promise<void> {
+    this._auditEntries.set((await this.api.auditEntries()).map(toAuditEntry));
+  }
+
+  /** Notifications visibles par le rôle connecté. */
+  async loadNotifications(): Promise<void> {
+    this._notifications.set((await this.api.notifications()).map(toNotification));
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Formation
+   * ------------------------------------------------------------------ */
+
+  /** Ouvre un parcours sur un écart et le soumet au superviseur. */
+  async createTrainingRequest(gapId: string, format: TrainingFormat): Promise<TrainingRequest> {
+    const demande = toTrainingRequest(
+      await this.api.createTrainingRequest({ gap_id: gapId, format }),
+    );
+    this._requests.update((demandes) => [demande, ...demandes]);
+    await this.refreshGaps();
+    await this.loadTrainingDetails([demande]);
+    return demande;
+  }
+
+  /** Décision du superviseur : approbation, rejet ou modification réelle. */
+  async decideTrainingRequest(
+    requestId: string,
+    input: {
+      decision: 'APPROVE' | 'REJECT' | 'CHANGES';
+      note?: string;
+      removed_unit_ids?: string[];
+      adjusted_hours?: number | null;
+    },
+  ): Promise<TrainingRequest> {
+    const demande = toTrainingRequest(
+      await this.api.decideTrainingRequest(requestId, input),
+    );
+    this.replaceRequest(demande);
+    await this.loadTrainingDetails([demande]);
+    await this.refreshGaps();
+    return demande;
+  }
+
+  /** Démarre un parcours approuvé. */
+  async startTraining(requestId: string): Promise<void> {
+    const progression = await this.api.startTraining(requestId);
+    this.replaceProgress(progression);
+    await this.refreshRequest(requestId);
+  }
+
+  /** Enregistre la preuve d'une unité et reçoit le verdict du serveur. */
+  async submitStepEvidence(
+    requestId: string,
+    evidence: {
+      unit_id: string;
+      narrative?: string;
+      duration_minutes?: number;
+      kind?: string;
+      steps?: { label: string; done?: boolean; detail?: string }[];
+      criteria?: { label: string; done?: boolean; detail?: string }[];
+      decisions?: { label: string; done?: boolean; detail?: string }[];
+      commands?: string[];
+      outputs?: string[];
+    },
+  ): Promise<ServerStepEvidence> {
+    return this.api.submitStepEvidence(requestId, evidence);
+  }
+
+  /** Termine une unité ; le temps crédité est calculé par le serveur. */
+  async completeTrainingUnit(requestId: string, unitId: string): Promise<void> {
+    const progression = await this.api.completeTrainingUnit(requestId, unitId);
+    this.replaceProgress(progression);
+    await this.refreshRequest(requestId);
+  }
+
+  /** Dépose la preuve de fin du parcours. */
+  async submitCapstone(requestId: string, proof: string): Promise<void> {
+    const progression = await this.api.submitCapstone(requestId, proof);
+    this.replaceProgress(progression);
+    await this.refreshRequest(requestId);
+  }
+
+  /** Clôture du parcours. */
+  async closeTraining(requestId: string): Promise<void> {
+    const demande = toTrainingRequest(await this.api.closeTraining(requestId));
+    this.replaceRequest(demande);
+    await this.refreshGaps();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Évaluation et certification
+   * ------------------------------------------------------------------ */
+
+  /** Ouvre une épreuve : la méthode est choisie après la formation. */
+  async openEvaluation(requestId: string, method: EvaluationMethod): Promise<EvaluationRecord> {
+    const demande = this.requestById(requestId);
+    const epreuve = await this.api.openEvaluation(requestId, method);
+    const record = toEvaluation(epreuve, demande?.trainingId ?? '', demande?.employeeName ?? '');
+    this._evaluations.update((records) => [...records, record]);
+    return record;
+  }
+
+  /** Démarre la passation de l'épreuve du parcours. */
+  async startEvaluation(requestId: string): Promise<void> {
+    const epreuve = this.latestEvaluation(requestId);
+    if (!epreuve) {
+      throw new Error('Aucune épreuve ouverte pour cette formation.');
+    }
+    const demarree = await this.api.startEvaluation(epreuve.id);
+    this.replaceEvaluation(demarree, epreuve);
+  }
+
+  /** Conserve le brouillon de réponses pendant la passation. */
+  async saveEvaluationDraft(
+    evaluationId: string,
+    answers: Record<string, unknown>,
+  ): Promise<void> {
+    const epreuve = await this.api.saveEvaluationDraft(evaluationId, answers);
+    const existante = this.evaluations().find((record) => record.id === epreuve.id);
+    if (existante) {
+      this.replaceEvaluation(epreuve, existante);
+    }
+  }
+
+  /** Remet l'épreuve : le serveur corrige et rend le rapport. */
+  async submitEvaluation(
+    requestId: string,
+    answers: Record<string, unknown>,
+  ): Promise<EvaluationReport | undefined> {
+    const epreuve = this.latestEvaluation(requestId);
+    if (!epreuve) {
+      return undefined;
+    }
+    const record = await this.api.submitEvaluation(epreuve.id, answers);
+    const rapport = toReport(record);
+    this._reports.update((rapports) => [rapport, ...rapports.filter((item) => item.id !== rapport.id)]);
+    await this.refreshRequests();
+    await this.refreshGaps();
+    return rapport;
+  }
+
+  /** Clôture du cycle : certificat après réussite, remédiation après échec. */
+  async finalizeEvaluation(evaluationId: string): Promise<{ outcome: string }> {
+    const issue = await this.api.finalizeEvaluation(evaluationId);
+    await this.refreshCertificates();
+    await this.refreshGaps();
+    await this.refreshRequests();
+    return { outcome: issue.outcome };
+  }
+
+  /** Certificats du collaborateur connecté. */
+  async refreshCertificates(): Promise<void> {
+    const certificats = await this.api.certificates();
+    this._certificates.set(
+      certificats.map((certificat) => toCertificate(certificat, this.employeeName())),
+    );
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Profil et consentements
+   * ------------------------------------------------------------------ */
+
+  /** Met à jour le profil professionnel du collaborateur. */
+  async updateProfile(patch: Record<string, unknown>): Promise<void> {
+    const profil = await this.api.updateProfile(patch);
+    const consent = this.profile()?.consent;
+    this._profile.set(
+      toProfile(
+        profil,
+        consent
+          ? {
+              employee_id: this.employeeId(),
+              collect: consent.collect,
+              share_with_supervisor: consent.shareWithSupervisor,
+            }
+          : { employee_id: this.employeeId(), collect: true, share_with_supervisor: true },
+      ),
+    );
+  }
+
+  /** Suspend ou rétablit un consentement ; la trace est conservée côté serveur. */
+  async updateConsent(patch: {
+    collect?: boolean;
+    share_with_supervisor?: boolean;
+    reason?: string;
+  }): Promise<void> {
+    const consent = await this.api.updateConsent(patch);
+    const profil = this.profile();
+    if (profil) {
+      this._profile.set({
+        ...profil,
+        consent: {
+          collect: consent.collect,
+          shareWithSupervisor: consent.share_with_supervisor,
+          at: profil.consent.at,
+        },
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Notifications, audit et pilotage
+   * ------------------------------------------------------------------ */
+
+  async markNotificationRead(notificationId: string): Promise<void> {
+    const notification = toNotification(await this.api.markNotificationRead(notificationId));
+    this._notifications.update((items) =>
+      items.map((item) => (item.id === notification.id ? notification : item)),
+    );
+  }
+
+  async markAllNotificationsRead(): Promise<void> {
+    await this.api.markAllNotificationsRead();
+    this._notifications.update((items) => items.map((item) => ({ ...item, read: true })));
+  }
+
+  /** Génère un export RH anonymisé et renvoie son contenu. */
+  async generateExport(type: string): Promise<string> {
+    const contenu = await this.api.generateExport(type);
+    return contenu.content;
+  }
+
+  /** Fige une photo horodatée des 13 KPI. */
+  async captureKpis(): Promise<void> {
+    await this.api.captureKpis();
+    await this.loadPilotage();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Aides
+   * ------------------------------------------------------------------ */
+
+  /** Demande de formation connue du service. */
+  requestById(requestId: string): TrainingRequest | undefined {
+    return this.requests().find((demande) => demande.id === requestId);
+  }
+
+  /** Dernière épreuve ouverte sur un parcours. */
+  private latestEvaluation(requestId: string): EvaluationRecord | undefined {
+    return this.evaluations()
+      .filter((record) => record.requestId === requestId)
+      .sort((a, b) => b.attempt - a.attempt)[0];
+  }
+
+  private employeeName(): string {
+    const user = this.session.user();
+    return user?.name ?? '';
+  }
+
+  private replaceRequest(demande: TrainingRequest): void {
+    this._requests.update((demandes) => {
+      const existe = demandes.some((item) => item.id === demande.id);
+      return existe
+        ? demandes.map((item) => (item.id === demande.id ? demande : item))
+        : [demande, ...demandes];
+    });
+  }
+
+  private replaceProgress(progression: {
+    request_id: string;
+    employee_id: string;
+    percent: number;
+    current_unit_id: string | null;
+    units: Record<string, unknown>[];
+    notes: Record<string, unknown>;
+    completed_at: string | null;
+  }): void {
+    const demande = this.requestById(progression.request_id);
+    const programme = this.programs().find(
+      (item) => item.requestId === progression.request_id,
+    );
+    const mapped = toProgress(
+      progression,
+      programme?.id ?? demande?.trainingId ?? '',
+      demande?.startedAt,
+    );
+    this._progresses.update((progressions) => {
+      const existe = progressions.some((item) => item.requestId === progression.request_id);
+      return existe
+        ? progressions.map((item) => (item.requestId === progression.request_id ? mapped : item))
+        : [...progressions, mapped];
+    });
+  }
+
+  private replaceEvaluation(
+    epreuve: {
+      id: string;
+      request_id: string;
+      employee_id: string;
+      method: EvaluationMethod;
+      status: string;
+      document: Record<string, unknown>;
+      answers: Record<string, unknown>;
+      duration_minutes: number;
+      attempt: number;
+      draft_saved_at: string | null;
+      opened_at: string | null;
+      submitted_at: string | null;
+    },
+    existante: EvaluationRecord,
+  ): void {
+    const record = toEvaluation(epreuve, existante.trainingId, existante.employeeName);
+    this._evaluations.update((records) =>
+      records.map((item) => (item.id === record.id ? record : item)),
+    );
+  }
+
+  private async refreshRequest(requestId: string): Promise<void> {
+    const demande = toTrainingRequest(await this.api.trainingRequest(requestId));
+    this.replaceRequest(demande);
+  }
+
+  private async refreshRequests(): Promise<void> {
+    const demandes = await this.api.trainingRequests();
+    this._requests.set(demandes.map(toTrainingRequest));
+  }
+
+  private async refreshGaps(): Promise<void> {
+    const employeeId = this.employeeId();
+    const ecarts = await this.api.gaps();
+    this._gaps.set(ecarts.map((ecart) => toGap(ecart, employeeId)));
+  }
+
+  /** Exécute un appel dont l'absence de résultat n'est pas une erreur. */
+  private async tryOrUndefined<T>(action: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await action();
+    } catch {
+      return undefined;
+    }
+  }
+}

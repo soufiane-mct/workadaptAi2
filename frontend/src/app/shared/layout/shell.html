@@ -38,8 +38,13 @@
     </nav>
 
     <div class="side__foot">
-      <span class="demo">Mode démo · temps ×20</span>
-      <small>Données simulées, aucun backend connecté.</small>
+      @if (serverMode) {
+        <span class="demo">Serveur WorkAdapt</span>
+        <small>Données conservées par le serveur, calculées à la source.</small>
+      } @else {
+        <span class="demo">Mode démo · temps ×20</span>
+        <small>Données simulées, aucun backend connecté.</small>
+      }
     </div>
   </aside>
 

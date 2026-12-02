@@ -12,6 +12,7 @@ Les chemins sont relatifs à `frontend/`.
 | `src/app/core/models.ts` | Contrats, unions discriminées et libellés visibles du domaine |
 | `src/app/core/data/*.service.ts` | Règles métier, projections limitées au propriétaire et effets de bord |
 | `src/app/core/api/*` | Port `WorkAdaptApi`, adaptateurs démo et HTTP, erreurs normalisées |
+| `src/app/core/server/*` | Pile serveur : contrat, client HTTP, session, état, mappage vers les types de l'interface |
 | `src/environments/*` | Mode d'API et adresse du serveur par environnement |
 | `src/app/core/data/demo-state.store.ts` | Persistance locale versionnée |
 | `src/app/app.routes.ts` | Matrice d'accès aux espaces |
@@ -71,6 +72,7 @@ vérité.
 | B-04 | Formation côté serveur : curriculum, décision, preuves et clôture | `backend/app/api/v1/training.py`, `backend/app/services/training.py`, `backend/app/services/training_content.py`, `backend/app/services/verification.py`, `backend/app/services/knowledge.py`, `backend/app/data/knowledge.json` | `backend/tests/test_training.py` — 28 cas : sept formats distincts, seuil 75, curriculum avant validation, modification réelle du superviseur, rejet avec motif, nouvelle tentative après rejet, preuve superficielle refusée, temps crédité égal au curriculum, fin de parcours réinjectée et visible dans le fil, écart non clôturé, preuves invisibles pour un autre collaborateur | Le parcours complet est lisible avant la décision ; une unité n'est terminée qu'après validation de sa preuve ; la fin de formation réinjecte un événement « Formation terminée » dans le fil et laisse l'écart « Partiellement résolu » |
 | B-05 | Évaluation et certification côté serveur : cinq méthodes, score pondéré, seuil, certificat, remédiation | `backend/app/api/v1/evaluation.py`, `backend/app/services/evaluation.py`, `backend/app/services/evaluation_content.py`, `backend/app/schemas/evaluation.py`, `backend/app/models/evaluation.py`, `backend/migrations/versions/b5a2c3d4e506_suivi_evaluation_certificat.py` | `backend/tests/test_evaluation.py` — 23 cas : cinq épreuves distinctes, épreuve refusée avant la fin de la formation, brouillon conservé, seuil issu du programme, score pondéré sur 100, exigence éliminatoire déclarée, réponse longue hors sujet refusée, aucun certificat après un échec, remédiation non bloquante, relecture possible avec une autre méthode, remédiation fermée après réussite, résultat réinjecté dans la collecte, écart laissé ouvert après un échec, réponses invisibles pour un autre collaborateur | La méthode d'évaluation se choisit **après** la formation ; le serveur corrige et décide seul ; un certificat n'existe qu'après une réussite (seuil 75) ; un échec ouvre une remédiation sans bloquer la relecture, et une réussite referme les remédiations |
 | B-06 | Notifications, journal d'audit, agrégats RH et 13 KPI calculés | `backend/app/api/v1/notifications.py`, `backend/app/api/v1/pilotage.py`, `backend/app/services/notifications.py`, `backend/app/services/audit.py`, `backend/app/services/pilotage.py`, `backend/app/core/metrics.py`, `backend/app/schemas/pilotage.py` | `backend/tests/test_pilotage.py` — 25 cas : notifications personnelles du collaborateur, notification d'autrui invisible, marquage lu refusé hors périmètre, journal d'audit refusé aux rôles non administrateurs, treize KPI exposés et calculés sur les données réelles, agrégats RH et tendances sans identité, quatre exports anonymisés, capture horodatée des KPI | Un collaborateur ne voit que ses notifications ; le journal d'audit renvoie « Accès refusé » hors administrateur ; les 13 KPI sont calculés sur les données enregistrées et leur formule est écrite dans `backend/README.md` ; les besoins, les tendances et les exports RH ne contiennent aucun nom, e-mail ni identifiant ; l'export d'audit remplace les comptes par leur rôle |
+| B-07 | Frontend raccordé au serveur : session, données et règles décidées par l'API | `frontend/src/app/core/server/*` (`server.contract.ts`, `http-server.api.ts`, `server-session.service.ts`, `server-data.service.ts`, `server-token.store.ts`, `server.mappers.ts`), `frontend/src/app/core/api/api.provider.ts`, `frontend/src/app/core/auth/auth.service.ts`, `frontend/src/app/core/data/data.service.ts`, `frontend/src/environments/environment.server.ts`, `frontend/angular.json` | `core/server/server.mappers.spec.ts`, `server-token.store.spec.ts`, `http-server.api.spec.ts` (rotation, message français contextualisé, arrêt sans session), `server-session.service.spec.ts` (restauration par le jeton d'accès, renouvellement, abandon), `server-data.service.spec.ts` (surfaces par rôle), `core/data/data.service.spec.ts` (garde d'évaluation serveur), `features/evaluation/evaluation-workspace.spec.ts` | La build `npm run build:server` sert une application qui n'interroge que l'API : connexion par adresse et mot de passe, message d'erreur français du serveur, curriculum et méthodes d'évaluation servis par le serveur, indicateurs RH calculés sans nom de collaborateur, journal d'audit réservé à l'administrateur, session restaurée après rechargement, déconnexion avec révocation du jeton de rafraîchissement |
 
 ## Règles de correction
 
@@ -112,9 +114,11 @@ ligne correspondante :
     score sur 100, le seuil et la boucle échec → remédiation / réussite →
     certificat doivent rester identiques des deux côtés : le serveur est
     l'autorité, le frontend conserve son adaptateur de démonstration hors
-    ligne. Écart connu, à aligner au raccordement (B7) : côté serveur, un
-    écart « Partiellement résolu » ou « Toujours ouvert » ne redescend jamais au
-    statut « Reconnu » lorsqu'une nouvelle demande est ouverte ;
+    ligne. La règle de non-régression d'un écart déjà repris est appliquée des
+    deux côtés : côté serveur dans `backend/app/services/training.py`, côté
+    frontend dans `core/data/gap.service.ts` (`STATUTS_DEJA_REPRIS`) et
+    `core/data/gap.service.spec.ts` — un écart « En formation », « Partiellement
+    résolu » ou « Toujours ouvert » ne redescend jamais au statut « Reconnu » ;
 11. **notification, journal d'audit, agrégat RH ou KPI** : côté serveur
     `backend/app/services/notifications.py`, `backend/app/services/audit.py`,
     `backend/app/services/pilotage.py`, `backend/app/core/metrics.py` et
@@ -126,7 +130,17 @@ ligne correspondante :
     d'audit est anonymisé (comptes remplacés par leur rôle). Les 13 KPI sont
     **calculés** côté serveur : aucune valeur de démonstration ne doit être
     recopiée, et la formule de chaque KPI est documentée dans
-    `backend/README.md`.
+    `backend/README.md` ;
+12. **raccordement du frontend au serveur** : côté serveur
+    `backend/app/api/v1/*` et `backend/app/schemas/*` (contrats exposés) ;
+    côté frontend `core/server/*`, `core/api/api.provider.ts`,
+    `core/auth/auth.service.ts`, `core/data/data.service.ts` et
+    `src/environments/environment.server.ts`. Le mode serveur est une cible de
+    build explicite : la pile serveur n'existe que dans cette cible, la
+    démonstration hors ligne reste la référence par défaut. Le serveur reste
+    l'autorité (score, seuil, certification, consentement, propriété,
+    agrégats) : l'interface ne recalcule rien, elle n'affiche que ce que le
+    serveur lui renvoie.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.
@@ -163,6 +177,19 @@ Puis le smoke navigateur décrit dans
 - les gardes RH et administrateur ;
 - le tiroir mobile à 390 px ;
 - l'absence d'exception JavaScript pendant le parcours.
+
+La cible serveur se valide de la même façon, contre l'API réelle :
+
+```powershell
+cd frontend
+npm run build:server
+```
+
+La build serveur est servie sur `http://localhost:4200` (origine autorisée par le
+CORS du backend) et contrôlée par une recette navigateur : connexion par
+adresse et mot de passe, curriculum et méthodes d'évaluation servis par le
+serveur, indicateurs RH calculés et non nominatifs, garde du journal d'audit,
+session restaurée après rechargement et déconnexion avec révocation du jeton.
 
 Les budgets de production restent 14 kB d'avertissement et 20 kB d'erreur par
 style de composant. La construction de la version livrable doit donc être

@@ -472,7 +472,7 @@ export class InteractiveWorkspace extends WorkspaceBase {
    * Le deck n’est terminé que si l’agent valide la trace : réponses, maîtrise
    * réelle et synthèse écrite de ce qui a été compris.
    */
-  finish(deckId: string): void {
+  async finish(deckId: string): Promise<void> {
     const deck = this.deck();
     if (!deck) {
       return;
@@ -499,7 +499,7 @@ export class InteractiveWorkspace extends WorkspaceBase {
       expectedMinutes: deck.estimatedMinutes,
     };
 
-    const verification = this.verifyStep({
+    const verification = await this.verifyStep({
       unitId: deckId,
       unitTitle: deck.title,
       format: 'INTERACTIVE',
@@ -507,7 +507,7 @@ export class InteractiveWorkspace extends WorkspaceBase {
       evidence,
     });
 
-    this.completeValidated(deckId, deck.estimatedMinutes, verification);
+    await this.completeValidated(deckId, deck.estimatedMinutes, verification);
   }
 
   deckSet(): DrillSet | undefined {

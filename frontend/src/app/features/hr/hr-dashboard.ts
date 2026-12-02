@@ -31,35 +31,35 @@ import { KpiCard } from '../../shared/ui/kpi-card';
       <div class="wa-grid wa-grid--kpi">
         <wa-kpi-card
           label="Boucles terminées"
-          [value]="kpi('LOOP_COMPLETION').current"
+          [value]="kpiValue('LOOP_COMPLETION')"
           unit=" %"
           icon="loop"
           tone="blue"
-          [hint]="'Cible ' + kpi('LOOP_COMPLETION').target + ' % · boucles complètes / commencées'"
+          [hint]="kpiHint('LOOP_COMPLETION', 'boucles complètes / commencées')"
         />
         <wa-kpi-card
           label="Réduction des écarts"
-          [value]="kpi('GAP_REDUCTION').current"
+          [value]="kpiValue('GAP_REDUCTION')"
           unit=" %"
           icon="trending_down"
           tone="green"
-          [hint]="'Cible ' + kpi('GAP_REDUCTION').target + ' % · écart initial vers écart final'"
+          [hint]="kpiHint('GAP_REDUCTION', 'écart initial vers écart final')"
         />
         <wa-kpi-card
           label="Réussite aux évaluations"
-          [value]="kpi('EVAL_SUCCESS').current"
+          [value]="kpiValue('EVAL_SUCCESS')"
           unit=" %"
           icon="grading"
           tone="violet"
-          [hint]="'Cible ' + kpi('EVAL_SUCCESS').target + ' % · évaluations réussies / réalisées'"
+          [hint]="kpiHint('EVAL_SUCCESS', 'évaluations réussies / réalisées')"
         />
         <wa-kpi-card
           label="Complétion des formations"
-          [value]="kpi('COMPLETION_RATE').current"
+          [value]="kpiValue('COMPLETION_RATE')"
           unit=" %"
           icon="school"
           tone="amber"
-          [hint]="'Cible ' + kpi('COMPLETION_RATE').target + ' % · formations terminées / approuvées'"
+          [hint]="kpiHint('COMPLETION_RATE', 'formations terminées / approuvées')"
         />
       </div>
 
@@ -118,7 +118,7 @@ import { KpiCard } from '../../shared/ui/kpi-card';
             <h2>Les 13 KPI du CDC</h2>
             <p class="panel__sub">Valeurs agrégées, définitions conservées, cibles explicites.</p>
             <div class="kpi-table">
-              @for (item of kpis; track item.code) {
+              @for (item of kpis(); track item.code) {
                 <div class="kpi-row">
                   <div class="kpi-row__main">
                     <strong>{{ item.label }}</strong>
@@ -359,7 +359,7 @@ export class HrDashboard {
   readonly formatLabels = FORMAT_LABELS;
 
   readonly topNeeds = computed(() =>
-    [...this.needs]
+    [...this.needs()]
       .sort((a, b) => b.averageGap * b.employeesConcerned - a.averageGap * a.employeesConcerned)
       .slice(0, 3),
   );
@@ -406,8 +406,29 @@ export class HrDashboard {
     });
   });
 
-  kpi(code: string): Kpi {
-    return this.data.kpiByCode()[code] ?? this.kpis[0];
+  /**
+   * Indicateur demandé, s'il est déjà calculé par le serveur.
+   *
+   * En mode serveur, les indicateurs arrivent après le premier rendu : aucun
+   * indicateur ne doit être inventé pour combler ce délai.
+   */
+  kpi(code: string): Kpi | undefined {
+    return this.data.kpiByCode()[code];
+  }
+
+  /** Valeur affichée : un tiret tant que le serveur n'a pas répondu. */
+  kpiValue(code: string): string | number {
+    const indicateur = this.kpi(code);
+    return indicateur ? indicateur.current : '—';
+  }
+
+  /** Précision affichée sous l'indicateur. */
+  kpiHint(code: string, precision: string): string {
+    const indicateur = this.kpi(code);
+    if (!indicateur) {
+      return 'Indicateur en cours de calcul par le serveur.';
+    }
+    return `Cible ${indicateur.target} % · ${precision}`;
   }
 
   isOnTarget(kpi: Kpi): boolean {

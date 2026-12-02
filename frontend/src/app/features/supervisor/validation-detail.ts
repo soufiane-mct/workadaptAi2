@@ -586,14 +586,14 @@ export class ValidationDetail {
     );
   }
 
-  approve(): void {
-    this.data.approveTraining(this.requestId(), this.note().trim());
+  async approve(): Promise<void> {
+    await this.data.approveTraining(this.requestId(), this.note().trim());
     this.message.set('Parcours approuvé. L’employé peut démarrer ; la collecte continue.');
     this.messageOk.set(true);
     void this.router.navigate(['/app/validations']);
   }
 
-  modify(): void {
+  async modify(): Promise<void> {
     if (this.removed().length === 0 && !this.adjustedHours()) {
       this.message.set('Sélectionnez au moins une unité à retirer ou ajustez la durée.');
       this.messageOk.set(false);
@@ -604,7 +604,7 @@ export class ValidationDetail {
       this.messageOk.set(false);
       return;
     }
-    this.data.modifyTraining({
+    await this.data.modifyTraining({
       requestId: this.requestId(),
       note: this.note().trim(),
       removedUnitIds: this.removed(),
@@ -617,13 +617,13 @@ export class ValidationDetail {
     void this.router.navigate(['/app/validations']);
   }
 
-  reject(): void {
+  async reject(): Promise<void> {
     if (this.reason().trim().length < 10) {
       this.message.set('Un motif de rejet explicite est obligatoire (10 caractères minimum).');
       this.messageOk.set(false);
       return;
     }
-    this.data.rejectTraining(this.requestId(), this.reason().trim());
+    await this.data.rejectTraining(this.requestId(), this.reason().trim());
     this.message.set('Parcours rejeté avec motif horodaté. L’écart a été rouvert.');
     this.messageOk.set(true);
     void this.router.navigate(['/app/validations']);

@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     CollectionEvent,
+    Consent,
     DataSource,
     EmployeeProfile,
     Evidence,
@@ -209,6 +210,29 @@ def demandes_a_valider(session: Session) -> list[TrainingRequest]:
             .order_by(TrainingRequest.requested_at)
         ).all()
     )
+
+
+def demandes_de_l_equipe(session: Session) -> list[TrainingRequest]:
+    """Toutes les demandes de formation, pour le suivi d'équipe du superviseur."""
+    return list(
+        session.scalars(select(TrainingRequest).order_by(TrainingRequest.requested_at.desc())).all()
+    )
+
+
+def demandes_partagees(session: Session) -> list[TrainingRequest]:
+    """Demandes visibles par le superviseur, consentement de partage respecté.
+
+    Le retrait du consentement suspend les projections nominatives vers
+    l'encadrement. La file de validation, elle, reste complète : le
+    superviseur doit pouvoir statuer sur la demande qu'il a reçue.
+    """
+    partages = {
+        consentement.employee_id
+        for consentement in session.scalars(
+            select(Consent).where(Consent.share_with_supervisor.is_(True))
+        ).all()
+    }
+    return [demande for demande in demandes_de_l_equipe(session) if demande.employee_id in partages]
 
 
 def preuves_de_unite(session: Session, request_id: uuid.UUID, unit_id: str) -> list[StepEvidence]:

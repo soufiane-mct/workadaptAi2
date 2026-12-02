@@ -2,9 +2,12 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Role, ROLE_DESCRIPTIONS, ROLE_LABELS } from '../../core/models';
 import { AuthService } from '../../core/auth/auth.service';
+import { apiErrorMessage } from '../../core/api/api.contract';
 import { DEMO_ACCOUNTS } from '../../core/data/mock-data';
 
 const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'];
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 @Component({
   selector: 'wa-login',
@@ -27,14 +30,66 @@ export class Login {
   );
   readonly registeredAccounts = this.auth.registeredAccounts;
 
+  /** Vrai quand la connexion passe par le serveur. */
+  readonly serverMode = this.auth.serverMode;
+
+  readonly email = signal('');
+  readonly password = signal('');
+  readonly error = signal('');
+  readonly busy = signal(false);
+
   select(role: Role): void {
     this.selected.set(role);
   }
 
-  submit(event: Event): void {
+  setEmail(value: string): void {
+    this.email.set(value);
+    this.error.set('');
+  }
+
+  setPassword(value: string): void {
+    this.password.set(value);
+    this.error.set('');
+  }
+
+  /**
+   * Ouvre la session.
+   *
+   * En démonstration, un rôle suffit : aucun secret n'est demandé. En mode
+   * serveur, l'adresse et le mot de passe sont vérifiés par l'API, et
+   * l'erreur affichée est celle du service, jamais un statut technique.
+   */
+  async submit(event: Event): Promise<void> {
     event.preventDefault();
+    if (this.serverMode) {
+      await this.submitServer();
+      return;
+    }
     this.auth.login(this.selected());
     this.navigate();
+  }
+
+  private async submitServer(): Promise<void> {
+    const email = this.email().trim();
+    if (!EMAIL_PATTERN.test(email)) {
+      this.error.set('Renseignez votre adresse professionnelle.');
+      return;
+    }
+    if (!this.password()) {
+      this.error.set('Renseignez votre mot de passe.');
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await this.auth.loginWithPassword(email, this.password());
+      this.password.set('');
+      this.navigate();
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   openRegisteredAccount(id: string): void {

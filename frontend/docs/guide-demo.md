@@ -72,8 +72,8 @@ bloquent jamais la navigation.
    d'analyse) et sur la validation de l'onboarding.
 
 Ces écrans ne connaissent que le port `WorkAdaptApi`. En mode démonstration,
-l'adaptateur local répond dans le navigateur ; passer `apiMode` à `server`
-brancherait un serveur sans modifier l'interface.
+l'adaptateur local répond dans le navigateur ; la cible de build `server`
+(`npm run build:server`) branche l'API réelle sans modifier l'interface.
 
 ---
 

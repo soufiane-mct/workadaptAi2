@@ -75,7 +75,7 @@ const NOTE_CASES: NoteCase[] = [
   template: '<p>{{ activeUnit()?.id }}</p>',
 })
 class TestTrainingWorkspace extends WorkspaceBase {
-  complete(unitId: string, verification: StepVerification): boolean {
+  complete(unitId: string, verification: StepVerification): Promise<boolean> {
     return this.completeValidated(unitId, 30, verification);
   }
 }
@@ -133,7 +133,7 @@ describe('Espaces de formation — relecture et progression', () => {
     });
   }
 
-  it('sélectionne automatiquement la prochaine unité disponible après validation', () => {
+  it('sélectionne automatiquement la prochaine unité disponible après validation', async () => {
     const data = TestBed.inject(DataService);
     const { request, program } = startedRequest('MULTIMEDIA');
     const progress = data.progressFor(request.id)!;
@@ -147,7 +147,7 @@ describe('Espaces de formation — relecture et progression', () => {
     fixture.componentRef.setInput('editable', true);
     fixture.detectChanges();
 
-    const verification = data.verifyTrainingStep({
+    const verification = await data.verifyTrainingStep({
       requestId: request.id,
       unitId: current.unitId,
       unitTitle: (program as MultimediaProgram).episodes[0].title,
@@ -177,7 +177,7 @@ describe('Espaces de formation — relecture et progression', () => {
     });
     expect(verification.verdict).toBe('VALIDE');
 
-    expect(fixture.componentInstance.complete(current.unitId, verification)).toBe(true);
+    expect(await fixture.componentInstance.complete(current.unitId, verification)).toBe(true);
     expect(fixture.componentInstance.selectedUnitId()).toBe(next.unitId);
     expect(fixture.componentInstance.activeUnit()?.id).toBe(next.unitId);
     expect(data.progressFor(request.id)!.units[1].status).toBe('AVAILABLE');

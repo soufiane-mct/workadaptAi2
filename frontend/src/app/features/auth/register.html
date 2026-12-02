@@ -28,17 +28,28 @@
       </li>
     </ul>
     <p class="intro__note">
-      Démonstration locale : aucun mot de passe n’est demandé, aucun serveur n’est connecté.
+      @if (serverMode) {
+        Vos données sont conservées par le serveur WorkAdapt.
+      } @else {
+        Démonstration locale : aucun mot de passe n’est demandé, aucun serveur n’est connecté.
+      }
     </p>
   </section>
 
   <section class="auth__panel">
     <header class="panel__head">
       <h2>Créer un compte</h2>
-      <p>
-        Le compte reste sur cet appareil. Le rôle choisi ouvre immédiatement son espace de
-        démonstration ; l’étape suivante complète le profil professionnel.
-      </p>
+      @if (serverMode) {
+        <p>
+          Le compte est créé par le serveur WorkAdapt. L’étape suivante complète le profil
+          professionnel et les consentements.
+        </p>
+      } @else {
+        <p>
+          Le compte reste sur cet appareil. Le rôle choisi ouvre immédiatement son espace de
+          démonstration ; l’étape suivante complète le profil professionnel.
+        </p>
+      }
     </header>
 
     <form (submit)="submit($event)" novalidate>
@@ -119,6 +130,27 @@
             <small id="reg-jobTitle-error" class="field-error">{{ errorFor('jobTitle') }}</small>
           }
         </label>
+
+        @if (serverMode) {
+          <label class="wa-field register-grid__wide">
+            <span class="wa-field__label">Mot de passe *</span>
+            <input
+              id="reg-password"
+              class="wa-input"
+              type="password"
+              autocomplete="new-password"
+              [value]="password()"
+              (input)="password.set($any($event.target).value)"
+              [attr.aria-invalid]="errorFor('password') ? 'true' : null"
+              [attr.aria-describedby]="errorFor('password') ? 'reg-password-error' : null"
+            />
+            @if (errorFor('password')) {
+              <small id="reg-password-error" class="field-error">{{ errorFor('password') }}</small>
+            } @else {
+              <small class="field-hint">Au moins 10 caractères, dont une lettre et un chiffre.</small>
+            }
+          </label>
+        }
       </div>
 
       <fieldset class="role-field">
@@ -179,11 +211,19 @@
         </details>
       </div>
 
-      <p class="demo-note">
-        <span class="material-symbols-outlined">info</span>
-        Mode démonstration : le rôle choisi est enregistré localement, sans validation serveur.
-        Aucun mot de passe n’est demandé ni conservé.
-      </p>
+      @if (serverMode) {
+        <p class="demo-note">
+          <span class="material-symbols-outlined">info</span>
+          Le rôle demandé est enregistré par le serveur et journalisé. Un administrateur peut le
+          revalider ; l’espace ouvert reste celui du rôle accordé.
+        </p>
+      } @else {
+        <p class="demo-note">
+          <span class="material-symbols-outlined">info</span>
+          Mode démonstration : le rôle choisi est enregistré localement, sans validation serveur.
+          Aucun mot de passe n’est demandé ni conservé.
+        </p>
+      }
 
       @if (serverError()) {
         <p class="server-error" role="alert">{{ serverError() }}</p>

@@ -159,20 +159,22 @@ import { DataService } from '../../core/data/data.service';
         <div style="display: flex; flex-direction: column; gap: 18px">
           <section class="panel">
             <h2>Paramètres</h2>
-            <div class="setting">
-              <div>
-                <strong>Mode démonstration</strong>
-                <p class="wa-small wa-muted">
-                  Compression du temps (facteur ×20) pour dérouler la boucle complète. Les
-                  conditions de fin restent réelles : la durée des unités est créditée. Hors
-                  ce mode, le contrôle de cohérence temporelle des preuves s’applique.
-                </p>
+            @if (!serverMode) {
+              <div class="setting">
+                <div>
+                  <strong>Mode démonstration</strong>
+                  <p class="wa-small wa-muted">
+                    Compression du temps (facteur ×20) pour dérouler la boucle complète. Les
+                    conditions de fin restent réelles : la durée des unités est créditée. Hors
+                    ce mode, le contrôle de cohérence temporelle des preuves s’applique.
+                  </p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" [checked]="demoMode()" (change)="toggleDemo($any($event.target).checked)" />
+                  <span></span>
+                </label>
               </div>
-              <label class="switch">
-                <input type="checkbox" [checked]="demoMode()" (change)="toggleDemo($any($event.target).checked)" />
-                <span></span>
-              </label>
-            </div>
+            }
             <div class="setting">
               <div>
                 <strong>Collecte permanente</strong>
@@ -193,20 +195,22 @@ import { DataService } from '../../core/data/data.service';
               </div>
               <span class="wa-chip wa-chip--warning">Humaine uniquement</span>
             </div>
-            <div class="setting">
-              <div>
-                <strong>Données de démonstration</strong>
-                <p class="wa-small wa-muted">
-                  Rétablit le jeu initial de cette démonstration dans le navigateur. Les comptes,
-                  la session et les accès restent disponibles ; toutes les données de travail sont
-                  remplacées.
-                </p>
+            @if (!serverMode) {
+              <div class="setting">
+                <div>
+                  <strong>Données de démonstration</strong>
+                  <p class="wa-small wa-muted">
+                    Rétablit le jeu initial de cette démonstration dans le navigateur. Les comptes,
+                    la session et les accès restent disponibles ; toutes les données de travail sont
+                    remplacées.
+                  </p>
+                </div>
+                <button class="btn btn--danger" type="button" (click)="resetDemo()">
+                  <span class="material-symbols-outlined">restart_alt</span>
+                  Rétablir les données
+                </button>
               </div>
-              <button class="btn btn--danger" type="button" (click)="resetDemo()">
-                <span class="material-symbols-outlined">restart_alt</span>
-                Rétablir les données
-              </button>
-            </div>
+            }
             <div class="setting">
               <div>
                 <strong>Certification</strong>
@@ -427,10 +431,13 @@ export class AdminPage {
   readonly accounts = this.data.accounts;
   readonly sources = this.data.dataSources;
   readonly agents = computed(() => this.data.agents);
-  readonly kpis = computed(() => this.data.kpis);
+  readonly kpis = computed(() => this.data.kpis());
   readonly roleLabels = ROLE_LABELS;
   readonly demoMode = this.data.demoMode;
   readonly audit = this.data.auditEntries;
+
+  /** Vrai quand le serveur est l'autorité des données. */
+  readonly serverMode = this.data.serverMode;
 
   readonly message = signal('');
 

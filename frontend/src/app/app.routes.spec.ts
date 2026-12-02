@@ -59,8 +59,15 @@ describe('Matrice des routes par rôle', () => {
     return route!;
   }
 
-  function redirectTo(result: unknown): string {
-    return result === true ? 'AUTORISÉ' : router.serializeUrl(result as UrlTree);
+  /**
+   * Sérialise une redirection pour la comparer sans dépendre du type concret.
+   *
+   * Les gardes peuvent être asynchrones : en mode serveur, la session est
+   * restaurée avant la décision.
+   */
+  async function redirectTo(result: unknown): Promise<string> {
+    const attendu = await result;
+    return attendu === true ? 'AUTORISÉ' : router.serializeUrl(attendu as UrlTree);
   }
 
   it('protège chaque écran personnel avec le rôle EMPLOYEE', () => {
@@ -72,7 +79,7 @@ describe('Matrice des routes par rôle', () => {
     }
   });
 
-  it('applique exactement les rôles autorisés pour chaque route protégée', () => {
+  it('applique exactement les rôles autorisés pour chaque route protégée', async () => {
     for (const entry of PROTECTED_ROUTES) {
       const route = childRoute(entry.path);
       const guard = route.canActivate?.[0] as CanActivateFn | undefined;
@@ -85,9 +92,9 @@ describe('Matrice des routes par rôle', () => {
         );
 
         if (entry.roles.includes(role)) {
-          expect(redirectTo(result), `${role} doit accéder à ${entry.path}`).toBe('AUTORISÉ');
+          expect(await redirectTo(result), `${role} doit accéder à ${entry.path}`).toBe('AUTORISÉ');
         } else {
-          expect(redirectTo(result), `${role} ne doit pas accéder à ${entry.path}`).toBe(
+          expect(await redirectTo(result), `${role} ne doit pas accéder à ${entry.path}`).toBe(
             '/app/acces-refuse',
           );
         }
@@ -95,12 +102,12 @@ describe('Matrice des routes par rôle', () => {
     }
   });
 
-  it('réserve le journal d’audit et l’annuaire à l’administrateur', () => {
+  it('réserve le journal d’audit et l’annuaire à l’administrateur', async () => {
     for (const path of ['rh/audit', 'rh/utilisateurs']) {
       const guard = childRoute(path).canActivate?.[0] as CanActivateFn;
       auth.login('RH');
       expect(
-        redirectTo(
+        await redirectTo(
           TestBed.runInInjectionContext(() =>
             guard({} as ActivatedRouteSnapshot, { url: `/app/${path}` } as never),
           ),
@@ -109,7 +116,7 @@ describe('Matrice des routes par rôle', () => {
 
       auth.login('ADMIN');
       expect(
-        redirectTo(
+        await redirectTo(
           TestBed.runInInjectionContext(() =>
             guard({} as ActivatedRouteSnapshot, { url: `/app/${path}` } as never),
           ),
@@ -118,13 +125,13 @@ describe('Matrice des routes par rôle', () => {
     }
   });
 
-  it('réserve l’approbation des parcours au gestionnaire', () => {
+  it('réserve l’approbation des parcours au gestionnaire', async () => {
     const guard = childRoute('validations').canActivate?.[0] as CanActivateFn;
 
     for (const role of ['EMPLOYEE', 'RH', 'ADMIN'] as Role[]) {
       auth.login(role);
       expect(
-        redirectTo(
+        await redirectTo(
           TestBed.runInInjectionContext(() =>
             guard({} as ActivatedRouteSnapshot, { url: '/app/validations' } as never),
           ),
@@ -133,7 +140,7 @@ describe('Matrice des routes par rôle', () => {
     }
   });
 
-  it('expose la connexion et l’inscription aux visiteurs', () => {
+  it('expose la connexion et l’inscription aux visiteurs', async () => {
     for (const path of ['connexion', 'inscription']) {
       const route = routes.find((candidate) => candidate.path === path);
       expect(route, `La route ${path} doit exister`).toBeDefined();
@@ -141,7 +148,7 @@ describe('Matrice des routes par rôle', () => {
 
       const guard = route!.canActivate![0] as CanActivateFn;
       expect(
-        redirectTo(
+        await redirectTo(
           TestBed.runInInjectionContext(() =>
             guard({} as ActivatedRouteSnapshot, { url: `/${path}` } as never),
           ),
@@ -150,14 +157,14 @@ describe('Matrice des routes par rôle', () => {
     }
   });
 
-  it('renvoie un utilisateur connecté vers son espace depuis les pages publiques', () => {
+  it('renvoie un utilisateur connecté vers son espace depuis les pages publiques', async () => {
     auth.login('EMPLOYEE');
 
     for (const path of ['connexion', 'inscription']) {
       const guard = routes.find((candidate) => candidate.path === path)!
         .canActivate![0] as CanActivateFn;
       expect(
-        redirectTo(
+        await redirectTo(
           TestBed.runInInjectionContext(() =>
             guard({} as ActivatedRouteSnapshot, { url: `/${path}` } as never),
           ),

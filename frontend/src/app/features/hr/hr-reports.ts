@@ -296,13 +296,17 @@ export class HrReportsPage {
   readonly message = signal('');
   readonly messageOk = signal(true);
 
-  readonly exportsList = signal<ReportExport[]>([...this.data.reports]);
+  readonly generatedExports = signal<ReportExport[]>([]);
+  readonly exportsList = computed<ReportExport[]>(() => [
+    ...this.generatedExports(),
+    ...this.data.reports(),
+  ]);
   readonly previewData = signal<ReportExport | undefined>(undefined);
   readonly previewText = signal('');
 
   readonly scopes = computed(() => [
     'Organisation',
-    ...new Set(this.data.needs.map((need) => need.department)),
+    ...new Set(this.data.needs().map((need) => need.department)),
   ]);
 
   readonly totalRecords = computed(() =>
@@ -312,13 +316,13 @@ export class HrReportsPage {
   readonly estimatedRecords = computed(() => {
     switch (this.kind()) {
       case 'NEEDS':
-        return this.data.needs.length;
+        return this.data.needs().length;
       case 'CERTIFICATIONS':
         return new Set(this.data.issuedCertificates().map((cert) => cert.skillLabel)).size;
       case 'AUDIT':
         return this.data.auditEntries().length;
       default:
-        return this.data.kpis.length;
+        return this.data.kpis().length;
     }
   });
 
@@ -330,7 +334,14 @@ export class HrReportsPage {
     return this.exportsList().filter((item) => item.format === type).length;
   }
 
-  generate(): void {
+  /**
+   * Produit un export.
+   *
+   * En mode serveur, le fichier est réellement généré par l'API, avec les
+   * comptes remplacés par leur rôle ; en démonstration, l'export reste
+   * simulé et le message le dit.
+   */
+  async generate(): Promise<void> {
     const item: ExportResult = {
       type: this.format(),
       title: this.kindLabel(),
@@ -348,7 +359,20 @@ export class HrReportsPage {
       generatedAt: item.generatedAt,
       records: item.records,
     };
-    this.exportsList.update((list) => [exportItem, ...list]);
+
+    if (this.data.serverMode) {
+      const contenu = await this.data.generateExport(this.kind());
+      this.generatedExports.update((list) => [exportItem, ...list]);
+      this.previewData.set(exportItem);
+      this.previewText.set(contenu ?? '');
+      this.message.set(
+        `Export « ${item.title} » généré par le serveur : ${item.records} lignes, anonymisées.`,
+      );
+      this.messageOk.set(true);
+      return;
+    }
+
+    this.generatedExports.update((list) => [exportItem, ...list]);
     this.message.set(
       `Export simulé généré : ${item.title} (${item.type}, ${item.records} lignes, ${item.scope}). ` +
         'Aucun fichier réel n’a été téléchargé — un service serveur produira le document final.',
@@ -384,13 +408,13 @@ export class HrReportsPage {
 
   private buildPreview(item: ReportExport): string {
     const header = 'indicateur;valeur;cible;perimetre;statut';
-    if (this.data.kpis.length === 0) {
+    if (this.data.kpis().length === 0) {
       return header;
     }
     if (item.title.includes('besoins') || item.title.includes('Besoins')) {
       return [
         'competence;departement;personnes_concernees;ecart_moyen;priorite',
-        ...this.data.needs.map(
+        ...this.data.needs().map(
           (need) =>
             `${need.skill};${need.department};${need.employeesConcerned};${need.averageGap};${need.priority}`,
         ),
@@ -423,7 +447,7 @@ export class HrReportsPage {
     }
     return [
       header,
-      ...this.data.kpis.map(
+      ...this.data.kpis().map(
         (kpi) =>
           `${kpi.code};${kpi.current};${kpi.target};${item.scope};${
             kpi.direction === 'UP'

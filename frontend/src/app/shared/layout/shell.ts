@@ -47,6 +47,13 @@ export class Shell implements OnInit, OnDestroy {
   private readonly breakpoint = inject(BreakpointObserver);
 
   ngOnInit(): void {
+    if (this.data.serverMode) {
+      // En mode serveur, l'espace du rôle est chargé depuis l'API : le fil
+      // de collecte est alimenté par le collecteur local, pas par le
+      // navigateur.
+      void this.data.loadServerData();
+      return;
+    }
     // La collecte est permanente (CDC) : elle tourne dès que l'application
     // est ouverte, sans dépendre d'un clic sur un bouton.
     this.data.collectionService.startAutoCollection();
@@ -60,6 +67,9 @@ export class Shell implements OnInit, OnDestroy {
   }
 
   readonly user = this.auth.user;
+
+  /** Vrai quand le serveur est l'autorité des données affichées. */
+  readonly serverMode = this.data.serverMode;
   readonly roleLabel = computed(() => {
     const role = this.auth.role();
     return role ? ROLE_LABELS[role] : '';
@@ -252,12 +262,12 @@ export class Shell implements OnInit, OnDestroy {
     });
   }
 
-  logout(): void {
-    this.auth.logout();
-    void this.router.navigate(['/login']);
+  async logout(): Promise<void> {
+    await this.auth.logout();
+    void this.router.navigate(['/connexion']);
   }
 
-  markAllRead(): void {
-    this.data.markAllNotificationsRead();
+  async markAllRead(): Promise<void> {
+    await this.data.markAllNotificationsRead();
   }
 }

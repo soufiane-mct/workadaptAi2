@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import employee_id_de, get_current_user, require_role
 from app.core.db import get_db
 from app.models import (
+    EmployeeProfile,
     Program,
     Skill,
     SkillGap,
@@ -22,7 +23,7 @@ from app.models import (
     TrainingRequest,
     User,
 )
-from app.models.enums import Role
+from app.models.enums import Domain, Role
 from app.schemas.training import (
     CapstoneIn,
     ProgramOut,
@@ -51,6 +52,20 @@ router = APIRouter(prefix="/formations", tags=["formation"])
 _manager = require_role(Role.MANAGER)
 
 
+def _employe(session: Session, employee_id: str) -> tuple[str, Domain]:
+    """Nom et domaine métier du collaborateur propriétaire d'une demande."""
+    profil = session.scalar(
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == employee_id)
+    )
+    if profil is not None:
+        nom = f"{profil.first_name} {profil.last_name}".strip()
+        return nom or employee_id, profil.domain or Domain.DEV
+    compte = session.scalar(select(User).where(User.employee_id == employee_id))
+    if compte is not None:
+        return compte.full_name or employee_id, Domain.DEV
+    return employee_id, Domain.DEV
+
+
 def _vers_schema(
     session: Session, request: TrainingRequest, progress: TrainingProgress | None = None
 ) -> TrainingRequestOut:
@@ -58,13 +73,21 @@ def _vers_schema(
     gap = session.get(SkillGap, request.gap_id)
     skill = session.get(Skill, gap.skill_id) if gap is not None else None
     program = session.scalar(select(Program).where(Program.request_id == request.id))
+    employee_name, domain = _employe(session, request.employee_id)
+    skill_code = skill.code if skill is not None else ""
     return TrainingRequestOut(
         id=request.id,
         employee_id=request.employee_id,
+        employee_name=employee_name,
         gap_id=request.gap_id,
-        skill_code=skill.code if skill is not None else "",
+        skill_code=skill_code,
         skill_label=skill.label if skill is not None else "",
+        subject=training.SUBJETS.get(skill_code, ""),
+        objective=request.justification or "",
+        domain=domain,
         format=request.format,
+        level_from=gap.current_level if gap is not None else 0,
+        level_to=gap.target_level if gap is not None else 0,
         status=request.status,
         justification=request.justification,
         estimated_hours=request.estimated_hours,
@@ -181,6 +204,21 @@ def lister_a_valider(
     """Demandes en attente de décision : réservé au superviseur."""
     del current_user
     return [_vers_schema(session, request) for request in training.demandes_a_valider(session)]
+
+
+@router.get("/equipe", response_model=list[TrainingRequestOut])
+def lister_equipe(
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_manager),
+) -> list[TrainingRequestOut]:
+    """Demandes de l'équipe, pour le suivi.
+
+    Réservé au superviseur : la garde est appliquée côté serveur. Les
+    collaborateurs qui n'ont pas consenti au partage ne figurent pas dans
+    cette projection ; la file de validation, elle, reste complète.
+    """
+    del current_user
+    return [_vers_schema(session, request) for request in training.demandes_partagees(session)]
 
 
 @router.get("/demandes/{request_id}", response_model=TrainingRequestOut)

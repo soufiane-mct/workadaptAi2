@@ -84,20 +84,20 @@ export class TrainingWorkspace {
     () => this.progress()?.units.filter((unit) => unit.status === 'DONE').length ?? 0,
   );
 
-  start(): void {
-    this.data.startTraining(this.requestId());
+  async start(): Promise<void> {
+    await this.data.startTraining(this.requestId());
   }
 
-  submitCapstone(): void {
-    const result = this.data.submitCapstone(this.requestId(), this.capstoneProof());
+  async submitCapstone(): Promise<void> {
+    const result = await this.data.submitCapstone(this.requestId(), this.capstoneProof());
     this.feedback.set(result.message);
     if (result.ok) {
       this.capstoneProof.set('');
     }
   }
 
-  complete(): void {
-    const result = this.data.completeTraining(this.requestId());
+  async complete(): Promise<void> {
+    const result = await this.data.completeTraining(this.requestId());
     this.feedback.set(result.message);
   }
 

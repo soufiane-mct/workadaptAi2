@@ -94,7 +94,15 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
         </div>
       </header>
 
-      @if (!guard().allowed) {
+      @if (loading()) {
+        <section class="eval-panel">
+          <h2>Chargement du parcours</h2>
+          <p class="eval-panel__sub" style="margin-bottom: 10px">
+            Les données de votre formation arrivent du serveur. L’évaluation s’affichera dès que
+            le parcours sera disponible.
+          </p>
+        </section>
+      } @else if (!guard().allowed) {
         <section class="eval-panel">
           <h2>Évaluation indisponible</h2>
           <p class="eval-panel__sub" style="margin-bottom: 10px">{{ guard().reason }}</p>
@@ -421,7 +429,12 @@ export class EvaluationWorkspace {
     return record ? this.data.evaluationDraft(record.id) : EMPTY_ANSWERS;
   });
   readonly certificate = computed(() => this.data.myCertificateFor(this.requestId()));
-  readonly guard = computed(() => this.data.evaluationService.canEvaluate(this.requestId()));
+  readonly guard = computed(() => this.data.canEvaluate(this.requestId()));
+  /**
+   * Chargement en cours : tant que le serveur n'a pas répondu, la demande
+   * n'est pas déclarée absente.
+   */
+  readonly loading = this.data.loading;
   readonly attempts = computed(() => this.data.evaluationAttempts(this.requestId()));
 
   readonly methods = EVALUATION_METHODS;
@@ -467,12 +480,12 @@ export class EvaluationWorkspace {
     return common;
   }
 
-  open(): void {
+  async open(): Promise<void> {
     const method = this.selected();
     if (!method) {
       return;
     }
-    const result = this.data.openEvaluation(this.requestId(), method);
+    const result = await this.data.openEvaluation(this.requestId(), method);
     this.feedback.set(result.message);
     if (result.ok) {
       // Nouvelle épreuve générée : on quitte le mode reprise.
@@ -493,23 +506,26 @@ export class EvaluationWorkspace {
     );
   }
 
-  start(): void {
-    this.data.startEvaluation(this.requestId());
+  async start(): Promise<void> {
+    await this.data.startEvaluation(this.requestId());
   }
 
-  submit(answers: EvaluationAnswers): void {
-    const report: EvaluationReport | undefined = this.data.submitEvaluation(this.requestId(), answers);
+  async submit(answers: EvaluationAnswers): Promise<void> {
+    const report: EvaluationReport | undefined = await this.data.submitEvaluation(
+      this.requestId(),
+      answers,
+    );
     if (!report) {
       return;
     }
     const record = this.data.myEvaluationFor(this.requestId());
     if (record) {
-      this.data.finalizeEvaluation(record.id);
+      await this.data.finalizeEvaluation(record.id);
     }
   }
 
   /** Conserve le brouillon de réponses pendant la passation. */
-  saveDraft(evaluationId: string, answers: EvaluationAnswers): void {
-    this.data.saveEvaluationDraft(evaluationId, answers);
+  async saveDraft(evaluationId: string, answers: EvaluationAnswers): Promise<void> {
+    await this.data.saveEvaluationDraft(evaluationId, answers);
   }
 }

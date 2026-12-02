@@ -272,12 +272,12 @@ export class GapDetailPage {
     return !!gap && !['EN_ATTENTE', 'EN_FORMATION', 'RESOLU'].includes(gap.status);
   }
 
-  generate(format: TrainingFormat): void {
+  async generate(format: TrainingFormat): Promise<void> {
     const gap = this.gap();
     if (!gap) {
       return;
     }
-    const request = this.data.generateTrainingForGap(gap.id, format);
+    const request = await this.data.generateTrainingForGap(gap.id, format);
     if (request) {
       void this.router.navigate(['/app/formations', request.id]);
     }

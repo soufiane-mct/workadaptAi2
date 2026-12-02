@@ -207,7 +207,7 @@ export abstract class WorkspaceBase implements OnInit, OnDestroy {
       note,
       state,
     };
-    this.data.saveTrainingNotes(this.request().id, unitId, JSON.stringify(envelope));
+    void this.data.saveTrainingNotes(this.request().id, unitId, JSON.stringify(envelope));
     if (this.activeUnit()?.id === unitId) {
       this.notes.set(note);
     }
@@ -221,7 +221,7 @@ export abstract class WorkspaceBase implements OnInit, OnDestroy {
       note,
       ...(existing?.state === undefined ? {} : { state: existing.state }),
     };
-    this.data.saveTrainingNotes(this.request().id, unitId, JSON.stringify(envelope));
+    void this.data.saveTrainingNotes(this.request().id, unitId, JSON.stringify(envelope));
   }
 
   private rawNotes(unitId: string): string {
@@ -266,14 +266,14 @@ export abstract class WorkspaceBase implements OnInit, OnDestroy {
    * Envoie la preuve de l'étape à l'agent d'analyse des preuves et
    * n'achève l'unité que si le verdict est favorable.
    */
-  protected verifyStep(input: {
+  protected async verifyStep(input: {
     unitId: string;
     unitTitle: string;
     format: TrainingFormat;
     notions: string[];
     evidence: StepEvidence;
-  }): StepVerification {
-    const verification = this.data.verifyTrainingStep({
+  }): Promise<StepVerification> {
+    const verification = await this.data.verifyTrainingStep({
       requestId: this.request().id,
       unitId: input.unitId,
       unitTitle: input.unitTitle,
@@ -290,16 +290,16 @@ export abstract class WorkspaceBase implements OnInit, OnDestroy {
    * Termine l'unité si et seulement si l'agent a validé la preuve.
    * Retourne le verdict pour que l'espace de formation affiche la décision.
    */
-  protected completeValidated(
+  protected async completeValidated(
     unitId: string,
     minutes: number | undefined,
     verification: StepVerification,
-  ): boolean {
+  ): Promise<boolean> {
     if (verification.verdict !== 'VALIDE') {
       return false;
     }
     this.trackTime();
-    const outcome = this.data.completeTrainingUnit(this.request().id, unitId, minutes);
+    const outcome = await this.data.completeTrainingUnit(this.request().id, unitId, minutes);
     if (!outcome.ok) {
       return false;
     }

@@ -1,0 +1,544 @@
+import {
+  AppNotification,
+  AuditEntry,
+  Certificate,
+  CollectionEvent,
+  CollectionRun,
+  CollectionSource,
+  DataSource,
+  Domain,
+  EvaluationDocument,
+  EvaluationRecord,
+  EvaluationReport,
+  EvaluationStatus,
+  GapLifecycle,
+  GapPriority,
+  Kpi,
+  KpiUnit,
+  OnboardingProfile,
+  PastTraining,
+  ReportExport,
+  Role,
+  SkillEstimate,
+  SkillGap,
+  SkillHistoryEntry,
+  SkillSource,
+  SkillTrendSeries,
+  TrainingFormat,
+  TrainingNeed,
+  TrainingProgress,
+  TrainingProgram,
+  TrainingRequest,
+  TrainingRequestStatus,
+  UnitProgress,
+  User,
+} from '../models';
+import {
+  ServerAuditEntry,
+  ServerCertificate,
+  ServerCollectionEvent,
+  ServerCollectionRun,
+  ServerConsent,
+  ServerDataSource,
+  ServerEvaluation,
+  ServerEvaluationRecord,
+  ServerExport,
+  ServerGap,
+  ServerKpi,
+  ServerNotification,
+  ServerProfile,
+  ServerSkill,
+  ServerSkillHistory,
+  ServerSkillTrend,
+  ServerTrainingNeed,
+  ServerTrainingProgress,
+  ServerTrainingRequest,
+  ServerUser,
+} from './server.contract';
+
+/**
+ * Conversion des charges utiles du serveur vers les types de l'interface.
+ *
+ * Le serveur parle `snake_case`, l'interface parle `camelCase`. La conversion
+ * est faite **ici**, une fois pour toutes : aucun écran ne connaît le format
+ * du transport.
+ */
+
+/** Rôles connus : une valeur inattendue retombe sur le rôle le plus prudent. */
+const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'];
+
+const SOURCES: CollectionSource[] = [
+  'CV',
+  'INTERVIEW',
+  'COLLECTOR',
+  'CONNECTED_APP',
+  'PAST_TRAINING',
+  'TRAINING_COMPLETION',
+  'TRAINING_STEP',
+  'EVALUATION_RESULT',
+  'TECH_WATCH',
+];
+
+const SKILL_SOURCES: SkillSource[] = ['OBSERVED', 'DECLARED', 'ASSESSED', 'CERTIFIED'];
+
+const GAP_STATUSES: GapLifecycle[] = [
+  'NOUVEAU',
+  'EN_ATTENTE',
+  'RECONNU',
+  'EN_FORMATION',
+  'PARTIELLEMENT_RESOLU',
+  'RESOLU',
+  'TOUJOURS_OUVERT',
+];
+
+const PRIORITIES: GapPriority[] = ['HIGH', 'MEDIUM', 'LOW'];
+
+const REQUEST_STATUSES: TrainingRequestStatus[] = [
+  'PENDING',
+  'APPROVED',
+  'REJECTED',
+  'CHANGES_REQUESTED',
+  'IN_PROGRESS',
+  'COMPLETED',
+  'CANCELLED',
+];
+
+const FORMATS: TrainingFormat[] = [
+  'MULTIMEDIA',
+  'INTERACTIVE',
+  'PRACTICAL',
+  'PROJECT',
+  'SIMULATION',
+  'AI_TUTORED',
+  'COLLABORATIVE',
+];
+
+const DOMAINS: Domain[] = [
+  'DEV',
+  'DATA_AI',
+  'ECOMMERCE',
+  'AUDIT_QUALITY',
+  'MARKETING',
+  'RH',
+  'FINANCE',
+  'DESIGN',
+  'OTHER',
+];
+
+const UNITS: KpiUnit[] = ['PERCENT', 'POINTS', 'MINUTES', 'SECONDS'];
+
+function oneOf<T>(value: unknown, values: T[], fallback: T): T {
+  return values.includes(value as T) ? (value as T) : fallback;
+}
+
+/** Initiales d'un nom complet, pour l'affichage de l'avatar. */
+export function initialsDe(nom: string): string {
+  const morceaux = nom.trim().split(/\s+/).filter(Boolean);
+  if (!morceaux.length) {
+    return '?';
+  }
+  if (morceaux.length === 1) {
+    return morceaux[0].slice(0, 2).toUpperCase();
+  }
+  return `${morceaux[0][0]}${morceaux[morceaux.length - 1][0]}`.toUpperCase();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Identité                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export function toUser(dto: ServerUser): User {
+  return {
+    id: dto.id,
+    name: dto.full_name,
+    email: dto.email,
+    role: oneOf(dto.role, ROLES, 'EMPLOYEE'),
+    jobTitle: dto.job_title ?? '',
+    department: dto.department ?? '',
+    initials: initialsDe(dto.full_name),
+    employeeId: dto.employee_id ?? undefined,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Profil                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export function toProfile(dto: ServerProfile, consent: ServerConsent): OnboardingProfile {
+  const preferences = dto.preferences ?? {};
+  const formats = Array.isArray(preferences['formats'])
+    ? (preferences['formats'] as string[]).filter((format): format is TrainingFormat =>
+        FORMATS.includes(format as TrainingFormat),
+      )
+    : [];
+  const pastTrainings = Array.isArray(dto.past_trainings)
+    ? (dto.past_trainings as PastTraining[])
+    : [];
+  return {
+    id: `profil-${dto.employee_id}`,
+    userId: dto.employee_id,
+    employeeId: dto.employee_id,
+    firstName: dto.first_name,
+    lastName: dto.last_name,
+    email: dto.email,
+    department: dto.department ?? '',
+    jobTitle: dto.job_title ?? '',
+    domain: oneOf(dto.domain, DOMAINS, 'OTHER'),
+    seniority: oneOf(preferences['seniority'], ['JUNIOR', 'CONFIRMED', 'SENIOR', 'LEAD'], 'CONFIRMED'),
+    tools: Array.isArray(dto.tools) ? (dto.tools as string[]) : [],
+    projects: Array.isArray(preferences['projects']) ? (preferences['projects'] as string[]) : [],
+    objectives: Array.isArray(preferences['objectives']) ? (preferences['objectives'] as string[]) : [],
+    weeklyHours: typeof preferences['weeklyHours'] === 'number' ? preferences['weeklyHours'] : 6,
+    preferences: formats,
+    consent: {
+      collect: consent.collect,
+      shareWithSupervisor: consent.share_with_supervisor,
+      at: dto.onboarding_completed_at ?? new Date().toISOString(),
+    },
+    cv: dto.cv ? (dto.cv as unknown as OnboardingProfile['cv']) : undefined,
+    pastTrainings,
+    updatedAt: dto.onboarding_completed_at ?? new Date().toISOString(),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Compétences et écarts                                                       */
+/* -------------------------------------------------------------------------- */
+
+export function toSkill(dto: ServerSkill, employeeId: string): SkillEstimate {
+  return {
+    employeeId,
+    code: dto.code,
+    label: dto.label,
+    category: dto.category,
+    level: dto.level,
+    target: dto.target,
+    confidence: dto.confidence,
+    trend: dto.trend,
+    source: oneOf(dto.source, SKILL_SOURCES, 'OBSERVED'),
+    evidence: [],
+    lastAssessed: dto.last_assessed_at ?? undefined,
+    updatedAt: dto.last_assessed_at ?? new Date().toISOString(),
+  };
+}
+
+export function toGap(dto: ServerGap, employeeId: string): SkillGap {
+  return {
+    employeeId,
+    id: dto.id,
+    skillCode: dto.skill_code,
+    skillLabel: dto.skill_label,
+    currentLevel: dto.current_level,
+    targetLevel: dto.target_level,
+    gap: dto.gap,
+    priority: oneOf(dto.priority, PRIORITIES, 'LOW'),
+    confidence: dto.confidence,
+    observedFacts: [],
+    inference: dto.inference,
+    sources: dto.sources.filter((source): source is SkillSource =>
+      SKILL_SOURCES.includes(source as SkillSource),
+    ),
+    recommendedFormats: dto.recommended_formats.filter((format): format is TrainingFormat =>
+      FORMATS.includes(format as TrainingFormat),
+    ),
+    status: oneOf(dto.status, GAP_STATUSES, 'NOUVEAU'),
+    detectedAt: dto.detected_at,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Collecte                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export function toCollectionEvent(dto: ServerCollectionEvent, employeeId: string): CollectionEvent {
+  return {
+    employeeId,
+    id: dto.id,
+    at: dto.at,
+    source: oneOf(dto.source, SOURCES, 'COLLECTOR'),
+    type: dto.type as CollectionEvent['type'],
+    label: dto.label,
+    detail: dto.detail,
+    skillCodes: dto.skill_codes ?? [],
+    observed: dto.observed,
+    confidence: dto.confidence,
+    proof: dto.proof,
+  };
+}
+
+export function toCollectionRun(dto: ServerCollectionRun, employeeId: string): CollectionRun {
+  return {
+    employeeId,
+    id: dto.id,
+    kind: dto.kind === 'INITIAL' ? 'INITIAL' : 'DAILY',
+    startedAt: dto.started_at,
+    finishedAt: dto.finished_at ?? undefined,
+    eventsCount: dto.events_count,
+    newGaps: dto.new_gaps,
+    status: oneOf(dto.status, ['SUCCESS', 'PARTIAL', 'FAILED'], 'FAILED'),
+    error: dto.error ?? undefined,
+    sourcesUsed: (dto.sources_used ?? []).filter((source): source is CollectionSource =>
+      SOURCES.includes(source as CollectionSource),
+    ),
+  };
+}
+
+export function toDataSource(dto: ServerDataSource, employeeId: string): DataSource {
+  return {
+    employeeId,
+    code: oneOf(dto.code, SOURCES, 'COLLECTOR'),
+    label: dto.label,
+    description: dto.description ?? '',
+    status: oneOf(dto.status, ['CONNECTED', 'PARTIAL', 'NOT_CONNECTED'], 'NOT_CONNECTED'),
+    lastSync: dto.last_sync ?? undefined,
+    records: dto.records,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Formation                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export function toTrainingRequest(dto: ServerTrainingRequest): TrainingRequest {
+  return {
+    id: dto.id,
+    employeeId: dto.employee_id,
+    employeeName: dto.employee_name,
+    gapId: dto.gap_id,
+    skillCode: dto.skill_code,
+    skillLabel: dto.skill_label,
+    subject: dto.subject,
+    objective: dto.objective,
+    domain: oneOf(dto.domain, DOMAINS, 'OTHER'),
+    format: oneOf(dto.format, FORMATS, 'PRACTICAL'),
+    levelFrom: dto.level_from,
+    levelTo: dto.level_to,
+    status: oneOf(dto.status, REQUEST_STATUSES, 'PENDING'),
+    requestedAt: dto.requested_at,
+    decidedAt: dto.decided_at ?? undefined,
+    supervisorNote: dto.supervisor_note ?? undefined,
+    trainingId: dto.program_id ?? '',
+    progressPercent: dto.progress_percent,
+    startedAt: dto.started_at ?? undefined,
+    completedAt: dto.completed_at ?? undefined,
+  };
+}
+
+export function toProgram(dto: { id: string; request_id: string; content: Record<string, unknown> }): TrainingProgram {
+  // Le curriculum serveur conserve les clés `camelCase` du contrat frontend :
+  // aucune conversion n'est nécessaire, seulement l'identifiant du parcours.
+  return {
+    ...(dto.content as unknown as TrainingProgram),
+    id: dto.id,
+    requestId: dto.request_id,
+  };
+}
+
+export function toProgress(
+  dto: ServerTrainingProgress,
+  programId: string,
+  startedAt?: string,
+): TrainingProgress {
+  const units = (dto.units ?? []).map((unit) => {
+    const item = unit as Record<string, unknown>;
+    return {
+      unitId: String(item['unitId'] ?? ''),
+      status: oneOf(item['status'], ['LOCKED', 'AVAILABLE', 'IN_PROGRESS', 'DONE'], 'LOCKED'),
+      minutesSpent: Number(item['minutesSpent'] ?? 0),
+      completedAt: item['completedAt'] ? String(item['completedAt']) : undefined,
+      checkpointPassed:
+        typeof item['checkpointPassed'] === 'boolean' ? item['checkpointPassed'] : undefined,
+      notes: item['notes'] ? String(item['notes']) : undefined,
+    } satisfies UnitProgress;
+  });
+  const notes = dto.notes ?? {};
+  const minutes = units.reduce((total, unit) => total + unit.minutesSpent, 0);
+  return {
+    requestId: dto.request_id,
+    programId,
+    units,
+    startedAt,
+    lastActivityAt: startedAt,
+    completedAt: dto.completed_at ?? undefined,
+    capstoneSubmitted: notes['capstoneSubmitted'] === true,
+    capstoneValidated: notes['capstoneValidated'] === true,
+    capstoneProof: notes['capstoneProof'] ? String(notes['capstoneProof']) : undefined,
+    minutesSpent: minutes,
+    masterGatePassed: units.length > 0 && units.every((unit) => unit.status === 'DONE'),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Évaluation et certification                                                 */
+/* -------------------------------------------------------------------------- */
+
+export function toEvaluation(
+  dto: ServerEvaluation,
+  trainingId: string,
+  employeeName: string,
+): EvaluationRecord {
+  return {
+    id: dto.id,
+    requestId: dto.request_id,
+    trainingId,
+    employeeId: dto.employee_id,
+    employeeName,
+    method: dto.method,
+    status: oneOf(
+      dto.status,
+      ['EN_FILE', 'GENERATION', 'PRETE', 'EN_COURS', 'SOUMISE', 'CORRECTION', 'CORRIGEE', 'ECHEC'],
+      'PRETE',
+    ) as EvaluationStatus,
+    document: dto.document as unknown as EvaluationDocument,
+    answers: dto.answers as EvaluationRecord['answers'],
+    corrections: [],
+    score: 0,
+    decision: 'REVUE_HUMAINE',
+    attempt: dto.attempt,
+    generatedAt: dto.opened_at ?? new Date().toISOString(),
+    submittedAt: dto.submitted_at ?? undefined,
+    correctedAt: dto.submitted_at ?? undefined,
+  };
+}
+
+export function toReport(dto: ServerEvaluationRecord): EvaluationReport {
+  const rapport = dto.report ?? {};
+  return {
+    id: String(rapport['id'] ?? dto.id),
+    evaluationId: String(rapport['evaluationId'] ?? dto.evaluation_id),
+    requestId: String(rapport['requestId'] ?? dto.request_id),
+    method: dto.report['method'] as EvaluationReport['method'],
+    score: dto.score,
+    passScore: dto.pass_score,
+    decision: dto.decision as EvaluationReport['decision'],
+    criteria: (rapport['criteria'] ?? []) as EvaluationReport['criteria'],
+    strengths: (rapport['strengths'] ?? []) as string[],
+    gaps: (rapport['gaps'] ?? []) as string[],
+    blocking: (rapport['blocking'] ?? dto.blocking_failures ?? []) as string[],
+    feedback: (rapport['feedback'] ?? []) as EvaluationReport['feedback'],
+    levelBefore: Number(rapport['levelBefore'] ?? 0),
+    levelAfter: Number(rapport['levelAfter'] ?? 0),
+    recommendations: (rapport['recommendations'] ?? []) as EvaluationReport['recommendations'],
+    at: String(rapport['at'] ?? dto.corrected_at),
+    attempt: Number(rapport['attempt'] ?? 1),
+  };
+}
+
+export function toCertificate(dto: ServerCertificate, employeeName: string): Certificate {
+  return {
+    id: dto.id,
+    requestId: dto.request_id,
+    trainingId: dto.request_id,
+    evaluationId: dto.evaluation_id,
+    employeeId: dto.employee_id,
+    employeeName,
+    formationTitle: dto.formation_title,
+    skillLabel: dto.skill_label,
+    method: dto.method,
+    score: dto.score,
+    levelBefore: dto.level_before,
+    levelAfter: dto.level_after,
+    criteriaValidated: (dto.criteria ?? []).map((critere) => String(critere)),
+    issuedAt: dto.issued_at,
+    format: oneOf(dto.format, FORMATS, 'PRACTICAL'),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Notifications, audit et pilotage                                           */
+/* -------------------------------------------------------------------------- */
+
+export function toNotification(dto: ServerNotification): AppNotification {
+  return {
+    id: dto.id,
+    type: dto.type as AppNotification['type'],
+    title: dto.title,
+    message: dto.message,
+    at: dto.created_at,
+    read: dto.read_at !== null,
+    link: dto.link ?? undefined,
+    audience: dto.audience.filter((role): role is Role => ROLES.includes(role as Role)),
+    employeeId: dto.employee_id ?? undefined,
+  };
+}
+
+export function toAuditEntry(dto: ServerAuditEntry): AuditEntry {
+  return {
+    id: dto.id,
+    at: dto.at,
+    actor: dto.actor,
+    action: dto.action,
+    target: dto.target,
+    detail: dto.detail,
+    ip: dto.ip ?? '',
+  };
+}
+
+export function toKpi(dto: ServerKpi): Kpi {
+  return {
+    code: dto.code,
+    label: dto.label,
+    definition: dto.definition,
+    target: dto.target,
+    current: dto.current,
+    unit: oneOf(dto.unit, UNITS, 'PERCENT'),
+    direction: dto.direction === 'DOWN' ? 'DOWN' : 'UP',
+  };
+}
+
+export function toTrainingNeed(dto: ServerTrainingNeed): TrainingNeed {
+  return {
+    id: dto.id,
+    skill: dto.skill,
+    department: dto.department,
+    employeesConcerned: dto.employeesConcerned,
+    averageGap: dto.averageGap,
+    priority: oneOf(dto.priority, PRIORITIES, 'LOW'),
+    recommendedFormats: (dto.recommendedFormats ?? []).filter(
+      (format): format is TrainingFormat => FORMATS.includes(format as TrainingFormat),
+    ),
+    trend: dto.trend,
+  };
+}
+
+export function toSkillTrend(dto: ServerSkillTrend): SkillTrendSeries {
+  return {
+    skill: dto.skill,
+    points: (dto.points ?? []).map((point) => ({ month: point.month, level: point.level })),
+  };
+}
+
+export function toReportExport(dto: ServerExport): ReportExport {
+  return {
+    id: dto.id,
+    title: dto.title,
+    period: dto.scope,
+    scope: dto.scope,
+    format: dto.format === 'PDF' ? 'PDF' : 'CSV',
+    generatedAt: new Date().toISOString(),
+    records: dto.records,
+  };
+}
+
+/** Historique de niveau : le serveur l'expose dans le rapport de compétences. */
+export function toHistoryEntry(
+  employeeId: string,
+  entry: ServerSkillHistory,
+): SkillHistoryEntry {
+  return {
+    employeeId,
+    id: entry.id,
+    at: entry.at,
+    skillCode: entry.skill_code,
+    skill: entry.skill_label,
+    previousLevel: entry.previous_level,
+    newLevel: entry.new_level,
+    cause: oneOf(
+      entry.cause,
+      ['FORMATION', 'EVALUATION', 'ACTIVITE_OBSERVEE', 'VEILLE'],
+      'ACTIVITE_OBSERVEE',
+    ),
+    evidenceIds: [],
+    confidence: entry.confidence,
+  };
+}
