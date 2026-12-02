@@ -2,7 +2,16 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import admin, auth, collection, evaluation, profile, training
+from app.api.v1 import (
+    admin,
+    auth,
+    collection,
+    evaluation,
+    notifications,
+    pilotage,
+    profile,
+    training,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["v1"])
 
@@ -18,3 +27,5 @@ router.include_router(profile.router)
 router.include_router(collection.router)
 router.include_router(training.router)
 router.include_router(evaluation.router)
+router.include_router(notifications.router)
+router.include_router(pilotage.router)

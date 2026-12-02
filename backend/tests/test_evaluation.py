@@ -459,6 +459,7 @@ def test_une_reponse_longue_hors_sujet_ne_demontre_pas_la_maitrise(session) -> N
 def test_une_evaluation_echouee_ne_delivre_aucun_certificat(session) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
+    avant = session.scalar(select(func.count()).select_from(Certificate))
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
 
@@ -470,7 +471,12 @@ def test_une_evaluation_echouee_ne_delivre_aucun_certificat(session) -> None:
     assert issue["certificate_id"] is None
 
     session.expire_all()
-    assert session.scalar(select(func.count()).select_from(Certificate)) == 0
+    # Aucun certificat n'est ajouté, et cette demande n'en porte aucun.
+    assert session.scalar(select(func.count()).select_from(Certificate)) == (avant or 0)
+    certificats = session.scalars(
+        select(Certificate).where(Certificate.request_id == UUID(request["id"]))
+    ).all()
+    assert certificats == []
 
 
 # --- Remédiation et relecture ----------------------------------------------
@@ -665,8 +671,9 @@ def test_le_certificat_est_lisible_par_le_superviseur(session) -> None:
 
     certificats = client.get("/api/v1/evaluations/certificats", headers=entetes_manager())
     assert certificats.status_code == 200
-    assert len(certificats.json()) == 1
-    assert certificats.json()[0]["serial"].startswith("WA-")
+    serials = [item["serial"] for item in certificats.json()]
+    assert serials, "le superviseur doit lire le certificat délivré"
+    assert all(serial.startswith("WA-") for serial in serials)
 
 
 def test_les_reponses_ne_sont_visibles_que_par_leur_auteur(session) -> None:
@@ -712,4 +719,8 @@ def test_la_correction_est_conservee_en_base(session) -> None:
     assert record.passed is True
     assert record.criterion_results
     assert record.report["decision"] == "REUSSI"
-    assert session.scalar(select(func.count()).select_from(Evaluation)) == 1
+    # Une seule épreuve porte sur cette demande.
+    epreuves = session.scalars(
+        select(Evaluation).where(Evaluation.request_id == UUID(request["id"]))
+    ).all()
+    assert len(epreuves) == 1

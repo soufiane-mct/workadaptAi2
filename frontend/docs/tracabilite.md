@@ -70,6 +70,7 @@ vérité.
 | B-03 | Espace collaborateur et collecte permanente côté serveur | `backend/app/api/v1/profile.py`, `backend/app/api/v1/collection.py`, `backend/app/services/profile.py`, `backend/app/services/skills.py`, `backend/app/services/collection.py` | `backend/tests/test_profile.py` — 11 cas : profil, consentements, compétences, propriété ; `backend/tests/test_collection.py` — 20 cas : rattachement de poste, déduplication, retrait de consentement, agrégation par outil et par jour | Le profil et les écarts du collaborateur connecté sont restitués ; le collecteur local envoie ses relevés à `POST /api/v1/collecte/evenements` sans être modifié, et le fil des observations est regroupé par outil et par jour en français |
 | B-04 | Formation côté serveur : curriculum, décision, preuves et clôture | `backend/app/api/v1/training.py`, `backend/app/services/training.py`, `backend/app/services/training_content.py`, `backend/app/services/verification.py`, `backend/app/services/knowledge.py`, `backend/app/data/knowledge.json` | `backend/tests/test_training.py` — 28 cas : sept formats distincts, seuil 75, curriculum avant validation, modification réelle du superviseur, rejet avec motif, nouvelle tentative après rejet, preuve superficielle refusée, temps crédité égal au curriculum, fin de parcours réinjectée et visible dans le fil, écart non clôturé, preuves invisibles pour un autre collaborateur | Le parcours complet est lisible avant la décision ; une unité n'est terminée qu'après validation de sa preuve ; la fin de formation réinjecte un événement « Formation terminée » dans le fil et laisse l'écart « Partiellement résolu » |
 | B-05 | Évaluation et certification côté serveur : cinq méthodes, score pondéré, seuil, certificat, remédiation | `backend/app/api/v1/evaluation.py`, `backend/app/services/evaluation.py`, `backend/app/services/evaluation_content.py`, `backend/app/schemas/evaluation.py`, `backend/app/models/evaluation.py`, `backend/migrations/versions/b5a2c3d4e506_suivi_evaluation_certificat.py` | `backend/tests/test_evaluation.py` — 23 cas : cinq épreuves distinctes, épreuve refusée avant la fin de la formation, brouillon conservé, seuil issu du programme, score pondéré sur 100, exigence éliminatoire déclarée, réponse longue hors sujet refusée, aucun certificat après un échec, remédiation non bloquante, relecture possible avec une autre méthode, remédiation fermée après réussite, résultat réinjecté dans la collecte, écart laissé ouvert après un échec, réponses invisibles pour un autre collaborateur | La méthode d'évaluation se choisit **après** la formation ; le serveur corrige et décide seul ; un certificat n'existe qu'après une réussite (seuil 75) ; un échec ouvre une remédiation sans bloquer la relecture, et une réussite referme les remédiations |
+| B-06 | Notifications, journal d'audit, agrégats RH et 13 KPI calculés | `backend/app/api/v1/notifications.py`, `backend/app/api/v1/pilotage.py`, `backend/app/services/notifications.py`, `backend/app/services/audit.py`, `backend/app/services/pilotage.py`, `backend/app/core/metrics.py`, `backend/app/schemas/pilotage.py` | `backend/tests/test_pilotage.py` — 25 cas : notifications personnelles du collaborateur, notification d'autrui invisible, marquage lu refusé hors périmètre, journal d'audit refusé aux rôles non administrateurs, treize KPI exposés et calculés sur les données réelles, agrégats RH et tendances sans identité, quatre exports anonymisés, capture horodatée des KPI | Un collaborateur ne voit que ses notifications ; le journal d'audit renvoie « Accès refusé » hors administrateur ; les 13 KPI sont calculés sur les données enregistrées et leur formule est écrite dans `backend/README.md` ; les besoins, les tendances et les exports RH ne contiennent aucun nom, e-mail ni identifiant ; l'export d'audit remplace les comptes par leur rôle |
 
 ## Règles de correction
 
@@ -113,7 +114,19 @@ ligne correspondante :
     l'autorité, le frontend conserve son adaptateur de démonstration hors
     ligne. Écart connu, à aligner au raccordement (B7) : côté serveur, un
     écart « Partiellement résolu » ou « Toujours ouvert » ne redescend jamais au
-    statut « Reconnu » lorsqu'une nouvelle demande est ouverte.
+    statut « Reconnu » lorsqu'une nouvelle demande est ouverte ;
+11. **notification, journal d'audit, agrégat RH ou KPI** : côté serveur
+    `backend/app/services/notifications.py`, `backend/app/services/audit.py`,
+    `backend/app/services/pilotage.py`, `backend/app/core/metrics.py` et
+    `backend/tests/test_pilotage.py` ; côté frontend `app.routes.ts`,
+    `features/hr/*` et `core/data/mock-data.ts` (codes, libellés, cibles et
+    unités des 13 KPI). Les périmètres doivent rester identiques des deux
+    côtés : le journal d'audit est nominatif et réservé à l'administrateur,
+    les vues RH et les exports sont agrégés et non nominatifs, l'export
+    d'audit est anonymisé (comptes remplacés par leur rôle). Les 13 KPI sont
+    **calculés** côté serveur : aucune valeur de démonstration ne doit être
+    recopiée, et la formule de chaque KPI est documentée dans
+    `backend/README.md`.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.

@@ -7,6 +7,7 @@ from sqlalchemy import text
 from app.api.v1 import router as v1_router
 from app.core.config import settings
 from app.core.db import SessionLocal
+from app.core.metrics import middleware_latence
 
 app = FastAPI(
     title="WorkAdapt API",
@@ -25,6 +26,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Chaque appel est chronométré : le KPI « Temps de réponse API » est observé,
+# jamais recopié d'une valeur de démonstration.
+app.middleware("http")(middleware_latence)
 
 app.include_router(v1_router)
 

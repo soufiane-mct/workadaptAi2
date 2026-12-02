@@ -803,7 +803,9 @@ def test_le_superviseur_voit_le_curriculum_complet_avant_de_decider(session) -> 
 
     validations = client.get("/api/v1/formations/validations", headers=entetes_manager())
     assert validations.status_code == 200
-    assert len(validations.json()) == 1
+    # La demande du test figure parmi les validations à rendre ; le jeu de
+    # démonstration peut en contenir d'autres.
+    assert any(item["id"] == demande["id"] for item in validations.json())
 
     detail = client.get(
         f"/api/v1/formations/demandes/{demande['id']}/programme",
@@ -816,12 +818,18 @@ def test_le_superviseur_voit_le_curriculum_complet_avant_de_decider(session) -> 
 def test_le_nombre_de_demandes_et_de_preuves_est_coherent(session) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
-    demander(entetes)
+    avant = session.scalar(select(func.count()).select_from(TrainingRequest))
+    demande = demander(entetes)
 
     session.expire_all()
-    assert session.scalar(select(func.count()).select_from(TrainingRequest)) == 1
-    assert session.scalar(select(func.count()).select_from(Program)) == 1
-    assert session.scalar(select(func.count()).select_from(TrainingProgress)) == 1
+    # Une seule demande est ajoutée : celle du test.
+    assert session.scalar(select(func.count()).select_from(TrainingRequest)) == (avant or 0) + 1
+    programmes = session.scalars(select(Program).where(Program.request_id == UUID(demande["id"])))
+    assert len(list(programmes)) == 1
+    progressions = session.scalars(
+        select(TrainingProgress).where(TrainingProgress.request_id == UUID(demande["id"]))
+    )
+    assert len(list(progressions)) == 1
     assert session.scalar(select(func.count()).select_from(StepEvidence)) == 0
 
 

@@ -319,6 +319,110 @@ correction et documents propres. Aucune ne réutilise un contenu de formation.
 - le résultat de l'évaluation est **réinjecté dans la collecte permanente** et
   visible dans le fil de la collaboration.
 
+## Notifications, audit et agrégats RH (B6)
+
+Le serveur prend en charge la **restitution** : ce qui s'est passé, qui doit
+l'apprendre, ce que l'encadrement peut voir et ce que l'administrateur peut
+contrôler. Deux surfaces, deux périmètres, appliqués **côté serveur** :
+
+- les **notifications** sont personnelles ou adressées à des rôles ; un
+  collaborateur ne voit que les siennes ;
+- le **journal d'audit** est nominatif par nature (qui, quoi, pourquoi) : sa
+  lecture est **réservée à l'administrateur** ;
+- les **vues RH** sont **agrégées** : ni nom, ni e-mail, ni identifiant de
+  collaborateur, ni niveau individuel. Elles sont ouvertes au rôle `RH` et à
+  l'administrateur.
+
+Les périmètres calquent exactement ceux du frontend
+(`frontend/src/app/app.routes.ts`) : `/rh/kpi`, `/rh/besoins`, `/rh/tendances`
+et `/rh/exports` sont réservées à `RH` et `ADMIN` ; `/audit` à `ADMIN` seul.
+
+| Route | Accès | Effet |
+| --- | --- | --- |
+| `GET /api/v1/notifications` | tout rôle connecté | Notifications visibles par le rôle |
+| `GET /api/v1/notifications/non-lues` | tout rôle connecté | Nombre de notifications non lues et total |
+| `POST /api/v1/notifications/{id}/lue` | tout rôle connecté | Marque **sa** notification comme lue |
+| `POST /api/v1/notifications/tout-lire` | tout rôle connecté | Marque comme lues les notifications visibles |
+| `GET /api/v1/audit` | `ADMIN` | Journal d'audit nominatif (filtres `action`, `cible`) |
+| `GET /api/v1/rh/kpi` | `RH`, `ADMIN` | Les 13 KPI, calculés sur les données réelles |
+| `GET /api/v1/rh/besoins` | `RH`, `ADMIN` | Besoins de formation agrégés |
+| `GET /api/v1/rh/tendances` | `RH`, `ADMIN` | Niveaux atteints par compétence, mois par mois |
+| `GET /api/v1/rh/exports` | `RH`, `ADMIN` | Catalogue des exports RH proposés |
+| `POST /api/v1/rh/exports?type=…` | `RH`, `ADMIN` | Génère un export CSV agrégé |
+| `GET /api/v1/rh/kpi/captures` | `RH`, `ADMIN` | Dernières photos horodatées des 13 KPI |
+| `POST /api/v1/rh/kpi/captures` | `RH`, `ADMIN` | Fige l'état courant des 13 KPI |
+
+### Notifications : qui voit quoi
+
+- une notification portant un `employee_id` est **personnelle** : elle ne
+  quitte jamais le périmètre de son destinataire ;
+- une notification d'encadrement porte une **audience de rôles** :
+  `MANAGER`, `RH` ou `ADMIN` la voit si son rôle y figure ;
+- le collaborateur ne voit **que** ses notifications personnelles, jamais
+  celles d'un autre collaborateur ni celles adressées aux rôles ;
+- marquer comme lue une notification invisible renvoie `404` : le rôle est
+  vérifié avant l'écriture.
+
+### Journal d'audit
+
+Toute décision sensible est journalisée : inscription, validation de rôle,
+changement de consentement, génération de parcours, décision du superviseur,
+ouverture et clôture d'épreuve, délivrance de certificat, remédiation. Le
+journal est écrit par les services eux-mêmes (`app/services/audit.py`), il
+n'est donc jamais forgetable par un appelant.
+
+### Les 13 KPI : formules explicites
+
+Les 13 KPI sont **calculés** à chaque lecture sur les données réellement
+enregistrées. Aucune valeur de démonstration n'est recopiée : la photo de KPI
+du jeu de démonstration est elle-même produite par le même calcul.
+
+| Code | Libellé | Formule | Source |
+| --- | --- | --- | --- |
+| `COLLECT_COVERAGE` | Couverture de collecte | Exécutions de collecte **sans erreur** ÷ exécutions lancées × 100. Une exécution est sans erreur si son statut n'est pas `FAILED` **et** qu'aucune erreur n'y est consignée | `collection_runs` |
+| `SKILL_PRECISION` | Précision d'identification des compétences | Compétences suivies adossées à une **preuve vérifiée** ÷ compétences suivies × 100. Une compétence est adossée si une preuve vérifiée lui est rattachée par un écart, ou si sa charge utile cite son code | `skill_estimates`, `evidence` |
+| `GAP_RELEVANCE` | Pertinence des écarts | Écarts **repris** ÷ écarts détectés × 100. Un écart est repris dès que son statut n'est plus « nouveau » | `skill_gaps` |
+| `RECO_RELEVANCE` | Pertinence des recommandations | Recommandations **suivies d'un parcours** ÷ recommandations émises × 100. Une recommandation est suivie si un parcours existe pour le couple collaborateur / compétence visé | `evaluation_records.report.recommendations`, `training_requests` |
+| `GENERATION_TIME` | Temps de génération d'un parcours | Délai **moyen**, en minutes, entre la détection de l'écart et la mise à disposition du curriculum (moyenne sur tous les parcours) | `skill_gaps.detected_at`, `programs.created_at` |
+| `APPROVAL_RATE` | Taux d'approbation | Parcours approuvés ÷ parcours soumis × 100. Approuvé = `APPROVED`, `IN_PROGRESS` ou `COMPLETED` | `training_requests` |
+| `COMPLETION_RATE` | Taux de complétion | Formations terminées ÷ formations approuvées × 100. Terminée = `COMPLETED` | `training_requests` |
+| `EVAL_SUCCESS` | Taux de réussite aux évaluations | Évaluations réussies ÷ évaluations réalisées × 100. Réussie = `evaluation_records.passed` vrai | `evaluation_records` |
+| `SKILL_GAIN` | Amélioration des compétences | Gain **moyen**, en points : pour chaque couple collaborateur / compétence, somme des (niveau après − niveau avant) des évolutions causées par une formation ou une évaluation ; moyenne des groupes | `skill_estimate_history` |
+| `GAP_REDUCTION` | Réduction des écarts | (écart initial cumulé − écart final cumulé) ÷ écart initial cumulé × 100. L'écart initial retient le niveau le plus ancien connu du couple, l'écart final le niveau courant | `skill_gaps`, `skill_estimate_history` |
+| `LOOP_COMPLETION` | Taux de boucles terminées | Boucles terminées ÷ boucles commencées × 100. Boucles commencées = parcours approuvés ; boucles terminées = certificats délivrés | `certificates`, `training_requests` |
+| `WORKFLOW_SUCCESS` | Taux de réussite des flux de travail | Demandes **sorties de l'attente** ÷ demandes soumises × 100. Sortie de l'attente = statut différent de `PENDING` | `training_requests` |
+| `API_LATENCY` | Temps de réponse API | Latence **moyenne observée**, en secondes, sur les 200 derniers appels mesurés par le middleware. Plus petit est meilleur | observation du processus |
+
+Les pourcentages sont bornés entre 0 et 100 et arrondis au dixième ; une
+division par zéro donne `0` plutôt qu'une erreur. Le KPI de latence est
+**observé** : chaque réponse porte l'en-tête `X-Temps-Reponse` avec sa durée
+en secondes.
+
+### Besoins et tendances : ce que l'encadrement voit
+
+- **Besoins** : une ligne par couple compétence × département, avec le
+  nombre de collaborateurs concernés, l'écart moyen, la priorité la plus
+  forte, les formats recommandés et la tendance de la compétence. Un
+  identifiant de collaborateur est dénombré, jamais affiché ;
+- **tendances** : pour chaque mois, le **dernier niveau observé** de chaque
+  collaborateur est retenu, puis la moyenne est prise par compétence. La
+  série décrit le niveau atteint par l'équipe, jamais une personne.
+
+### Exports RH anonymisés
+
+Quatre exports sont proposés, tous au format CSV, tous **anonymisés** :
+
+| Type | Contenu |
+| --- | --- |
+| `KPI` | Les 13 KPI calculés, avec leur définition, leur valeur et leur cible |
+| `NEEDS` | Les besoins de formation agrégés |
+| `CERTIFICATIONS` | Les certificats délivrés, regroupés par compétence |
+| `AUDIT` | Le journal d'audit, **avec les comptes remplacés par leur rôle** |
+
+> L'export `AUDIT` est la seule porte de sortie du journal vers l'encadrement :
+> il est **anonymisé** (chaque compte devient « Compte MANAGER », « Compte RH »,
+> etc.). Le journal **nominatif** reste accessible au seul administrateur.
+
 ## Commandes
 
 ```powershell
@@ -366,9 +470,19 @@ Invariants garantis par le schéma :
 | RH | `kawtar.souiyah@workadapt.demo` | idem |
 | Administrateur | `yassine.berrada@workadapt.demo` | idem |
 
-Le jeu de données reprend les six compétences, leurs écarts et les 13 KPI de
-la démonstration frontend, afin que le passage en mode serveur affiche les
-mêmes chiffres.
+Le jeu de démonstration est **cohérent et mesurable** : il ne contient pas de
+valeurs de KPI recopiées, mais des données réelles dont les KPI sont dérivés.
+
+| Élément | Contenu |
+| --- | --- |
+| Comptes | Les quatre rôles (collaborateur, superviseur, RH, administrateur) |
+| Compétences | Six compétences suivies, six écarts, preuves associées |
+| Collecte | Trente exécutions quotidiennes (dont une échouée) et 29 relevés |
+| Historique | Six mois de niveaux horodatés, gains attribués à des formations |
+| Notifications | 6 collaborateur, 6 superviseur, 1 agrégée RH et administrateur |
+| Boucle archivée | Parcours Git terminé, évaluation réussie, certificat `WA-2025-000241` |
+| Demande en attente | Parcours CI/CD soumis au superviseur, en attente de décision |
+| Photo KPI | Calculée par `calculer_kpis` sur ce jeu de données |
 
 ## Portée actuelle
 
@@ -381,6 +495,11 @@ décision du superviseur, modification réelle, progression, preuves d'étape,
 clôture et réinjection dans la collecte) est branchée depuis l'incrément B4.
 L'évaluation et la certification côté serveur (cinq méthodes, correction,
 score pondéré, seuil du programme, certificat, remédiation non bloquante et
-relecture) sont branchées depuis l'incrément B5.
-Les routers métier restants (notifications, agrégats RH) et le raccordement du
-frontend (`apiMode: 'server'`) arrivent dans les incréments B6 et B7.
+relecture) sont branchées depuis l'incrément B5. Les notifications, le journal
+d'audit, les agrégats RH, les 13 KPI calculés et les exports anonymisés sont
+branchés depuis l'incrément B6.
+
+Il reste le **raccordement du frontend** (`apiMode: 'server'`) : les écrans
+consomment alors les surfaces serveur ci-dessus au lieu de l'adaptateur de
+démonstration hors ligne. Ce raccordement est l'incrément B7 ; le frontend
+conserve son mode démonstration pour rester utilisable sans serveur.

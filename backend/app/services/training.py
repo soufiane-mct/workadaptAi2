@@ -21,12 +21,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
-    AuditEntry,
     CollectionEvent,
     DataSource,
     EmployeeProfile,
     Evidence,
-    Notification,
     Program,
     Skill,
     SkillEstimate,
@@ -48,6 +46,7 @@ from app.models.enums import (
     TrainingFormat,
     TrainingRequestStatus,
 )
+from app.services import audit, notifications
 from app.services.knowledge import knowledge_for
 from app.services.training_content import (
     BuildContext,
@@ -119,49 +118,6 @@ class ConsentSuspended(Exception):
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def _notifier(
-    session: Session,
-    *,
-    employee_id: str | None,
-    type: AppNotificationType,
-    title: str,
-    message: str,
-    audience: list[str],
-    link: str | None = None,
-) -> None:
-    session.add(
-        Notification(
-            employee_id=employee_id,
-            type=type,
-            title=title,
-            message=message,
-            link=link,
-            audience=audience,
-        )
-    )
-
-
-def _journaliser(
-    session: Session,
-    *,
-    actor: str,
-    action: str,
-    target: str,
-    detail: str,
-    employee_id: str | None = None,
-) -> None:
-    session.add(
-        AuditEntry(
-            actor=actor,
-            action=action,
-            target=target,
-            detail=detail,
-            employee_id=employee_id,
-            at=_now(),
-        )
-    )
 
 
 def _toucher_source(session: Session, employee_id: str, code: CollectionSource, label: str) -> None:
@@ -386,7 +342,7 @@ def demander_formation(
     ):
         gap.status = GapLifecycle.RECONNU
 
-    _notifier(
+    notifications.notifier(
         session,
         employee_id=employee_id,
         type=AppNotificationType.TRAINING_SUBMITTED,
@@ -399,7 +355,7 @@ def demander_formation(
         audience=["MANAGER", "EMPLOYEE"],
         link=f"/app/validations/{request.id}",
     )
-    _journaliser(
+    audit.journaliser(
         session,
         actor="Agent de conception pédagogique",
         action="Génération de parcours",
@@ -440,7 +396,7 @@ def regenerer(
     ancienne.status = TrainingRequestStatus.CANCELLED
     ancienne.decided_at = _now()
     ancienne.supervisor_note = note or "Nouvelle demande submitted après rejet."
-    _journaliser(
+    audit.journaliser(
         session,
         actor=employee_id,
         action="Nouvelle tentative de parcours",
@@ -490,7 +446,7 @@ def decider_demande(
             gap.status = GapLifecycle.NOUVEAU
             gap.resolved_at = None
         skill = session.get(Skill, gap.skill_id) if gap is not None else None
-        _notifier(
+        notifications.notifier(
             session,
             employee_id=request.employee_id,
             type=AppNotificationType.TRAINING_REJECTED,
@@ -499,7 +455,7 @@ def decider_demande(
             audience=["EMPLOYEE"],
             link=f"/app/ecarts/{request.gap_id}",
         )
-        _journaliser(
+        audit.journaliser(
             session,
             actor=actor,
             action="Rejet de parcours",
@@ -518,7 +474,7 @@ def decider_demande(
         contenu = dict(program.content)
         mis_a_jour = apply_modification(contenu, retrait, adjusted_hours)
         if not program_units(mis_a_jour):
-            _journaliser(
+            audit.journaliser(
                 session,
                 actor=actor,
                 action="Modification refusée",
@@ -556,7 +512,7 @@ def decider_demande(
         progress.percent = 0
         progress.current_unit_id = None
         progress.notes = {"capstoneSubmitted": False, "capstoneValidated": False}
-        _notifier(
+        notifications.notifier(
             session,
             employee_id=request.employee_id,
             type=AppNotificationType.CHANGES_REQUESTED,
@@ -568,7 +524,7 @@ def decider_demande(
             audience=["EMPLOYEE"],
             link=f"/app/formations/{request.id}",
         )
-        _journaliser(
+        audit.journaliser(
             session,
             actor=actor,
             action="Modification de parcours",
@@ -591,7 +547,7 @@ def decider_demande(
     request.decided_at = _now()
     request.supervisor_id = actor_id
     program = programme(session, request.id)
-    _notifier(
+    notifications.notifier(
         session,
         employee_id=request.employee_id,
         type=AppNotificationType.TRAINING_APPROVED,
@@ -600,7 +556,7 @@ def decider_demande(
         audience=["EMPLOYEE"],
         link=f"/app/formations/{request.id}",
     )
-    _journaliser(
+    audit.journaliser(
         session,
         actor=actor,
         action="Validation de parcours",
@@ -648,7 +604,7 @@ def demarrer_formation(
         gap.status = GapLifecycle.EN_FORMATION
         gap.request_id = request.id
 
-    _notifier(
+    notifications.notifier(
         session,
         employee_id=employee_id,
         type=AppNotificationType.TRAINING_STARTED,
@@ -660,7 +616,7 @@ def demarrer_formation(
         audience=["EMPLOYEE", "MANAGER"],
         link=f"/app/formations/{request.id}",
     )
-    _journaliser(
+    audit.journaliser(
         session,
         actor="Agent de formation",
         action="Démarrage de formation",
@@ -738,7 +694,7 @@ def deposer_preuve(
     session.add(evenement)
     _toucher_source(session, employee_id, CollectionSource.TRAINING_STEP, "Vérification d’étape")
 
-    _journaliser(
+    audit.journaliser(
         session,
         actor=verification.agent,
         action="Vérification d’une preuve d’étape",
@@ -751,7 +707,7 @@ def deposer_preuve(
     )
 
     if verification.verdict != "VALIDE":
-        _notifier(
+        notifications.notifier(
             session,
             employee_id=employee_id,
             type=AppNotificationType.TRAINING_STEP_REJECTED,
@@ -827,7 +783,7 @@ def terminer_unite(
     progress.percent = _pourcentage(items)
 
     if all(item.get("status") == "DONE" for item in items):
-        _notifier(
+        notifications.notifier(
             session,
             employee_id=employee_id,
             type=AppNotificationType.TRAINING_MILESTONE,
@@ -866,7 +822,7 @@ def deposer_preuve_fin(
         "capstoneValidated": True,
         "capstoneProof": texte,
     }
-    _journaliser(
+    audit.journaliser(
         session,
         actor="Agent de formation",
         action="Preuve de fin déposée",
@@ -1017,7 +973,7 @@ def cloturer_formation(
             )
         )
 
-    _notifier(
+    notifications.notifier(
         session,
         employee_id=employee_id,
         type=AppNotificationType.TRAINING_COMPLETED,
@@ -1029,7 +985,7 @@ def cloturer_formation(
         audience=["EMPLOYEE", "MANAGER"],
         link=f"/app/evaluations/{request.id}",
     )
-    _journaliser(
+    audit.journaliser(
         session,
         actor="Agent de formation",
         action="Fin de formation",

@@ -7,7 +7,7 @@ produit déjà : le collecteur n'est jamais modifié.
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.db.seed import EMPLOYEE_ID, seed
 from app.main import app
@@ -95,6 +95,27 @@ def enregistrer_poste(entetes: dict[str, str], device_id: str = POSTE) -> str:
 
 def lot(*evenements: dict[str, object]) -> dict[str, object]:
     return {"schema_version": 3, "events": list(evenements)}
+
+
+def identifiants_releves(*index: int) -> list[str]:
+    """Identifiants des relevés envoyés par le test."""
+    return [f"{numero:064x}" for numero in index]
+
+
+def releves_postes(session, *index: int) -> list[CollectionEvent]:
+    """Relevés enregistrés par le test, hors jeu de démonstration.
+
+    Le jeu de démonstration installe déjà un mois de collecte : les tests
+    d'ingestion portent sur leurs propres relevés, identifiés par leur
+    `event_id`.
+    """
+    return list(
+        session.scalars(
+            select(CollectionEvent).where(
+                CollectionEvent.event_id.in_(identifiants_releves(*index))
+            )
+        ).all()
+    )
 
 
 # --- Appareils --------------------------------------------------------------
@@ -196,7 +217,7 @@ def test_ingestion_enregistre_les_releves_du_collecteur(session) -> None:
     assert corps["duplicates"] == 0
     assert corps["rejected"] == 0
 
-    assert session.scalar(select(func.count()).select_from(CollectionEvent)) == 2
+    assert len(releves_postes(session, 1, 2)) == 2
 
 
 def test_releve_est_attribue_au_collaborateur_et_non_au_client(session) -> None:
@@ -210,7 +231,11 @@ def test_releve_est_attribue_au_collaborateur_et_non_au_client(session) -> None:
         headers={"Authorization": f"Bearer {jeton}"},
     )
 
-    evenement = session.scalar(select(CollectionEvent))
+    evenement = session.scalar(
+        select(CollectionEvent).where(
+            CollectionEvent.event_id == evenement_collecteur(1)["event_id"]
+        )
+    )
     assert evenement is not None
     assert evenement.employee_id == EMPLOYEE_ID
     assert evenement.source == CollectionSource.COLLECTOR
@@ -231,7 +256,7 @@ def test_ingestion_deduplique_un_rejeu(session) -> None:
 
     assert reponse.json()["accepted"] == 0
     assert reponse.json()["duplicates"] == 1
-    assert session.scalar(select(func.count()).select_from(CollectionEvent)) == 1
+    assert len(releves_postes(session, 1)) == 1
 
 
 def test_ingestion_refusee_sans_consentement_de_collecte(session) -> None:
@@ -254,7 +279,7 @@ def test_ingestion_refusee_sans_consentement_de_collecte(session) -> None:
 
     assert ingestion.status_code == 403
     assert "désactivée" in ingestion.json()["detail"]
-    assert session.scalar(select(func.count()).select_from(CollectionEvent)) == 0
+    assert len(releves_postes(session, 1)) == 0
 
 
 def test_ingestion_refusee_avec_un_jeton_inconnu() -> None:
@@ -304,7 +329,11 @@ def test_evenement_inconnu_du_referentiel_ne_produit_pas_de_competence(session) 
         headers={"Authorization": f"Bearer {jeton}"},
     )
 
-    evenement_enregistre = session.scalar(select(CollectionEvent))
+    evenement_enregistre = session.scalar(
+        select(CollectionEvent).where(
+            CollectionEvent.event_id == evenement_collecteur(1)["event_id"]
+        )
+    )
     assert evenement_enregistre is not None
     assert evenement_enregistre.skill_codes == []
 
@@ -320,7 +349,11 @@ def test_outil_connu_produit_la_competence_suivie(session) -> None:
         headers={"Authorization": f"Bearer {jeton}"},
     )
 
-    evenement = session.scalar(select(CollectionEvent))
+    evenement = session.scalar(
+        select(CollectionEvent).where(
+            CollectionEvent.event_id == evenement_collecteur(1)["event_id"]
+        )
+    )
     assert evenement is not None
     assert evenement.skill_codes == ["docker"]
 
@@ -336,7 +369,11 @@ def test_libelle_et_detail_sont_en_francais(session) -> None:
         headers={"Authorization": f"Bearer {jeton}"},
     )
 
-    evenement = session.scalar(select(CollectionEvent))
+    evenement = session.scalar(
+        select(CollectionEvent).where(
+            CollectionEvent.event_id == evenement_collecteur(1)["event_id"]
+        )
+    )
     assert evenement is not None
     assert "Docker Desktop" in evenement.label
     assert "activité" in evenement.label
@@ -355,7 +392,10 @@ def test_execution_de_collecte_est_tracee(session) -> None:
         headers={"Authorization": f"Bearer {jeton}"},
     )
 
-    execution = session.scalar(select(CollectionRun))
+    # L'exécution la plus récente est celle de l'ingestion en cours.
+    execution = session.scalars(
+        select(CollectionRun).order_by(CollectionRun.started_at.desc())
+    ).first()
     assert execution is not None
     assert execution.employee_id == EMPLOYEE_ID
     assert execution.events_count == 2
@@ -424,8 +464,14 @@ def test_fil_agrege_par_outil_et_par_jour(session) -> None:
 
     assert reponse.status_code == 200
     fil = reponse.json()
-    assert len(fil) == 2
-    premier = fil[0]
+    # Le fil regroupe les relevés par outil et par jour : les deux relevés du
+    # jour forment une seule observation.
+    jour = datetime.fromisoformat(HIVER).date().isoformat()
+    observations = [
+        observation for observation in fil if observation["id"] == f"obs-docker-desktop-{jour}"
+    ]
+    assert len(observations) == 1
+    premier = observations[0]
     assert "Docker Desktop" in premier["label"]
     assert "10 min" in premier["label"]
     assert premier["skill_codes"] == ["docker"]
@@ -550,4 +596,7 @@ def test_evenements_recents_sont_visibles_par_date(session) -> None:
 
     reponse = client.get("/api/v1/collecte/evenements", headers=entetes)
 
-    assert len(reponse.json()) == 1
+    assert reponse.status_code == 200
+    fil = reponse.json()
+    jour = datetime.fromisoformat(HIVER).date().isoformat()
+    assert any(observation["id"] == f"obs-docker-desktop-{jour}" for observation in fil)

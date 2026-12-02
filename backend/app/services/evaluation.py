@@ -26,14 +26,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import (
-    AuditEntry,
     Certificate,
     CollectionEvent,
     DataSource,
     Evaluation,
     EvaluationRecord,
     Evidence,
-    Notification,
     Program,
     Remediation,
     Skill,
@@ -55,7 +53,7 @@ from app.models.enums import (
     SkillSource,
     TrainingRequestStatus,
 )
-from app.services import training
+from app.services import audit, notifications, training
 from app.services.evaluation_content import build_evaluation_document, program_topics
 
 # Libellés français des méthodes, repris du contrat frontend.
@@ -646,49 +644,6 @@ def remediations_du_collaborateur(session: Session, employee_id: str) -> list[Re
     )
 
 
-def _notifier(
-    session: Session,
-    *,
-    employee_id: str | None,
-    type: AppNotificationType,
-    title: str,
-    message: str,
-    audience: list[str],
-    link: str | None = None,
-) -> None:
-    session.add(
-        Notification(
-            employee_id=employee_id,
-            type=type,
-            title=title,
-            message=message,
-            link=link,
-            audience=audience,
-        )
-    )
-
-
-def _journaliser(
-    session: Session,
-    *,
-    actor: str,
-    action: str,
-    target: str,
-    detail: str,
-    employee_id: str | None = None,
-) -> None:
-    session.add(
-        AuditEntry(
-            actor=actor,
-            action=action,
-            target=target,
-            detail=detail,
-            employee_id=employee_id,
-            at=_now(),
-        )
-    )
-
-
 # --- Cycle de vie -----------------------------------------------------------
 
 
@@ -765,7 +720,7 @@ def ouvrir_evaluation(
     session.flush()
     request.evaluation_id = item.id
 
-    _notifier(
+    notifications.notifier(
         session,
         employee_id=employee_id,
         type=AppNotificationType.EVALUATION_READY,
@@ -778,7 +733,7 @@ def ouvrir_evaluation(
         audience=["EMPLOYEE"],
         link=f"/app/evaluations/{request.id}",
     )
-    _journaliser(
+    audit.journaliser(
         session,
         actor="Agent d’évaluation et de certification",
         action="Génération d’évaluation",
@@ -803,7 +758,7 @@ def demarrer_evaluation(
         raise InvalidTransition()
     item.status = EvaluationStatus.EN_COURS
     item.opened_at = item.opened_at or _now()
-    _journaliser(
+    audit.journaliser(
         session,
         actor=employee_id,
         action="Début d’évaluation",
@@ -958,7 +913,7 @@ def remettre_evaluation(
 
     request.evaluation_id = item.id
 
-    _journaliser(
+    audit.journaliser(
         session,
         actor="Agent d’évaluation et de certification",
         action="Correction d’évaluation",
@@ -1220,7 +1175,7 @@ def _creer_remediation(
     session.add(remediation)
     session.flush()
 
-    _notifier(
+    notifications.notifier(
         session,
         employee_id=employee_id,
         type=AppNotificationType.REMEDIATION_CREATED,
@@ -1362,7 +1317,7 @@ def finaliser_evaluation(
             f"Fermée automatiquement : certificat {certificat.serial} délivré "
             "après une évaluation réussie.",
         )
-        _notifier(
+        notifications.notifier(
             session,
             employee_id=employee_id,
             type=AppNotificationType.CERTIFICATE_ISSUED,
@@ -1376,7 +1331,7 @@ def finaliser_evaluation(
             link=f"/app/certificats/{certificat.id}",
         )
         if closes > 0:
-            _notifier(
+            notifications.notifier(
                 session,
                 employee_id=employee_id,
                 type=AppNotificationType.TRAINING_COMPLETED,
@@ -1388,7 +1343,7 @@ def finaliser_evaluation(
                 audience=["EMPLOYEE", "MANAGER"],
                 link=f"/app/validations/{request.id}",
             )
-        _journaliser(
+        audit.journaliser(
             session,
             actor="Agent d’évaluation et de certification",
             action="Délivrance de certificat",
@@ -1416,7 +1371,7 @@ def finaliser_evaluation(
         motif=motif,
         skill_label=skill_label,
     )
-    _notifier(
+    notifications.notifier(
         session,
         employee_id=employee_id,
         type=AppNotificationType.EVALUATION_FAILED,
@@ -1433,7 +1388,7 @@ def finaliser_evaluation(
             else f"/app/evaluations/{request.id}"
         ),
     )
-    _journaliser(
+    audit.journaliser(
         session,
         actor="Agent d’évaluation et de certification",
         action="Échec d’évaluation",

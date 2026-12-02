@@ -48,8 +48,9 @@ Les actions destinées au futur backend passent par le port `WorkAdaptApi`
 (`frontend/src/app/core/api/`) : l'adaptateur de démonstration est actif et
 l'adaptateur HTTP est prêt, mais désactivé par `environment.apiMode`.
 
-Aucune pile backend n'est choisie ou branchée. Le collecteur Python n'est pas
-le backend de cette démonstration frontend.
+L'API PostgreSQL du produit vit dans `backend/` : c'est elle qui prendra la
+main au raccordement, pas le collecteur Python. Celui-ci reste un agent de
+collecte, et n'est pas le backend de la démonstration frontend.
 
 Documentation :
 
@@ -84,10 +85,12 @@ uvicorn app.main:app --port 8010 --reload
 > cette machine.
 
 Le frontend reste volontairement en mode démonstration autonome ; le port
-`WorkAdaptApi` est déjà en place. Le serveur prend déjà en charge
+`WorkAdaptApi` est déjà en place. Le serveur prend en charge
 l'authentification (B1), l'espace collaborateur et la collecte permanente
-(B2/B3), la formation (B4) et l'évaluation et la certification (B5) ; le
-raccordement aux écrans arrive dans les prochains incréments.
+(B2/B3), la formation (B4), l'évaluation et la certification (B5), puis les
+notifications, le journal d'audit, les agrégats RH et les 13 KPI calculés
+(B6). Le raccordement des écrans au serveur (`apiMode: 'server'`) est
+l'étape suivante : le frontend est prêt à consommer ces surfaces.
 
 - [README du backend](backend/README.md)
 
