@@ -64,12 +64,16 @@ Copy-Item .env.example .env
 
 alembic upgrade head            # crée le schéma
 python -m app.db.seed           # jeu de démonstration
-uvicorn app.main:app --reload   # http://localhost:8000
+uvicorn app.main:app --port 8010 --reload   # http://localhost:8010
 ```
 
-- API : `http://localhost:8000`
-- Documentation générée : `http://localhost:8000/docs`
-- Santé : `http://localhost:8000/health` (interroge réellement la base)
+- API : `http://localhost:8010`
+- Documentation générée : `http://localhost:8010/docs`
+- Santé : `http://localhost:8010/health` (interroge réellement la base)
+
+> Le port **8010** est retenu parce que le port 8000 est déjà occupé sur cette
+> machine. Un autre port convient, à condition de le reporter dans les
+> fichiers d'environnement du frontend et dans la configuration du collecteur.
 
 ## Authentification (B1)
 
@@ -105,11 +109,11 @@ Règles appliquées côté serveur :
 Pour essayer :
 
 ```powershell
-$login = Invoke-RestMethod -Method Post http://localhost:8000/api/v1/auth/login `
+$login = Invoke-RestMethod -Method Post http://localhost:8010/api/v1/auth/login `
   -ContentType 'application/json' `
   -Body '{"email":"yassine.berrada@workadapt.demo","password":"Demo2026!"}'
 
-Invoke-RestMethod http://localhost:8000/api/v1/auth/me `
+Invoke-RestMethod http://localhost:8010/api/v1/auth/me `
   -Headers @{ Authorization = "Bearer $($login.access_token)" }
 ```
 
@@ -129,7 +133,7 @@ provient du jeton, aucun paramètre d'URL ne peut désigner un autre collaborate
 | `POST /api/v1/collecte/appareils` | `EMPLOYEE` | Rattache un poste et délivre son jeton de synchronisation |
 | `GET /api/v1/collecte/appareils` | `EMPLOYEE` | Postes autorisés du collaborateur |
 | `POST /api/v1/collecte/evenements` | jeton de poste | Ingestion d'un lot de relevés du collecteur |
-| `GET /api/v1/collecte/evenements` | `EMPLOYEE` | Fil des observations, regroupé par outil et par jour |
+| `GET /api/v1/collecte/evenements` | `EMPLOYEE` | Fil des observations, regroupé par outil et par jour, faits de formation compris |
 | `GET /api/v1/collecte/sources` | `EMPLOYEE` | Sources de collecte et leur dernier état |
 | `GET /api/v1/collecte/executions` | `EMPLOYEE` | Exécutions de collecte récentes, les échecs compris |
 
@@ -142,7 +146,7 @@ l'adresse de l'API et le jeton du poste, dans son fichier `config.json` :
 {
   "sync": {
     "enabled": true,
-    "endpoint": "http://localhost:8000/api/v1/collecte/evenements"
+    "endpoint": "http://localhost:8010/api/v1/collecte/evenements"
   }
 }
 ```
@@ -164,7 +168,87 @@ Règles appliquées côté serveur :
 - **sans consentement de collecte, aucun relevé n'est enregistré** (403) ;
 - le relevé brut est conservé intégralement ; la lecture agrégée par outil et
   par jour est calculée à la demande, sur les trente derniers jours par
-  défaut (`?jours=…` pour élargir).
+  défaut (`?jours=…` pour élargir) ;
+- les faits de formation réinjectés dans la collecte (preuve d'étape, fin de
+  parcours, résultat d'évaluation) apparaissent dans **le même fil**, avec
+  leur propre source.
+
+## Formation côté serveur (B4)
+
+Le serveur devient l'autorité du domaine Formation : il génère le curriculum
+complet **avant** la décision du superviseur, applique réellement les
+modifications demandées, vérifie chaque preuve d'étape et ne crédite que la
+durée du curriculum.
+
+Le curriculum est construit par un port fidèle des sept constructeurs du
+frontend (`app/services/training_content.py`) à partir d'une base de
+connaissances versionnée (`app/data/knowledge.json`, 6 packs). Le JSON produit
+conserve les clés `camelCase` du contrat frontend : le raccordement de
+l'interface (incrément B7) n'a alors aucune conversion à faire.
+
+| Route | Accès | Effet |
+| --- | --- | --- |
+| `POST /api/v1/formations/demandes` | `EMPLOYEE` | Génère le parcours complet d'un écart et le soumet au superviseur |
+| `GET /api/v1/formations/demandes` | `EMPLOYEE` | Demandes du collaborateur connecté |
+| `GET /api/v1/formations/demandes/{id}` | propriétaire, `MANAGER`, `ADMIN` | Détail d'une demande et sa progression |
+| `GET /api/v1/formations/demandes/{id}/programme` | propriétaire, `MANAGER`, `ADMIN` | Curriculum complet du parcours, format compris |
+| `GET /api/v1/formations/demandes/{id}/progression` | propriétaire, `MANAGER`, `ADMIN` | Progression réelle (unités, minutes créditées) |
+| `GET /api/v1/formations/demandes/{id}/preuves` | propriétaire, `MANAGER`, `ADMIN` | Preuves transmises et verdicts du contrôle |
+| `GET /api/v1/formations/validations` | `MANAGER` | Demandes en attente de décision |
+| `POST /api/v1/formations/demandes/{id}/decision` | `MANAGER` | Approuve, rejette (motif obligatoire) ou modifie réellement le parcours |
+| `POST /api/v1/formations/demandes/{id}/demarrer` | `EMPLOYEE` | Démarre le parcours approuvé et met l'écart en formation |
+| `POST /api/v1/formations/demandes/{id}/preuves` | `EMPLOYEE` | Dépose une preuve d'étape : le serveur rend le verdict |
+| `POST /api/v1/formations/demandes/{id}/unites/{unite}/terminer` | `EMPLOYEE` | Termine une unité dont la preuve a été validée |
+| `POST /api/v1/formations/demandes/{id}/preuve-fin` | `EMPLOYEE` | Dépose la preuve de fin du parcours |
+| `POST /api/v1/formations/demandes/{id}/cloturer` | `EMPLOYEE` | Clôture la formation et réinjecte la fin de parcours dans la collecte |
+
+### Les sept formats de formation
+
+Chaque format a son propre constructeur, son propre contenu et sa propre preuve
+de fin. Le seuil de réussite est **75/100** pour tous.
+
+| Format | Unités | Durée | Contenu propre |
+| --- | --- | --- | --- |
+| Multimédia | 12 | 11 h | Épisodes vidéo / article / podcast et dossier de synthèse |
+| Interactif | 12 | 11 h | Decks de drills, répétition espacée, seuil de maîtrise à 80 % |
+| Pratique | 12 | 15 h | Ateliers en environnement contrôlé, critères de validation |
+| Projet | 6 | 15 h | Jalons, livrables intermédiaires, revue finale par rubrique |
+| Simulation | 12 | 16 h | Incidents, décisions, conséquences immédiates, débrief |
+| Tuteur IA | 12 | 11 h | Dialogue socratique, explications à trois niveaux, teach-back |
+| Collaboratif | 5 | 17,5 h | Sprints d'équipe, rôles tournants, revues par les pairs |
+
+### Contrôle des preuves d'étape
+
+Le contrôle est un port fidèle de l'agent de preuves du frontend
+(`app/services/verification.py`) : pondérations 30/25/20/15/10/10, verdicts
+`VALIDE`, `INCOMPLET` ou `REJETE`, seuil de validation à 70/100.
+
+- une case cochée seule **ne valide jamais** une étape : une observation
+  vérifiable est exigée ;
+- un parcours uniquement cliqué, sans aucune trace, est **refusé** ;
+- le verdict et le score sont conservés en base et **réinjectés dans la
+  collecte permanente** (`TRAINING_STEP`), comme le verdict de fin
+  (`TRAINING_COMPLETION`) ;
+- le **temps crédité** est la durée de l'unité dans le curriculum, jamais le
+  temps passé à l'écran : le second est seulement tracé.
+
+### Règles appliquées côté serveur
+
+- une demande exige un écart **appartenant au collaborateur connecté** ;
+- un écart porte au plus une demande **active** (`PENDING`, `APPROVED`,
+  `CHANGES_REQUESTED`, `IN_PROGRESS`) : index unique partiel
+  `uq_training_requests_gap_id_active`. Une nouvelle tentative reste possible
+  après un rejet, une remédiation ou un parcours annulé ;
+- la décision du superviseur est réservée au rôle `MANAGER`, vérifié côté
+  serveur ; un rejet ou une modification exige un motif ;
+- une modification est **réelle** : les unités retirées disparaissent du
+  curriculum, la durée est redistribuée, les critères de fin sont recalculés et
+  la version du programme est incrémentée ;
+- une unité n'est terminée que si sa preuve a été validée par le contrôle ;
+- la fin de formation fait progresser le niveau estimé
+  (`niveau = round(levelFrom + 0,6 × écart)`) mais **ne clôture pas l'écart** :
+  il passe à « Partiellement résolu ». Seule l'évaluation peut prouver la
+  maîtrise.
 
 ## Commandes
 
@@ -195,6 +279,8 @@ Invariants garantis par le schéma :
 - `skill_gaps.gap` est une **colonne calculée** par PostgreSQL
   (`GREATEST(0, target_level - current_level)`), jamais saisie ;
 - `programs.pass_score` porte le **seuil par programme** (75/100 par défaut) ;
+- `training_requests.gap_id` porte un **index unique partiel** : un écart peut
+  avoir plusieurs demandes successives, mais une seule demande active ;
 - `collection_events.event_id` est unique : l'ingestion déduplique ;
 - scores et niveaux sont contraints entre 0 et 100.
 
@@ -217,6 +303,9 @@ Le schéma, la migration initiale, la sonde de santé et le seed sont en place.
 L'authentification serveur (inscription, connexion, sessions, gardes par rôle)
 est branchée depuis l'incrément B1. L'espace collaborateur (profil,
 consentements, compétences) et l'ingestion du collecteur sont branchés depuis
-l'incrément B2/B3. Les routers métier restants (formation, évaluation,
-certification, notifications, agrégats RH) et le raccordement du frontend
-(`apiMode: 'server'`) arrivent dans les incréments B4 à B7.
+l'incrément B2/B3. La formation côté serveur (génération du curriculum,
+décision du superviseur, modification réelle, progression, preuves d'étape,
+clôture et réinjection dans la collecte) est branchée depuis l'incrément B4.
+Les routers métier restants (évaluation, certification, notifications,
+agrégats RH) et le raccordement du frontend (`apiMode: 'server'`) arrivent dans
+les incréments B5 à B7.

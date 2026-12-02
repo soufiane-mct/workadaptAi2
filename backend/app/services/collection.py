@@ -85,6 +85,8 @@ class Observation:
     observed: bool
     confidence: float
     proof: str
+    source: CollectionSource = CollectionSource.COLLECTOR
+    type: CollectionEventType = CollectionEventType.APP_USAGE
 
 
 @dataclass
@@ -334,6 +336,10 @@ def agreger_observations(
 
     Le serveur conserve le relevé fin dans `collection_events` et restitue une
     lecture agrégée : c'est ce que le collaborateur lit dans son fil.
+
+    Les faits de formation — preuves d'étape et fin de parcours — sont
+    réinjectés dans la même collecte permanente : ils apparaissent donc dans le
+    même fil, avec leur propre source et leur propre libellé.
     """
     debut = datetime.now(UTC) - timedelta(days=jours)
     evenements = session.scalars(
@@ -394,3 +400,47 @@ def agreger_observations(
 
     observations.sort(key=lambda observation: observation.at, reverse=True)
     return observations[:maximum]
+
+
+def faits_de_formation(
+    session: Session, employee_id: str, jours: int = 30, maximum: int = 50
+) -> list[Observation]:
+    """Faits de formation réinjectés dans la collecte permanente.
+
+    Une preuve d'étape vérifiée et une fin de parcours sont des observations
+    à part entière : le collaborateur les relit dans son fil, et le superviseur
+    retrouve la trace de ce qui a été fait.
+    """
+    debut = datetime.now(UTC) - timedelta(days=jours)
+    evenements = session.scalars(
+        select(CollectionEvent)
+        .where(
+            CollectionEvent.employee_id == employee_id,
+            CollectionEvent.source.in_(
+                (
+                    CollectionSource.TRAINING_STEP,
+                    CollectionSource.TRAINING_COMPLETION,
+                    CollectionSource.EVALUATION_RESULT,
+                )
+            ),
+            CollectionEvent.occurred_at >= debut,
+        )
+        .order_by(CollectionEvent.occurred_at.desc())
+        .limit(maximum)
+    ).all()
+
+    return [
+        Observation(
+            id=f"obs-{evenement.event_id}".lower(),
+            at=evenement.occurred_at,
+            label=evenement.label,
+            detail=evenement.detail or "",
+            skill_codes=list(evenement.skill_codes or []),
+            observed=bool(evenement.observed),
+            confidence=float(evenement.confidence),
+            proof=evenement.proof or "",
+            source=evenement.source,
+            type=evenement.event_type,
+        )
+        for evenement in evenements
+    ]

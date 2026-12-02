@@ -307,7 +307,7 @@ La configuration est séparée par environnement :
 production. Pour brancher un serveur, il suffit de passer `apiMode` à
 `'server'` et de renseigner `apiBaseUrl` : aucun composant ne change. Le
 contrat OpenAPI reste à figer avant la Phase B ; l'adaptateur HTTP n'est pas
-encore activé. L'API de développement répond sur `http://localhost:8000`
+encore activé. L'API de développement répond sur `http://localhost:8010`
 (voir `backend/README.md`).
 
 Les écrans concernés exposent des états explicites de chargement, de succès et

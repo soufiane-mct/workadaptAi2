@@ -1,0 +1,128 @@
+"""Contrats du domaine Formation."""
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.enums import TrainingFormat, TrainingRequestStatus
+
+
+class TrainingRequestIn(BaseModel):
+    """Demande de formation adossée à un écart."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    gap_id: UUID
+    format: TrainingFormat
+    justification: str | None = Field(default=None, max_length=2000)
+
+
+class TrainingDecisionIn(BaseModel):
+    """Décision du superviseur sur un parcours."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    decision: str = Field(pattern="^(APPROVE|REJECT|CHANGES)$")
+    note: str = Field(default="", max_length=2000)
+    removed_unit_ids: list[str] = Field(default_factory=list)
+    adjusted_hours: float | None = Field(default=None, gt=0, le=400)
+
+
+class EvidenceItemIn(BaseModel):
+    """Élément d'une preuve : action, critère ou décision."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    label: str = Field(max_length=255)
+    done: bool = False
+    detail: str | None = Field(default=None, max_length=2000)
+
+
+class StepEvidenceIn(BaseModel):
+    """Preuve transmise par le collaborateur pour une unité."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    unit_id: str = Field(max_length=128)
+    narrative: str = Field(default="", max_length=4000)
+    duration_minutes: float = Field(default=0, ge=0, le=2000)
+    kind: str = Field(default="CRITERIA", max_length=32)
+    steps: list[EvidenceItemIn] = Field(default_factory=list)
+    criteria: list[EvidenceItemIn] = Field(default_factory=list)
+    decisions: list[EvidenceItemIn] = Field(default_factory=list)
+    commands: list[str] = Field(default_factory=list)
+    outputs: list[str] = Field(default_factory=list)
+
+
+class CapstoneIn(BaseModel):
+    """Preuve de fin du parcours."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    proof: str = Field(min_length=20, max_length=4000)
+
+
+class TrainingRequestOut(BaseModel):
+    """Demande de formation, telle que le frontend la consomme."""
+
+    id: UUID
+    employee_id: str
+    gap_id: UUID
+    skill_code: str
+    skill_label: str
+    format: TrainingFormat
+    status: TrainingRequestStatus
+    justification: str | None
+    estimated_hours: float
+    supervisor_note: str | None
+    modifications: list[Any] = Field(default_factory=list)
+    requested_at: datetime
+    decided_at: datetime | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    program_id: UUID | None = None
+    progress_percent: int = 0
+
+
+class ProgramOut(BaseModel):
+    """Parcours généré : contenu complet du format, seuil et durée."""
+
+    id: UUID
+    request_id: UUID
+    format: TrainingFormat
+    title: str
+    pass_score: int
+    duration_minutes: int
+    content: dict[str, Any]
+    completion: dict[str, Any]
+    version: int
+
+
+class TrainingProgressOut(BaseModel):
+    """Progression réelle du collaborateur sur un parcours."""
+
+    request_id: UUID
+    employee_id: str
+    percent: int
+    current_unit_id: str | None
+    units: list[Any] = Field(default_factory=list)
+    notes: dict[str, Any] = Field(default_factory=dict)
+    completed_at: datetime | None
+
+
+class StepEvidenceOut(BaseModel):
+    """Preuve d'étape et verdict du contrôle."""
+
+    id: UUID
+    request_id: UUID
+    unit_id: str
+    verified: bool
+    verdict: str
+    score: int
+    confidence: float
+    checked: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    feedback: str
+    created_at: datetime

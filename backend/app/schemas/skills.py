@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -25,6 +26,7 @@ class SkillOut(BaseModel):
 class GapOut(BaseModel):
     """Écart actionnable, avec son niveau calculé par PostgreSQL."""
 
+    id: UUID
     skill_code: str
     skill_label: str
     current_level: int

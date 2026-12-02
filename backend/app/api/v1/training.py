@@ -1,0 +1,488 @@
+"""Espace formation : demandes, validation, progression et preuves.
+
+Le collaborateur ne manipule que ses propres parcours ; le superviseur
+décide, le serveur applique. Aucun rôle n'est lu dans le navigateur.
+"""
+
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.deps import employee_id_de, get_current_user, require_role
+from app.core.db import get_db
+from app.models import (
+    Program,
+    Skill,
+    SkillGap,
+    StepEvidence,
+    TrainingProgress,
+    TrainingRequest,
+    User,
+)
+from app.models.enums import Role
+from app.schemas.training import (
+    CapstoneIn,
+    ProgramOut,
+    StepEvidenceIn,
+    StepEvidenceOut,
+    TrainingDecisionIn,
+    TrainingProgressOut,
+    TrainingRequestIn,
+    TrainingRequestOut,
+)
+from app.services import training
+from app.services.training import (
+    ConsentSuspended,
+    DuplicateRequest,
+    InvalidTransition,
+    MissingUnits,
+    NotRequestOwner,
+    StepNotValidated,
+    UnknownGap,
+    UnknownRequest,
+)
+from app.services.verification import EvidenceItem, StepEvidenceInput
+
+router = APIRouter(prefix="/formations", tags=["formation"])
+
+_manager = require_role(Role.MANAGER)
+
+
+def _vers_schema(
+    session: Session, request: TrainingRequest, progress: TrainingProgress | None = None
+) -> TrainingRequestOut:
+    """Vue publique d'une demande de formation."""
+    gap = session.get(SkillGap, request.gap_id)
+    skill = session.get(Skill, gap.skill_id) if gap is not None else None
+    program = session.scalar(select(Program).where(Program.request_id == request.id))
+    return TrainingRequestOut(
+        id=request.id,
+        employee_id=request.employee_id,
+        gap_id=request.gap_id,
+        skill_code=skill.code if skill is not None else "",
+        skill_label=skill.label if skill is not None else "",
+        format=request.format,
+        status=request.status,
+        justification=request.justification,
+        estimated_hours=request.estimated_hours,
+        supervisor_note=request.supervisor_note,
+        modifications=list(request.modifications or []),
+        requested_at=request.requested_at,
+        decided_at=request.decided_at,
+        started_at=request.started_at,
+        completed_at=request.completed_at,
+        program_id=program.id if program is not None else None,
+        progress_percent=progress.percent if progress is not None else 0,
+    )
+
+
+def _progression(session: Session, request_id: uuid.UUID) -> TrainingProgressOut:
+    progress = training.progression(session, request_id)
+    return TrainingProgressOut(
+        request_id=progress.request_id,
+        employee_id=progress.employee_id,
+        percent=progress.percent,
+        current_unit_id=progress.current_unit_id,
+        units=list(progress.units or []),
+        notes=dict(progress.notes or {}),
+        completed_at=progress.completed_at,
+    )
+
+
+def _preuve(evidence: StepEvidence) -> StepEvidenceOut:
+    verification = evidence.verification or {}
+    return StepEvidenceOut(
+        id=evidence.id,
+        request_id=evidence.request_id,
+        unit_id=evidence.unit_id,
+        verified=evidence.verified,
+        verdict=str(verification.get("verdict", "")),
+        score=int(verification.get("score", 0)),
+        confidence=float(verification.get("confidence", 0)),
+        checked=list(verification.get("checked", [])),
+        gaps=list(verification.get("gaps", [])),
+        feedback=str(verification.get("feedback", "")),
+        created_at=evidence.created_at,
+    )
+
+
+def _lire_demande(session: Session, request_id: uuid.UUID, current_user: User) -> TrainingRequest:
+    """Lit une demande : le propriétaire, ou un rôle de supervision."""
+    try:
+        request = training.demande(session, request_id)
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    if request.employee_id != current_user.employee_id and current_user.role not in (
+        Role.MANAGER,
+        Role.ADMIN,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        )
+    return request
+
+
+@router.post("/demandes", response_model=TrainingRequestOut, status_code=status.HTTP_201_CREATED)
+def demander(
+    donnees: TrainingRequestIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TrainingRequestOut:
+    """Génère un parcours pour un écart et le soumet au superviseur.
+
+    Le curriculum complet est produit immédiatement : le superviseur décide
+    en connaissance de cause.
+    """
+    try:
+        request = training.demander_formation(
+            session,
+            employee_id=employee_id,
+            gap_id=donnees.gap_id,
+            format=donnees.format,
+            justification=donnees.justification,
+        )
+    except UnknownGap as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Écart introuvable.",
+        ) from error
+    except DuplicateRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Une demande de formation est déjà en cours sur cet écart.",
+        ) from error
+    return _vers_schema(session, request)
+
+
+@router.get("/demandes", response_model=list[TrainingRequestOut])
+def lister(
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> list[TrainingRequestOut]:
+    """Demandes de formation du collaborateur connecté."""
+    return [
+        _vers_schema(session, request)
+        for request in training.demandes_du_collaborateur(session, employee_id)
+    ]
+
+
+@router.get("/validations", response_model=list[TrainingRequestOut])
+def lister_a_valider(
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_manager),
+) -> list[TrainingRequestOut]:
+    """Demandes en attente de décision : réservé au superviseur."""
+    del current_user
+    return [_vers_schema(session, request) for request in training.demandes_a_valider(session)]
+
+
+@router.get("/demandes/{request_id}", response_model=TrainingRequestOut)
+def lire(
+    request_id: uuid.UUID,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> TrainingRequestOut:
+    """Détail d'une demande de formation."""
+    request = _lire_demande(session, request_id, current_user)
+    progress = training.progression(session, request.id)
+    return _vers_schema(session, request, progress)
+
+
+@router.get("/demandes/{request_id}/programme", response_model=ProgramOut)
+def lire_programme(
+    request_id: uuid.UUID,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ProgramOut:
+    """Curriculum complet du parcours, format compris."""
+    request = _lire_demande(session, request_id, current_user)
+    program = training.programme(session, request.id)
+    return ProgramOut(
+        id=program.id,
+        request_id=program.request_id,
+        format=program.format,
+        title=program.title,
+        pass_score=program.pass_score,
+        duration_minutes=program.duration_minutes,
+        content=dict(program.content),
+        completion=dict(program.completion),
+        version=program.version,
+    )
+
+
+@router.get("/demandes/{request_id}/progression", response_model=TrainingProgressOut)
+def lire_progression(
+    request_id: uuid.UUID,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> TrainingProgressOut:
+    """Progression du collaborateur sur le parcours."""
+    request = _lire_demande(session, request_id, current_user)
+    return _progression(session, request.id)
+
+
+@router.get("/demandes/{request_id}/preuves", response_model=list[StepEvidenceOut])
+def lister_preuves(
+    request_id: uuid.UUID,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[StepEvidenceOut]:
+    """Preuves transmises pour le parcours, avec leur verdict."""
+    request = _lire_demande(session, request_id, current_user)
+    preuves = session.scalars(
+        select(StepEvidence)
+        .where(StepEvidence.request_id == request.id)
+        .order_by(StepEvidence.created_at.desc())
+    ).all()
+    return [_preuve(preuve) for preuve in preuves]
+
+
+@router.post("/demandes/{request_id}/decision", response_model=TrainingRequestOut)
+def decider(
+    request_id: uuid.UUID,
+    donnees: TrainingDecisionIn,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_manager),
+) -> TrainingRequestOut:
+    """Décision du superviseur : approbation, rejet ou modification réelle.
+
+    Réservé au superviseur : la garde est appliquée côté serveur.
+    """
+    try:
+        request = training.decider_demande(
+            session,
+            request_id=request_id,
+            decision=donnees.decision,
+            actor=current_user.email,
+            actor_id=current_user.id,
+            note=donnees.note,
+            removed_unit_ids=donnees.removed_unit_ids,
+            adjusted_hours=donnees.adjusted_hours,
+        )
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=("Cette décision n'est pas possible dans l'état courant de la demande."),
+        ) from error
+    return _vers_schema(session, request)
+
+
+@router.post("/demandes/{request_id}/demarrer", response_model=TrainingProgressOut)
+def demarrer(
+    request_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TrainingProgressOut:
+    """Démarre le parcours approuvé."""
+    try:
+        training.demarrer_formation(session, request_id=request_id, employee_id=employee_id)
+    except NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le parcours doit être approuvé avant d’être démarré.",
+        ) from error
+    return _progression(session, request_id)
+
+
+@router.post("/demandes/{request_id}/preuves", response_model=StepEvidenceOut)
+def deposer_preuve(
+    request_id: uuid.UUID,
+    donnees: StepEvidenceIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> StepEvidenceOut:
+    """Transmet une preuve d'étape : le serveur rend le verdict.
+
+    Une case cochée seule ne valide jamais une étape : le contrôle porte sur
+    les traces produites.
+    """
+    entree = StepEvidenceInput(
+        narrative=donnees.narrative,
+        expected_minutes=30,
+        duration_minutes=donnees.duration_minutes,
+        kind=donnees.kind,
+        steps=[
+            EvidenceItem(label=item.label, done=item.done, detail=item.detail)
+            for item in donnees.steps
+        ],
+        criteria=[
+            EvidenceItem(label=item.label, done=item.done, detail=item.detail)
+            for item in donnees.criteria
+        ],
+        decisions=[
+            EvidenceItem(label=item.label, done=item.done, detail=item.detail)
+            for item in donnees.decisions
+        ],
+        commands=list(donnees.commands),
+        outputs=list(donnees.outputs),
+    )
+    try:
+        preuve = training.deposer_preuve(
+            session,
+            request_id=request_id,
+            employee_id=employee_id,
+            unit_id=donnees.unit_id,
+            evidence=entree,
+        )
+    except NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le parcours n’est pas démarré ou cette étape n’existe pas.",
+        ) from error
+    return _preuve(preuve)
+
+
+@router.post("/demandes/{request_id}/unites/{unit_id}/terminer", response_model=TrainingProgressOut)
+def terminer_unite(
+    request_id: uuid.UUID,
+    unit_id: str,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TrainingProgressOut:
+    """Termine une unité dont la preuve a été validée.
+
+    Le temps crédité est la durée du curriculum de l'unité.
+    """
+    try:
+        training.terminer_unite(
+            session,
+            request_id=request_id,
+            employee_id=employee_id,
+            unit_id=unit_id,
+        )
+    except NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except StepNotValidated as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "La preuve de cette étape n’a pas été validée : "
+                "transmettez des traces vérifiables avant de la terminer."
+            ),
+        ) from error
+    except InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le parcours n’est pas démarré ou cette étape n’existe pas.",
+        ) from error
+    return _progression(session, request_id)
+
+
+@router.post("/demandes/{request_id}/preuve-fin", response_model=TrainingProgressOut)
+def deposer_preuve_fin(
+    request_id: uuid.UUID,
+    donnees: CapstoneIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TrainingProgressOut:
+    """Dépose la preuve de fin du parcours."""
+    try:
+        training.deposer_preuve_fin(
+            session,
+            request_id=request_id,
+            employee_id=employee_id,
+            proof=donnees.proof,
+        )
+    except NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except MissingUnits as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Il reste {error.missing[0]} avant de déposer la preuve de fin.",
+        ) from error
+    except InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le parcours n’est pas démarré.",
+        ) from error
+    return _progression(session, request_id)
+
+
+@router.post("/demandes/{request_id}/cloturer", response_model=TrainingRequestOut)
+def cloturer(
+    request_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TrainingRequestOut:
+    """Clôture la formation et réinjecte la fin de parcours dans la collecte."""
+    try:
+        request = training.cloturer_formation(
+            session, request_id=request_id, employee_id=employee_id
+        )
+    except NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except MissingUnits as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Conditions non remplies : {' · '.join(error.missing)}",
+        ) from error
+    except ConsentSuspended as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Le parcours est suspendu : rétablissez votre consentement de collecte.",
+        ) from error
+    except InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le parcours n’est pas démarré.",
+        ) from error
+    return _vers_schema(session, request)
+
+
+__all__: list[Any] = ["router"]

@@ -9,12 +9,14 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     SmallInteger,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,7 +36,16 @@ class TrainingRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "training_requests"
     __table_args__ = (
         CheckConstraint("estimated_hours >= 0", name="estimated_hours_positive"),
-        UniqueConstraint("gap_id", name="uq_training_requests_gap_id"),
+        # Un écart porte une seule demande active : une nouvelle tentative est
+        # possible après un rejet, une remédiation ou un parcours annulé.
+        Index(
+            "uq_training_requests_gap_id_active",
+            "gap_id",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('PENDING', 'APPROVED', 'CHANGES_REQUESTED', 'IN_PROGRESS')"
+            ),
+        ),
     )
 
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
@@ -107,7 +118,7 @@ class TrainingProgress(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     percent: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     current_unit_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    units: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, default=dict)
+    units: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
     notes: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, default=dict)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

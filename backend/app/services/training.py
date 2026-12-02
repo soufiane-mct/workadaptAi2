@@ -1,0 +1,1033 @@
+"""Formation côté serveur : demandes, validation, progression et preuves.
+
+Le serveur est l'autorité du domaine Formation :
+
+- le parcours complet est généré **avant** la validation du superviseur ;
+- le superviseur approuve, modifie réellement ou rejette avec un motif
+  horodaté ;
+- une unité n'est terminée que si sa preuve a été vérifiée ;
+- le temps crédité est la durée du curriculum de l'unité, jamais le temps
+  passé à l'écran ;
+- la fin de formation est réinjectée dans la collecte permanente et fait
+  progresser le niveau estimé, sans clore l'écart : seule l'évaluation peut
+  prouver la maîtrise.
+"""
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import (
+    AuditEntry,
+    CollectionEvent,
+    DataSource,
+    EmployeeProfile,
+    Evidence,
+    Notification,
+    Program,
+    Skill,
+    SkillEstimate,
+    SkillEstimateHistory,
+    SkillGap,
+    StepEvidence,
+    TrainingProgress,
+    TrainingRequest,
+)
+from app.models.enums import (
+    AppNotificationType,
+    CollectionEventType,
+    CollectionSource,
+    DataSourceStatus,
+    Domain,
+    GapLifecycle,
+    SkillChangeCause,
+    SkillSource,
+    TrainingFormat,
+    TrainingRequestStatus,
+)
+from app.services.knowledge import knowledge_for
+from app.services.training_content import (
+    BuildContext,
+    apply_modification,
+    build_program,
+    capstone_of,
+    program_units,
+    unit_notions,
+)
+from app.services.verification import StepEvidenceInput, verify_step
+
+# Sujet de formation par compétence : il donne le fil concret du parcours.
+SUBJETS: dict[str, str] = {
+    "docker": "Conteneurisation d’applications",
+    "cicd": "Intégration et livraison continues",
+    "kubernetes": "Orchestration de conteneurs",
+    "angular": "Applications Angular maintenables",
+    "tests": "Stratégie de test et qualité",
+    "git": "Travail collaboratif avec Git",
+}
+
+# Rythme de travail par défaut du collaborateur (heures par semaine).
+HEURES_HEBDOMADAIRES = 6
+
+# Statuts qui bloquent une nouvelle demande sur le même écart.
+STATUTS_ACTIFS = (
+    TrainingRequestStatus.PENDING,
+    TrainingRequestStatus.APPROVED,
+    TrainingRequestStatus.CHANGES_REQUESTED,
+    TrainingRequestStatus.IN_PROGRESS,
+)
+
+
+class UnknownGap(Exception):
+    """L'écart visé n'existe pas ou n'appartient pas au collaborateur."""
+
+
+class UnknownRequest(Exception):
+    """La demande de formation n'existe pas."""
+
+
+class NotRequestOwner(Exception):
+    """La demande appartient à un autre collaborateur."""
+
+
+class DuplicateRequest(Exception):
+    """Une demande active existe déjà sur cet écart."""
+
+
+class InvalidTransition(Exception):
+    """L'action demandée n'est pas possible dans l'état courant."""
+
+
+class StepNotValidated(Exception):
+    """La preuve de l'étape n'a pas été validée par l'agent."""
+
+
+class MissingUnits(Exception):
+    """Le parcours n'est pas terminé : des conditions restent à remplir."""
+
+    def __init__(self, missing: list[str]) -> None:
+        super().__init__(" · ".join(missing))
+        self.missing = missing
+
+
+class ConsentSuspended(Exception):
+    """Le consentement de collecte est retiré : le parcours est suspendu."""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _notifier(
+    session: Session,
+    *,
+    employee_id: str | None,
+    type: AppNotificationType,
+    title: str,
+    message: str,
+    audience: list[str],
+    link: str | None = None,
+) -> None:
+    session.add(
+        Notification(
+            employee_id=employee_id,
+            type=type,
+            title=title,
+            message=message,
+            link=link,
+            audience=audience,
+        )
+    )
+
+
+def _journaliser(
+    session: Session,
+    *,
+    actor: str,
+    action: str,
+    target: str,
+    detail: str,
+    employee_id: str | None = None,
+) -> None:
+    session.add(
+        AuditEntry(
+            actor=actor,
+            action=action,
+            target=target,
+            detail=detail,
+            employee_id=employee_id,
+            at=_now(),
+        )
+    )
+
+
+def _toucher_source(session: Session, employee_id: str, code: CollectionSource, label: str) -> None:
+    """Met à jour la fiche d'une source de collecte du collaborateur."""
+    source = session.scalar(
+        select(DataSource).where(
+            DataSource.employee_id == employee_id,
+            DataSource.code == code,
+        )
+    )
+    if source is None:
+        source = DataSource(
+            employee_id=employee_id,
+            code=code,
+            label=label,
+            description=None,
+            status=DataSourceStatus.CONNECTED,
+        )
+        session.add(source)
+    source.last_sync = _now()
+    source.records = (source.records or 0) + 1
+    source.status = DataSourceStatus.CONNECTED
+
+
+# --- Lecture ----------------------------------------------------------------
+
+
+def gap_du_collaborateur(session: Session, employee_id: str, gap_id: uuid.UUID) -> SkillGap:
+    """Écart du collaborateur connecté."""
+    gap = session.get(SkillGap, gap_id)
+    if gap is None or gap.employee_id != employee_id:
+        raise UnknownGap()
+    return gap
+
+
+def demande(session: Session, request_id: uuid.UUID) -> TrainingRequest:
+    """Demande de formation."""
+    request = session.get(TrainingRequest, request_id)
+    if request is None:
+        raise UnknownRequest()
+    return request
+
+
+def demande_du_collaborateur(
+    session: Session, request_id: uuid.UUID, employee_id: str
+) -> TrainingRequest:
+    """Demande de formation appartenant au collaborateur connecté."""
+    request = demande(session, request_id)
+    if request.employee_id != employee_id:
+        raise NotRequestOwner()
+    return request
+
+
+def programme(session: Session, request_id: uuid.UUID) -> Program:
+    """Programme généré pour une demande."""
+    program = session.scalar(select(Program).where(Program.request_id == request_id))
+    if program is None:
+        raise UnknownRequest()
+    return program
+
+
+def progression(session: Session, request_id: uuid.UUID) -> TrainingProgress:
+    """Progression du collaborateur sur une demande."""
+    progress = session.scalar(
+        select(TrainingProgress).where(TrainingProgress.request_id == request_id)
+    )
+    if progress is None:
+        raise UnknownRequest()
+    return progress
+
+
+def demandes_du_collaborateur(session: Session, employee_id: str) -> list[TrainingRequest]:
+    """Demandes de formation du collaborateur connecté."""
+    return list(
+        session.scalars(
+            select(TrainingRequest)
+            .where(TrainingRequest.employee_id == employee_id)
+            .order_by(TrainingRequest.requested_at.desc())
+        ).all()
+    )
+
+
+def demandes_a_valider(session: Session) -> list[TrainingRequest]:
+    """Demandes en attente de décision du superviseur."""
+    return list(
+        session.scalars(
+            select(TrainingRequest)
+            .where(TrainingRequest.status == TrainingRequestStatus.PENDING)
+            .order_by(TrainingRequest.requested_at)
+        ).all()
+    )
+
+
+def preuves_de_unite(session: Session, request_id: uuid.UUID, unit_id: str) -> list[StepEvidence]:
+    """Preuves transmises pour une unité, de la plus récente à la plus ancienne."""
+    return list(
+        session.scalars(
+            select(StepEvidence)
+            .where(
+                StepEvidence.request_id == request_id,
+                StepEvidence.unit_id == unit_id,
+            )
+            .order_by(StepEvidence.created_at.desc())
+        ).all()
+    )
+
+
+# --- Génération -------------------------------------------------------------
+
+
+def _domaine_du_collaborateur(session: Session, employee_id: str) -> Domain:
+    """Domaine métier du collaborateur, par défaut le développement."""
+    profil = session.scalar(
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == employee_id)
+    )
+    if profil is not None and profil.domain is not None:
+        return profil.domain
+    return Domain.DEV
+
+
+def _sujet(skill_code: str, skill_label: str) -> str:
+    return SUBJETS.get(skill_code, f"{skill_label} appliqué au poste")
+
+
+def _unites_vierges(program: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"unitId": unit["id"], "status": "LOCKED", "minutesSpent": 0}
+        for unit in program_units(program)
+    ]
+
+
+def demander_formation(
+    session: Session,
+    *,
+    employee_id: str,
+    gap_id: uuid.UUID,
+    format: TrainingFormat,
+    justification: str | None = None,
+) -> TrainingRequest:
+    """Génère un parcours complet pour un écart et le soumet au superviseur.
+
+    Le programme est immédiatement disponible en lecture : rien n'est caché,
+    le superviseur voit tout le curriculum avant de décider.
+    """
+    gap = gap_du_collaborateur(session, employee_id, gap_id)
+    skill = session.get(Skill, gap.skill_id)
+    if skill is None:
+        raise UnknownGap()
+
+    active = session.scalar(
+        select(TrainingRequest).where(
+            TrainingRequest.gap_id == gap.id,
+            TrainingRequest.status.in_(STATUTS_ACTIFS),
+        )
+    )
+    if active is not None:
+        raise DuplicateRequest()
+
+    request = TrainingRequest(
+        employee_id=employee_id,
+        gap_id=gap.id,
+        format=format,
+        status=TrainingRequestStatus.PENDING,
+        justification=justification,
+        estimated_hours=0,
+    )
+    session.add(request)
+    session.flush()
+
+    subject = _sujet(skill.code, skill.label)
+    contexte = BuildContext(
+        request_id=str(request.id),
+        format=format,
+        skill_code=skill.code,
+        skill_label=skill.label,
+        subject=subject,
+        domain=_domaine_du_collaborateur(session, employee_id),
+        level_from=gap.current_level,
+        level_to=gap.target_level,
+        weekly_hours=HEURES_HEBDOMADAIRES,
+    )
+    pack = knowledge_for(skill.code, skill.label, subject, contexte.domain)
+    program = build_program(contexte, pack)
+    unites = program_units(program)
+
+    session.add(
+        Program(
+            request_id=request.id,
+            format=format,
+            title=program["title"],
+            content=program,
+            pass_score=int(program["completion"]["passScore"]),
+            duration_minutes=sum(unit["minutes"] for unit in unites),
+            completion=program["completion"],
+            version=1,
+        )
+    )
+    request.estimated_hours = float(program["estimatedHours"])
+
+    session.add(
+        TrainingProgress(
+            request_id=request.id,
+            employee_id=employee_id,
+            percent=0,
+            current_unit_id=None,
+            units=_unites_vierges(program),
+            notes={"capstoneSubmitted": False, "capstoneValidated": False},
+        )
+    )
+
+    if gap.status != GapLifecycle.EN_FORMATION:
+        gap.status = GapLifecycle.RECONNU
+
+    _notifier(
+        session,
+        employee_id=employee_id,
+        type=AppNotificationType.TRAINING_SUBMITTED,
+        title=f"Parcours généré : {program['title']}",
+        message=(
+            f"{format.value} · {program['estimatedHours']} h · "
+            f"{program['estimatedDays']} jours · {len(unites)} unités. "
+            "En attente de validation du superviseur."
+        ),
+        audience=["MANAGER", "EMPLOYEE"],
+        link=f"/app/validations/{request.id}",
+    )
+    _journaliser(
+        session,
+        actor="Agent de conception pédagogique",
+        action="Génération de parcours",
+        target=str(request.id),
+        detail=(
+            f"{program['title']} — {format.value}, {program['estimatedHours']} h, "
+            f"{len(unites)} unités, généré avant validation."
+        ),
+        employee_id=employee_id,
+    )
+
+    session.commit()
+    session.refresh(request)
+    return request
+
+
+def regenerer(
+    session: Session,
+    *,
+    employee_id: str,
+    request_id: uuid.UUID,
+    format: TrainingFormat,
+    note: str | None = None,
+) -> TrainingRequest:
+    """Nouvelle tentative après un rejet : nouveau parcours, même écart."""
+    ancienne = demande_du_collaborateur(session, request_id, employee_id)
+    if ancienne.status not in (TrainingRequestStatus.REJECTED, TrainingRequestStatus.CANCELLED):
+        raise InvalidTransition()
+
+    nouvelle = demander_formation(
+        session,
+        employee_id=employee_id,
+        gap_id=ancienne.gap_id,
+        format=format,
+        justification=note or ancienne.justification,
+    )
+    ancienne.status = TrainingRequestStatus.CANCELLED
+    ancienne.decided_at = _now()
+    ancienne.supervisor_note = note or "Nouvelle demande submitted après rejet."
+    _journaliser(
+        session,
+        actor=employee_id,
+        action="Nouvelle tentative de parcours",
+        target=str(nouvelle.id),
+        detail=f"Reprise de la demande {request_id} après rejet.",
+        employee_id=employee_id,
+    )
+    session.commit()
+    return nouvelle
+
+
+# --- Décision du superviseur ------------------------------------------------
+
+
+def decider_demande(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    decision: str,
+    actor: str,
+    actor_id: uuid.UUID | None = None,
+    note: str = "",
+    removed_unit_ids: list[str] | None = None,
+    adjusted_hours: float | None = None,
+) -> TrainingRequest:
+    """Décision du superviseur sur une demande de formation.
+
+    `decision` vaut `APPROVE`, `REJECT` ou `CHANGES`. La modification est
+    réelle : des unités peuvent être retirées et la durée ajustée.
+    """
+    request = demande(session, request_id)
+    if request.status != TrainingRequestStatus.PENDING:
+        raise InvalidTransition()
+
+    retrait = removed_unit_ids or []
+    motif = note.strip()
+
+    if decision == "REJECT":
+        if not motif:
+            raise InvalidTransition()
+        request.status = TrainingRequestStatus.REJECTED
+        request.supervisor_note = motif
+        request.decided_at = _now()
+        request.supervisor_id = actor_id
+        gap = session.get(SkillGap, request.gap_id)
+        if gap is not None:
+            gap.status = GapLifecycle.NOUVEAU
+            gap.resolved_at = None
+        skill = session.get(Skill, gap.skill_id) if gap is not None else None
+        _notifier(
+            session,
+            employee_id=request.employee_id,
+            type=AppNotificationType.TRAINING_REJECTED,
+            title=f"Parcours rejeté : {skill.label if skill is not None else ''}".strip(),
+            message=f"Motif : {motif}",
+            audience=["EMPLOYEE"],
+            link=f"/app/ecarts/{request.gap_id}",
+        )
+        _journaliser(
+            session,
+            actor=actor,
+            action="Rejet de parcours",
+            target=str(request.id),
+            detail=motif,
+            employee_id=request.employee_id,
+        )
+        session.commit()
+        session.refresh(request)
+        return request
+
+    if decision == "CHANGES":
+        if not motif:
+            raise InvalidTransition()
+        program = programme(session, request.id)
+        contenu = dict(program.content)
+        mis_a_jour = apply_modification(contenu, retrait, adjusted_hours)
+        if not program_units(mis_a_jour):
+            _journaliser(
+                session,
+                actor=actor,
+                action="Modification refusée",
+                target=str(request.id),
+                detail=(
+                    "Le retrait de toutes les unités est refusé : un parcours doit "
+                    "conserver au moins une unité."
+                ),
+                employee_id=request.employee_id,
+            )
+            session.commit()
+            raise InvalidTransition()
+
+        unites = program_units(mis_a_jour)
+        program.content = mis_a_jour
+        program.title = mis_a_jour["title"]
+        program.duration_minutes = sum(unit["minutes"] for unit in unites)
+        program.completion = mis_a_jour["completion"]
+        program.version += 1
+        request.estimated_hours = float(mis_a_jour["estimatedHours"])
+        request.status = TrainingRequestStatus.CHANGES_REQUESTED
+        request.supervisor_note = motif
+        request.decided_at = _now()
+        request.supervisor_id = actor_id
+        request.modifications = [
+            {
+                "at": _now().isoformat(),
+                "note": motif,
+                "removedUnits": retrait,
+                "adjustedHours": adjusted_hours,
+            }
+        ]
+        progress = progression(session, request.id)
+        progress.units = _unites_vierges(mis_a_jour)
+        progress.percent = 0
+        progress.current_unit_id = None
+        progress.notes = {"capstoneSubmitted": False, "capstoneValidated": False}
+        _notifier(
+            session,
+            employee_id=request.employee_id,
+            type=AppNotificationType.CHANGES_REQUESTED,
+            title=f"Modification demandée : {request.estimated_hours} h",
+            message=(
+                f"{len(retrait)} unité(s) retirée(s). Le parcours passe à "
+                f"{mis_a_jour['estimatedHours']} h. Motif : {motif}"
+            ),
+            audience=["EMPLOYEE"],
+            link=f"/app/formations/{request.id}",
+        )
+        _journaliser(
+            session,
+            actor=actor,
+            action="Modification de parcours",
+            target=str(request.id),
+            detail=(
+                f"{len(retrait)} unité(s) retirée(s), durée "
+                f"{mis_a_jour['estimatedHours']} h. {motif}"
+            ),
+            employee_id=request.employee_id,
+        )
+        session.commit()
+        session.refresh(request)
+        return request
+
+    if decision != "APPROVE":
+        raise InvalidTransition()
+
+    request.status = TrainingRequestStatus.APPROVED
+    request.supervisor_note = motif or "Parcours approuvé après revue du curriculum complet."
+    request.decided_at = _now()
+    request.supervisor_id = actor_id
+    program = programme(session, request.id)
+    _notifier(
+        session,
+        employee_id=request.employee_id,
+        type=AppNotificationType.TRAINING_APPROVED,
+        title=f"Parcours approuvé : {program.title}",
+        message=(f"{program.title} est prêt. Vous pouvez démarrer quand vous le souhaitez."),
+        audience=["EMPLOYEE"],
+        link=f"/app/formations/{request.id}",
+    )
+    _journaliser(
+        session,
+        actor=actor,
+        action="Validation de parcours",
+        target=str(request.id),
+        detail=request.supervisor_note,
+        employee_id=request.employee_id,
+    )
+    session.commit()
+    session.refresh(request)
+    return request
+
+
+# --- Exécution --------------------------------------------------------------
+
+
+def demarrer_formation(
+    session: Session, *, request_id: uuid.UUID, employee_id: str
+) -> TrainingProgress:
+    """Démarre le parcours approuvé et met l'écart en formation."""
+    request = demande_du_collaborateur(session, request_id, employee_id)
+    if request.status not in (
+        TrainingRequestStatus.APPROVED,
+        TrainingRequestStatus.CHANGES_REQUESTED,
+    ):
+        raise InvalidTransition()
+
+    program = programme(session, request.id)
+    progress = progression(session, request.id)
+    # Les unités sont recopiées : une colonne JSON ne détecte pas une
+    # modification faite dans les dictionnaires déjà chargés.
+    unites = [dict(item) for item in (progress.units or [])]
+    for index, unite in enumerate(unites):
+        unite["status"] = "AVAILABLE" if index == 0 else "LOCKED"
+    progress.units = unites
+    progress.current_unit_id = unites[0]["unitId"] if unites else None
+    progress.notes = {**(progress.notes or {}), "startedAt": _now().isoformat()}
+
+    request.status = TrainingRequestStatus.IN_PROGRESS
+    request.started_at = _now()
+    if request.decided_at is None:
+        request.decided_at = _now()
+
+    gap = session.get(SkillGap, request.gap_id)
+    if gap is not None:
+        gap.status = GapLifecycle.EN_FORMATION
+        gap.request_id = request.id
+
+    _notifier(
+        session,
+        employee_id=employee_id,
+        type=AppNotificationType.TRAINING_STARTED,
+        title=f"Formation démarrée : {program.title}",
+        message=(
+            f"{len(unites)} unités, {request.estimated_hours} h estimées. "
+            "La collecte continue pendant la formation."
+        ),
+        audience=["EMPLOYEE", "MANAGER"],
+        link=f"/app/formations/{request.id}",
+    )
+    _journaliser(
+        session,
+        actor="Agent de formation",
+        action="Démarrage de formation",
+        target=str(request.id),
+        detail=f"{program.title} démarré, {len(unites)} unités à réaliser.",
+        employee_id=employee_id,
+    )
+    session.commit()
+    session.refresh(progress)
+    return progress
+
+
+def deposer_preuve(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    employee_id: str,
+    unit_id: str,
+    evidence: StepEvidenceInput,
+) -> StepEvidence:
+    """Transmet une preuve d'étape et enregistre le verdict de l'agent."""
+    request = demande_du_collaborateur(session, request_id, employee_id)
+    if request.status != TrainingRequestStatus.IN_PROGRESS:
+        raise InvalidTransition()
+
+    program = programme(session, request.id)
+    unite = next((unit for unit in program_units(program.content) if unit["id"] == unit_id), None)
+    if unite is None:
+        raise InvalidTransition()
+
+    # Le temps attendu est celui du curriculum : le client ne peut pas l'inflater.
+    evidence.expected_minutes = int(unite["minutes"])
+    verification = verify_step(
+        unit_title=unite["title"],
+        notions=unit_notions(program.content, unit_id),
+        evidence=evidence,
+    )
+
+    trace = StepEvidence(
+        request_id=request.id,
+        employee_id=employee_id,
+        unit_id=unit_id,
+        verification=verification.as_dict(),
+        verified=verification.verdict == "VALIDE",
+    )
+    session.add(trace)
+    # L'identifiant de la preuve est nécessaire pour dédupliquer l'événement
+    # de collecte : deux proofs du même score restent deux événements distincts.
+    session.flush()
+
+    evenement = CollectionEvent(
+        employee_id=employee_id,
+        event_id=f"sv-{trace.id}",
+        source=CollectionSource.TRAINING_STEP,
+        event_type=CollectionEventType.STEP_VERIFICATION,
+        occurred_at=_now(),
+        label=(
+            f"Étape {'validée' if verification.verdict == 'VALIDE' else 'renvoyée'} "
+            f"— {unite['title']}"
+        ),
+        detail=(
+            f"Preuve vérifiée par l’agent ({verification.score}/100)."
+            if verification.verdict == "VALIDE"
+            else (
+                f"Preuve insuffisante ({verification.score}/100) : "
+                f"{len(verification.gaps)} point(s) bloquant(s) signalés."
+            )
+        ),
+        skill_codes=[],
+        observed=True,
+        confidence=verification.confidence,
+        proof=f"Vérification d’étape {unit_id}",
+        payload=verification.as_dict(),
+    )
+    session.add(evenement)
+    _toucher_source(session, employee_id, CollectionSource.TRAINING_STEP, "Vérification d’étape")
+
+    _journaliser(
+        session,
+        actor=verification.agent,
+        action="Vérification d’une preuve d’étape",
+        target=str(request.id),
+        detail=(
+            f"{unite['title']} — verdict {verification.verdict} "
+            f"({verification.score}/100). {len(verification.gaps)} gap(s)."
+        ),
+        employee_id=employee_id,
+    )
+
+    if verification.verdict != "VALIDE":
+        _notifier(
+            session,
+            employee_id=employee_id,
+            type=AppNotificationType.TRAINING_STEP_REJECTED,
+            title=(
+                f"Étape renvoyée : {unite['title']}"
+                if verification.verdict == "REJETE"
+                else f"Étape incomplète : {unite['title']}"
+            ),
+            message=verification.feedback,
+            audience=["EMPLOYEE"],
+            link=f"/app/formations/{request.id}",
+        )
+
+    session.commit()
+    session.refresh(trace)
+    return trace
+
+
+def terminer_unite(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    employee_id: str,
+    unit_id: str,
+    notes: str | None = None,
+) -> TrainingProgress:
+    """Termine une unité dont la preuve a été validée.
+
+    Le temps crédité est la durée du curriculum de l'unité : le temps réellement
+    passé à l'écran ne crédite rien, il est seulement tracé.
+    """
+    request = demande_du_collaborateur(session, request_id, employee_id)
+    if request.status != TrainingRequestStatus.IN_PROGRESS:
+        raise InvalidTransition()
+
+    program = programme(session, request.id)
+    unites = program_units(program.content)
+    definition = next((unit for unit in unites if unit["id"] == unit_id), None)
+    if definition is None:
+        raise InvalidTransition()
+
+    progress = progression(session, request.id)
+    items = [dict(item) for item in (progress.units or [])]
+    index = next(
+        (position for position, item in enumerate(items) if item["unitId"] == unit_id), None
+    )
+    if index is None:
+        raise InvalidTransition()
+    if items[index].get("status") == "DONE":
+        return progress
+
+    preuves = preuves_de_unite(session, request.id, unit_id)
+    if not preuves or not preuves[0].verified:
+        raise StepNotValidated()
+
+    credited = int(definition["minutes"])
+    items[index].update(
+        {
+            "status": "DONE",
+            "completedAt": _now().isoformat(),
+            "minutesSpent": credited,
+            "checkpointPassed": True,
+            "notes": notes if notes is not None else items[index].get("notes"),
+        }
+    )
+    if index + 1 < len(items) and items[index + 1].get("status") == "LOCKED":
+        items[index + 1]["status"] = "AVAILABLE"
+        progress.current_unit_id = items[index + 1]["unitId"]
+    else:
+        progress.current_unit_id = None
+
+    progress.units = items
+    progress.percent = _pourcentage(items)
+
+    if all(item.get("status") == "DONE" for item in items):
+        _notifier(
+            session,
+            employee_id=employee_id,
+            type=AppNotificationType.TRAINING_MILESTONE,
+            title="Toutes les unités sont terminées",
+            message=(f"Il reste la preuve de fin : {capstone_of(program.content)['title']}."),
+            audience=["EMPLOYEE"],
+            link=f"/app/formations/{request.id}",
+        )
+
+    session.commit()
+    session.refresh(progress)
+    return progress
+
+
+def deposer_preuve_fin(
+    session: Session, *, request_id: uuid.UUID, employee_id: str, proof: str
+) -> TrainingProgress:
+    """Dépose et valide la preuve de fin du parcours."""
+    request = demande_du_collaborateur(session, request_id, employee_id)
+    if request.status != TrainingRequestStatus.IN_PROGRESS:
+        raise InvalidTransition()
+
+    texte = proof.strip()
+    if len(texte) < 20:
+        raise InvalidTransition()
+
+    program = programme(session, request.id)
+    progress = progression(session, request.id)
+    manquantes = [item["unitId"] for item in (progress.units or []) if item.get("status") != "DONE"]
+    if manquantes:
+        raise MissingUnits([f"{len(manquantes)} unité(s) non terminée(s)"])
+
+    progress.notes = {
+        **(progress.notes or {}),
+        "capstoneSubmitted": True,
+        "capstoneValidated": True,
+        "capstoneProof": texte,
+    }
+    _journaliser(
+        session,
+        actor="Agent de formation",
+        action="Preuve de fin déposée",
+        target=str(request.id),
+        detail=f"{capstone_of(program.content)['title']} — {texte[:120]}",
+        employee_id=employee_id,
+    )
+    session.commit()
+    session.refresh(progress)
+    return progress
+
+
+def _pourcentage(items: list[dict[str, Any]]) -> int:
+    termines = sum(1 for item in items if item.get("status") == "DONE")
+    total = len(items) or 1
+    return round(termines / total * 100)
+
+
+def conditions_de_fin(session: Session, request: TrainingRequest) -> list[str]:
+    """Conditions de fin encore manquantes pour un parcours."""
+    program = programme(session, request.id)
+    progress = progression(session, request.id)
+    criteria = program.completion
+    missing: list[str] = []
+
+    manquantes = [item for item in (progress.units or []) if item.get("status") != "DONE"]
+    if manquantes:
+        missing.append(f"{len(manquantes)} unité(s) non terminée(s)")
+
+    if criteria.get("requireAllCheckpoints"):
+        echecs = [
+            item
+            for item in (progress.units or [])
+            if item.get("status") == "DONE" and item.get("checkpointPassed") is False
+        ]
+        if echecs:
+            missing.append(f"{len(echecs)} point(s) de contrôle formatif(s) non validé(s)")
+
+    minutes = sum(int(item.get("minutesSpent") or 0) for item in (progress.units or []))
+    minimum = int(criteria.get("minMinutes") or 0)
+    if minutes < minimum:
+        missing.append(f"{round((minimum - minutes) / 60)} h de travail encore à fournir")
+
+    if criteria.get("requireCapstone") and not (progress.notes or {}).get("capstoneValidated"):
+        missing.append(f"preuve de fin non déposée ({criteria.get('evidenceLabel', '')})")
+
+    return missing
+
+
+def cloturer_formation(
+    session: Session, *, request_id: uuid.UUID, employee_id: str
+) -> TrainingRequest:
+    """Clôture la formation et réinjecte la fin de parcours dans la collecte."""
+    request = demande_du_collaborateur(session, request_id, employee_id)
+    if request.status != TrainingRequestStatus.IN_PROGRESS:
+        raise InvalidTransition()
+
+    missing = conditions_de_fin(session, request)
+    if missing:
+        raise MissingUnits(missing)
+
+    program = programme(session, request.id)
+    progress = progression(session, request.id)
+    contenu = program.content
+    minutes = sum(int(item.get("minutesSpent") or 0) for item in (progress.units or []))
+    unites_terminees = sum(1 for item in (progress.units or []) if item.get("status") == "DONE")
+
+    request.status = TrainingRequestStatus.COMPLETED
+    request.completed_at = _now()
+    progress.percent = 100
+    progress.completed_at = _now()
+    progress.notes = {**(progress.notes or {}), "masterGatePassed": True}
+
+    # Réinjection dans la collecte permanente.
+    niveau = round(
+        int(contenu["levelFrom"]) + (int(contenu["levelTo"]) - int(contenu["levelFrom"])) * 0.6
+    )
+    preuve = (progress.notes or {}).get("capstoneProof") or capstone_of(contenu)["deliverable"]
+    evenement = CollectionEvent(
+        employee_id=employee_id,
+        event_id=f"tc-{request.id}",
+        source=CollectionSource.TRAINING_COMPLETION,
+        event_type=CollectionEventType.TRAINING_DONE,
+        occurred_at=_now(),
+        label=f"Formation terminée — {program.title}",
+        detail=(
+            f"{unites_terminees} unité(s) terminée(s), {round(minutes / 60)} h de travail, "
+            f"preuve : {preuve.rstrip('. ')}."
+        ),
+        skill_codes=[contenu["skillCode"]],
+        observed=True,
+        confidence=0.8,
+        proof=preuve,
+        payload={
+            "requestId": str(request.id),
+            "programTitle": program.title,
+            "levelFrom": contenu["levelFrom"],
+            "levelTo": contenu["levelTo"],
+            "minutesSpent": minutes,
+            "unitsDone": unites_terminees,
+        },
+    )
+    session.add(evenement)
+    _toucher_source(
+        session, employee_id, CollectionSource.TRAINING_COMPLETION, "Formation terminée"
+    )
+
+    # Le niveau progresse, mais l'écart n'est pas clos : l'évaluation décide.
+    gap = session.get(SkillGap, request.gap_id)
+    skill = session.get(Skill, gap.skill_id) if gap is not None else None
+    if gap is not None and skill is not None:
+        estimation = session.scalar(
+            select(SkillEstimate).where(
+                SkillEstimate.employee_id == employee_id,
+                SkillEstimate.skill_id == skill.id,
+            )
+        )
+        if estimation is not None:
+            session.add(
+                SkillEstimateHistory(
+                    employee_id=employee_id,
+                    skill_id=skill.id,
+                    previous_level=estimation.level,
+                    new_level=niveau,
+                    cause=SkillChangeCause.FORMATION,
+                    confidence=0.8,
+                    evidence_ids=[str(evenement.id)],
+                )
+            )
+            estimation.level = niveau
+            estimation.source = SkillSource.OBSERVED
+            estimation.confidence = 0.8
+            estimation.last_assessed_at = _now()
+            estimation.trend = 1
+        gap.current_level = niveau
+        gap.status = GapLifecycle.PARTIELLEMENT_RESOLU
+        gap.resolved_at = None
+        session.add(
+            Evidence(
+                employee_id=employee_id,
+                gap_id=gap.id,
+                source=CollectionSource.TRAINING_COMPLETION,
+                label=f"Formation terminée — {program.title}",
+                observed_at=_now(),
+                verified=True,
+                weight=0.8,
+                payload={"requestId": str(request.id), "niveau": niveau},
+            )
+        )
+
+    _notifier(
+        session,
+        employee_id=employee_id,
+        type=AppNotificationType.TRAINING_COMPLETED,
+        title=f"Formation terminée : {contenu['skillLabel']}",
+        message=(
+            "Votre preuve de fin est enregistrée. Choisissez maintenant votre méthode "
+            "d’évaluation parmi les cinq disponibles."
+        ),
+        audience=["EMPLOYEE", "MANAGER"],
+        link=f"/app/evaluations/{request.id}",
+    )
+    _journaliser(
+        session,
+        actor="Agent de formation",
+        action="Fin de formation",
+        target=str(request.id),
+        detail=(
+            f"{program.title} terminé — {unites_terminees} unités, "
+            f"{round(minutes / 60)} h, preuve déposée."
+        ),
+        employee_id=employee_id,
+    )
+    session.commit()
+    session.refresh(request)
+    return request

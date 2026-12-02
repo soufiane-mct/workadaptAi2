@@ -11,7 +11,6 @@ from app.models import (
     DataSource,
     Device,
 )
-from app.models.enums import CollectionEventType, CollectionSource
 from app.schemas.collection import (
     CollectionEventOut,
     CollectionRunOut,
@@ -26,6 +25,7 @@ from app.services.collection import (
     CollectionNotAllowed,
     DeviceAlreadyRegistered,
     agreger_observations,
+    faits_de_formation,
     ingest_batch,
     register_device,
 )
@@ -125,13 +125,21 @@ def lister_observations(
     employee_id: str = Depends(employee_id_de),
     session: Session = Depends(get_db),
 ) -> list[CollectionEventOut]:
-    """Fil des observations du collaborateur, regroupées par outil et par jour."""
+    """Fil des observations du collaborateur, regroupées par outil et par jour.
+
+    Les faits de formation — preuves d'étape, fin de parcours, résultat
+    d'évaluation — sont réinjectés dans la même collecte et apparaissent donc
+    dans ce fil, avec leur propre source.
+    """
+    observations = agreger_observations(session, employee_id, jours=jours)
+    observations.extend(faits_de_formation(session, employee_id, jours=jours))
+    observations.sort(key=lambda observation: observation.at, reverse=True)
     return [
         CollectionEventOut(
             id=observation.id,
             at=observation.at,
-            source=CollectionSource.COLLECTOR,
-            type=CollectionEventType.APP_USAGE,
+            source=observation.source,
+            type=observation.type,
             label=observation.label,
             detail=observation.detail,
             skill_codes=observation.skill_codes,
@@ -139,7 +147,7 @@ def lister_observations(
             confidence=observation.confidence,
             proof=observation.proof,
         )
-        for observation in agreger_observations(session, employee_id, jours=jours)
+        for observation in observations
     ]
 
 

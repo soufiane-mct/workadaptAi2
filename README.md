@@ -73,12 +73,15 @@ pip install -e ".[dev]"
 Copy-Item .env.example .env
 alembic upgrade head
 python -m app.db.seed
-uvicorn app.main:app --reload
+uvicorn app.main:app --port 8010 --reload
 ```
 
-- API : `http://localhost:8000` — documentation `/docs`, santé `/health` ;
+- API : `http://localhost:8010` — documentation `/docs`, santé `/health` ;
 - PostgreSQL 16 sur le port **5433** (le 5432 est déjà occupé sur cette
   machine) : bases `workadapt` (développement) et `workadapt_test` (tests).
+
+> Le port 8010 est retenu pour l'API parce que le port 8000 est déjà occupé sur
+> cette machine.
 
 Le frontend reste volontairement en mode démonstration autonome ; le port
 `WorkAdaptApi` est déjà en place et le raccordement aux écrans arrive dans les

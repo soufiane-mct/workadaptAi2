@@ -68,6 +68,7 @@ vérité.
 | B-01 | Base de données et schéma serveur | `backend/app/models/*`, `backend/migrations/versions/*` | `backend/tests/test_schema.py`, `backend/tests/test_seed.py` | 26 tables créées, écarts calculés par PostgreSQL, seuil stocké par programme |
 | B-02 | Authentification serveur et rôle décidé par le serveur | `backend/app/api/v1/auth.py`, `backend/app/api/v1/admin.py`, `backend/app/api/deps.py`, `backend/app/services/accounts.py`, `backend/app/core/security.py` | `backend/tests/test_auth.py` — 29 cas : mot de passe haché, doublon d'e-mail, politique de mot de passe, rotation du rafraîchissement, déconnexion, garde par rôle, rôle non usurpable | `POST /api/v1/auth/register`, `login`, `refresh`, `logout`, `GET /api/v1/auth/me` et l'espace administrateur répondent en français ; un rôle refusé donne bien « Accès refusé pour votre rôle » |
 | B-03 | Espace collaborateur et collecte permanente côté serveur | `backend/app/api/v1/profile.py`, `backend/app/api/v1/collection.py`, `backend/app/services/profile.py`, `backend/app/services/skills.py`, `backend/app/services/collection.py` | `backend/tests/test_profile.py` — 11 cas : profil, consentements, compétences, propriété ; `backend/tests/test_collection.py` — 20 cas : rattachement de poste, déduplication, retrait de consentement, agrégation par outil et par jour | Le profil et les écarts du collaborateur connecté sont restitués ; le collecteur local envoie ses relevés à `POST /api/v1/collecte/evenements` sans être modifié, et le fil des observations est regroupé par outil et par jour en français |
+| B-04 | Formation côté serveur : curriculum, décision, preuves et clôture | `backend/app/api/v1/training.py`, `backend/app/services/training.py`, `backend/app/services/training_content.py`, `backend/app/services/verification.py`, `backend/app/services/knowledge.py`, `backend/app/data/knowledge.json` | `backend/tests/test_training.py` — 28 cas : sept formats distincts, seuil 75, curriculum avant validation, modification réelle du superviseur, rejet avec motif, nouvelle tentative après rejet, preuve superficielle refusée, temps crédité égal au curriculum, fin de parcours réinjectée et visible dans le fil, écart non clôturé, preuves invisibles pour un autre collaborateur | Le parcours complet est lisible avant la décision ; une unité n'est terminée qu'après validation de sa preuve ; la fin de formation réinjecte un événement « Formation terminée » dans le fil et laisse l'écart « Partiellement résolu » |
 
 ## Règles de correction
 
@@ -91,7 +92,15 @@ ligne correspondante :
 8. **consentement ou propriété d'une ressource personnelle** : côté serveur
    `backend/app/services/profile.py`, `backend/app/services/collection.py` et
    `backend/tests/test_profile.py` ; côté frontend `data.service.ts` et
-   `ownership.persistence.spec.ts`.
+   `ownership.persistence.spec.ts` ;
+9. **curriculum, preuve d'étape ou temps crédité** : côté serveur
+   `backend/app/services/training_content.py`,
+   `backend/app/services/verification.py`, `backend/app/services/training.py`
+   et `backend/tests/test_training.py` ; côté frontend
+   `core/data/training/builders.ts`, `core/data/training/helpers.ts`,
+   `core/data/step-verification.service.ts` et leurs tests. Les deux
+   implémentations doivent rester des ports fidèles : toute divergence de
+   format, de durée, de seuil ou de pondération est un défaut.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.

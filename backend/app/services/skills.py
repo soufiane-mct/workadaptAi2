@@ -47,6 +47,7 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
 
     return [
         GapOut(
+            id=ecart.id,
             skill_code=skill.code,
             skill_label=skill.label,
             current_level=ecart.current_level,

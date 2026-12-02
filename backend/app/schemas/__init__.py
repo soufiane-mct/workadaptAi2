@@ -21,8 +21,20 @@ from app.schemas.collection import (
 )
 from app.schemas.profile import ConsentOut, ConsentUpdate, ProfileOut, ProfileUpdate
 from app.schemas.skills import GapOut, SkillOut, SkillsOverview
+from app.schemas.training import (
+    CapstoneIn,
+    EvidenceItemIn,
+    ProgramOut,
+    StepEvidenceIn,
+    StepEvidenceOut,
+    TrainingDecisionIn,
+    TrainingProgressOut,
+    TrainingRequestIn,
+    TrainingRequestOut,
+)
 
 __all__ = [
+    "CapstoneIn",
     "CollectionEventOut",
     "CollectionRunOut",
     "CollectorEvent",
@@ -32,6 +44,7 @@ __all__ = [
     "DeviceOut",
     "DeviceRegistration",
     "DeviceWithToken",
+    "EvidenceItemIn",
     "GapOut",
     "IngestionBatch",
     "IngestionReportOut",
@@ -39,10 +52,17 @@ __all__ = [
     "LogoutInput",
     "ProfileOut",
     "ProfileUpdate",
+    "ProgramOut",
     "RefreshInput",
     "RegisterInput",
     "SkillOut",
     "SkillsOverview",
+    "StepEvidenceIn",
+    "StepEvidenceOut",
     "TokenPair",
+    "TrainingDecisionIn",
+    "TrainingProgressOut",
+    "TrainingRequestIn",
+    "TrainingRequestOut",
     "UserOut",
 ]
