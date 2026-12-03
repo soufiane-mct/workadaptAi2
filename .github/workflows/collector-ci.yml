@@ -1,0 +1,67 @@
+name: Collecteur CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'workadapt/**'
+      - 'tests/**'
+      - 'catalogs/**'
+      - 'config.json'
+      - 'workadapt_agent.py'
+      - 'pytest.ini'
+      - 'requirements-dev.txt'
+      - '.github/workflows/collector-ci.yml'
+  pull_request:
+    paths:
+      - 'workadapt/**'
+      - 'tests/**'
+      - 'catalogs/**'
+      - 'config.json'
+      - 'workadapt_agent.py'
+      - 'pytest.ini'
+      - 'requirements-dev.txt'
+      - '.github/workflows/collector-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collector-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests du collecteur
+    runs-on: ubuntu-latest
+
+    env:
+      PYTHONIOENCODING: utf-8
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v5
+
+      - name: Installer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      # Le collecteur n'a aucune dépendance d'exécution : il n'utilise que la
+      # bibliothèque standard. Seul `pytest` est nécessaire ici ; PyInstaller
+      # ne sert qu'à la construction de l'exécutable Windows, hors périmètre
+      # de cette intégration continue.
+      - name: Installer les dépendances de test
+        run: pip install "pytest>=8"
+
+      - name: Tests
+        run: python -m pytest
+
+      - name: Vérifier que les tests n'ont rien écrit dans data/
+        run: |
+          if [ -n "$(git status --porcelain -- data/)" ]; then
+            echo "::error title=Collecteur CI::Les tests ont modifié le dossier data/ — ils doivent rester confinés à tmp_path."
+            git status --porcelain -- data/
+            exit 1
+          fi
+          echo "data/ est resté intact."

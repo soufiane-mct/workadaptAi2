@@ -99,6 +99,10 @@ jobs:
         working-directory: backend
         run: python scripts/recette_api.py
 
+      - name: Recette du collecteur vers l'API
+        working-directory: backend
+        run: python scripts/recette_collector.py
+
       - name: Construire la cible serveur
         working-directory: frontend
         run: npm run build:server

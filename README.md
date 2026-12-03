@@ -237,26 +237,88 @@ confiance), `context` (OS, écrans, session) et, si activé, `input`
 (`data/workadapt_summary_daily.json`) agrège temps par outil, domaine, tâche,
 rôle et langage.
 
-## Sync vers un serveur
+## Sync vers l'API WorkAdapt (port 8010)
 
-Dans `config.json` :
+Le point d'entrée du produit est l'API FastAPI du dossier `backend/` :
+
+```
+POST http://127.0.0.1:8010/api/v1/collecte/evenements
+```
+
+Ce n'est **pas** le petit serveur local décrit plus bas (port 8787), qui est un
+utilitaire hors produit.
+
+### 1. Enregistrer le poste et obtenir son jeton de synchronisation
+
+Chaque poste émetteur possède son propre jeton opaque, stocké **haché** côté
+serveur et délivré **une seule fois** :
+
+```powershell
+cd backend
+python -m app.db.device --email soufiane.mechta@workadapt.demo
+```
+
+La commande affiche le `sync_token` et l'identifiant du poste. Options :
+`--device-id` (par défaut : `sha256(nom de la machine)[:16]`, identique à celui
+calculé par le collecteur), `--label`, `--platform` et `--force` (ré-émission
+du jeton d'un poste déjà enregistré). Un refus est motivé : compte inconnu,
+inactif, rôle non validé ou absence d'espace collaborateur.
+
+### 2. Activer la synchronisation, sans modifier le fichier livré
+
+`config.json` reste livré avec `"sync": {"enabled": false, "endpoint": ""}` :
+**la synchronisation est désactivée par défaut**. Elle s'active avec un
+fichier de configuration local, non versionné par Git :
 
 ```json
-"sync": {
-  "enabled": true,
-  "endpoint": "http://127.0.0.1:8787/api/v1/events",
-  "batch_size": 500,
-  "batch_seconds": 60,
-  "timeout_seconds": 20,
-  "verify_tls": true
+// data/config.local.json
+{
+  "sync": {
+    "enabled": true,
+    "endpoint": "http://127.0.0.1:8010/api/v1/collecte/evenements"
+  }
 }
 ```
 
-Le token se met dans la variable d'environnement `WORKADAPT_TOKEN` (jamais dans
-le fichier de config). L'upload reprend après coupure via un curseur SQLite ;
-les doublons sont éliminés côté serveur par `event_id`.
+Le jeton ne s'écrit **jamais** dans un fichier : il passe par l'environnement.
 
-Serveur d'ingestion (stdlib, zéro dépendance) :
+```powershell
+$env:WORKADAPT_TOKEN = "<jeton affiché par la commande ci-dessus>"
+python .\workadapt_agent.py --config .\data\config.local.json
+```
+
+### 3. Ce que garantit le raccordement
+
+- **Consentement** : sans consentement de collecte actif côté serveur,
+  l'ingestion est refusée (`403`). Le retrait du consentement révoque les
+  jetons de poste : le collecteur reçoit alors `401`.
+- **Dédoublonnage** : les doublons sont éliminés côté serveur par `event_id`.
+- **Reprise** : l'upload reprend après coupure via un curseur SQLite local.
+- **Cloisonnement** : le collaborateur et son poste sont déterminés par le
+  jeton, jamais par un paramètre de la requête.
+
+### Nettoyage local du poste
+
+La copie brute de l'activité reste sur le poste (`data/agent_state.db`,
+`data/workadapt_events_v3*.jsonl`) : le serveur ne peut pas l'effacer. Pour
+supprimer cette copie locale après avoir révoqué le poste côté serveur :
+
+```powershell
+# 1) Arrêter le collecteur (Ctrl+C dans le terminal lancé)
+# 2) Effacer l'état local et les journaux d'événements
+Remove-Item .\data\agent_state.db, .\data\agent_state.db-wal, .\data\agent_state.db-shm -ErrorAction SilentlyContinue
+Remove-Item .\data\workadapt_events_v3*.jsonl -ErrorAction SilentlyContinue
+# 3) Le fichier de configuration local reste : il ne contient aucune donnée personnelle
+```
+
+La rétention locale par défaut reste de 30 jours (`config.json`, champ
+`privacy.retention_days`), appliquée par le collecteur.
+
+### Serveur local d'ingestion (utilitaire hors produit)
+
+Serveur d'ingestion de secours (stdlib, zéro dépendance), conservé pour un
+usage local autonome. **Il n'est pas utilisé par le produit WorkAdapt AI** :
+ni par l'API, ni par l'interface, ni par l'intégration continue.
 
 ```powershell
 python -m server.app --host 127.0.0.1 --port 8787
@@ -311,7 +373,7 @@ workadapt_agent.py           point d'entrée
 config.json                  configuration
 catalogs/                    apps, documents, domains, roles (JSON)
 scripts/                     build / install / uninstall Windows
-server/app.py                serveur d'ingestion + résumé
+server/app.py                serveur d'ingestion local (hors produit)
 workadapt/
   config.py                  chargement config (relatif à l'exe si figé)
   core.py                    boucle de l'agent

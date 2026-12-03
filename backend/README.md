@@ -197,24 +197,50 @@ provient du jeton, aucun paramètre d'URL ne peut désigner un autre collaborate
 
 ### Raccorder le collecteur local (sans le modifier)
 
-Le collecteur produit déjà le format attendu. Il suffit de lui indiquer
-l'adresse de l'API et le jeton du poste, dans son fichier `config.json` :
+Le collecteur produit déjà le format attendu : **aucune modification de
+`workadapt/` n'est nécessaire**. Il suffit de lui indiquer l'adresse de l'API
+et le jeton du poste.
+
+**1. Enregistrer le poste et obtenir son jeton de synchronisation**
+
+```powershell
+cd backend
+python -m app.db.device --email soufiane.mechta@workadapt.demo
+```
+
+La commande rattache le poste au collaborateur et affiche son `sync_token`,
+délivré **une seule fois** : le serveur n'en conserve que l'empreinte SHA-256.
+Options : `--device-id` (par défaut `sha256(nom de la machine)[:16]`, valeur
+identique à celle calculée par le collecteur), `--label`, `--platform` et
+`--force` (ré-émission du jeton d'un poste déjà enregistré). Un refus est
+motivé : compte inconnu, inactif, rôle non validé ou absence d'espace
+collaborateur. Chaque opération est journalisée dans l'audit.
+
+**2. Activer la synchronisation, sans modifier le fichier livré**
+
+Le fichier `config.json` du dépôt reste livré avec `"sync": {"enabled":
+false, "endpoint": ""}` : la synchronisation est **désactivée par défaut**.
+Elle s'active avec un fichier de configuration local, non versionné par Git
+(`data/config.local.json`) :
 
 ```json
 {
   "sync": {
     "enabled": true,
-    "endpoint": "http://localhost:8010/api/v1/collecte/evenements"
+    "endpoint": "http://127.0.0.1:8010/api/v1/collecte/evenements"
   }
 }
 ```
 
-Le jeton de synchronisation se récupère une fois, via
-`POST /api/v1/collecte/appareils`, puis se passe au collecteur dans la
-variable d'environnement `WORKADAPT_TOKEN` (le collecteur l'envoie dans
-l'en-tête `Authorization`).
+Le jeton ne s'écrit **jamais** dans un fichier : il passe par l'environnement,
+et le collecteur l'envoie dans l'en-tête `Authorization`.
 
-Règles appliquées côté serveur :
+```powershell
+$env:WORKADAPT_TOKEN = "<jeton affiché par la commande ci-dessus>"
+python .\workadapt_agent.py --config .\data\config.local.json
+```
+
+**3. Règles appliquées côté serveur**
 
 - chaque poste est rattaché à un collaborateur et ne peut l'être qu'une fois ;
 - seul le jeton **du poste** autorise une ingestion : un jeton de session ne
@@ -230,6 +256,15 @@ Règles appliquées côté serveur :
 - les faits de formation réinjectés dans la collecte (preuve d'étape, fin de
   parcours, résultat d'évaluation) apparaissent dans **le même fil**, avec
   leur propre source.
+
+**4. Nettoyage local du poste**
+
+La copie brute de l'activité reste sur le poste (`data/agent_state.db`,
+`data/workadapt_events_v3*.jsonl`) : le serveur ne peut pas l'effacer. Pour
+supprimer cette copie locale après avoir révoqué le poste côté serveur,
+arrêter le collecteur puis effacer ces fichiers ; le fichier de configuration
+local reste, il ne contient aucune donnée personnelle. La rétention locale par
+défaut reste de 30 jours.
 
 ## Formation côté serveur (B4)
 

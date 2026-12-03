@@ -17,5 +17,6 @@ data/*.json
 data/*.db
 data/*.db-*
 data/*.log
+data/config.local.json
 server/*.db
 server/*.db-*
