@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { connectPage, delay } from './cdp.mjs';
+import { signalerEchec } from './harness.mjs';
 
 /**
  * Smoke navigateur piloté par le protocole DevTools.
@@ -8,6 +9,21 @@ import { connectPage, delay } from './cdp.mjs';
  * le certificat, les gardes RH/administrateur et le tiroir mobile. Le script
  * est lancé par `run.mjs`, qui fournit `APP_ORIGIN` et `CDP_ORIGIN`.
  */
+
+/**
+ * Signale un arrêt inattendu à la plateforme d'intégration continue.
+ *
+ * L'annotation attachée au job reste lisible sans les droits d'administration
+ * sur le journal : un échec en intégration continue garde ainsi sa cause.
+ */
+function signalerCrash(erreur) {
+  const message = erreur instanceof Error ? (erreur.stack ?? erreur.message) : String(erreur);
+  signalerEchec(message, 'Recette navigateur');
+  process.exit(1);
+}
+
+process.on('uncaughtException', signalerCrash);
+process.on('unhandledRejection', signalerCrash);
 
 const APP_ORIGIN = process.env.APP_ORIGIN ?? 'http://127.0.0.1:4310';
 const CDP_ORIGIN = process.env.CDP_ORIGIN ?? 'http://127.0.0.1:9223';

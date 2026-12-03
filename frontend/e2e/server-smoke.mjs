@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { connectPage, delay } from './cdp.mjs';
+import { signalerEchec } from './harness.mjs';
 
 /**
  * Recette navigateur du mode serveur.
@@ -9,6 +10,21 @@ import { connectPage, delay } from './cdp.mjs';
  * lancée par `run-server.mjs`, qui fournit `APP_ORIGIN`, `CDP_ORIGIN` et
  * `WORKADAPT_API_URL`.
  */
+
+/**
+ * Signale un arrêt inattendu à la plateforme d'intégration continue.
+ *
+ * L'annotation attachée au job reste lisible sans les droits d'administration
+ * sur le journal : un échec en intégration continue garde ainsi sa cause.
+ */
+function signalerCrash(erreur) {
+  const message = erreur instanceof Error ? (erreur.stack ?? erreur.message) : String(erreur);
+  signalerEchec(message, 'Recette serveur');
+  process.exit(1);
+}
+
+process.on('uncaughtException', signalerCrash);
+process.on('unhandledRejection', signalerCrash);
 
 const APP_ORIGIN = process.env.APP_ORIGIN ?? 'http://localhost:4200';
 const CDP_ORIGIN = process.env.CDP_ORIGIN ?? 'http://127.0.0.1:9224';
@@ -22,6 +38,7 @@ const DEMO_PASSWORD = process.env.WORKADAPT_SEED_PASSWORD ?? 'Demo2026!';
 
 let ok = 0;
 let ko = 0;
+const echecs = [];
 
 /** Affiche le résultat d'un contrôle et tient le décompte. */
 function etape(titre, condition, detail = '') {
@@ -30,6 +47,7 @@ function etape(titre, condition, detail = '') {
     console.log(`OK   ${titre}${detail ? ` — ${detail}` : ''}`);
   } else {
     ko += 1;
+    echecs.push(`${titre}${detail ? ` — ${detail}` : ''}`);
     console.log(`ECHEC ${titre}${detail ? ` — ${detail}` : ''}`);
   }
 }
@@ -334,5 +352,18 @@ console.log();
 console.log(`RECETTE SERVEUR : ${ok} contrôle(s) réussi(s), ${ko} échec(s).`);
 page.close();
 if (ko > 0) {
+  // L'annotation porte le détail des contrôles ratés : elle reste lisible
+  // dans l'interface du dépôt, là où le journal du job exige des droits.
+  signalerEchec(
+    [
+      `RECETTE SERVEUR : ${ko} contrôle(s) en échec.`,
+      ...echecs.map((texte) => `  - ${texte}`),
+      echecsReseau.length > 0 ? `Requêtes en échec : ${echecsReseau.slice(0, 4).join(' | ')}` : '',
+      exceptions.length > 0 ? `Exceptions : ${exceptions.slice(0, 3).join(' | ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    'Recette serveur',
+  );
   process.exitCode = 1;
 }

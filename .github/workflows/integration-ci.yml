@@ -107,7 +107,13 @@ jobs:
         id: chrome
         uses: browser-actions/setup-chrome@v1
         with:
-          install-chrome: true
+          chrome-version: stable
+          install-dependencies: true
+
+      - name: Vérifier Chrome
+        run: |
+          command -v google-chrome || command -v google-chrome-stable || command -v chromium || true
+          google-chrome --version || google-chrome-stable --version || chromium --version || true
 
       - name: Recette navigateur du mode serveur
         working-directory: frontend

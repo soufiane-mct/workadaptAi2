@@ -35,17 +35,46 @@ export async function waitForJson(url, timeoutMs = 20000) {
 }
 
 /**
+/** Attend une cible de type page, ou en demande une au navigateur. */
+async function attendrePage(cdpOrigin, timeoutMs = 20000) {
+  const debut = Date.now();
+  let dernieres = [];
+  while (Date.now() - debut < timeoutMs) {
+    const cibles = await waitForJson(`${cdpOrigin}/json/list`);
+    dernieres = cibles;
+    const page = cibles.find((candidat) => candidat.type === 'page');
+    if (page?.webSocketDebuggerUrl) {
+      return page;
+    }
+    await delay(150);
+  }
+  // Chrome n'a ouvert aucune page : on lui en demande une explicitement.
+  try {
+    const reponse = await fetch(`${cdpOrigin}/json/new?url=about:blank`, { method: 'PUT' });
+    if (reponse.ok) {
+      const page = await reponse.json();
+      if (page?.webSocketDebuggerUrl) {
+        return page;
+      }
+    }
+  } catch {
+    // La création échoue : le message d'erreur ci-dessous l'explique.
+  }
+  throw new Error(
+    'Aucune page Chrome disponible pour le test. Cibles vues : ' +
+      (dernieres.map((cible) => cible.type).join(', ') || 'aucune'),
+  );
+}
+
+/**
  * Ouvre une session DevTools sur la première page disponible.
  *
- * La session expose l'évaluation d'expressions, l'attente d'une condition et
- * l'abonnement aux événements du navigateur (exceptions, console, réseau).
+ * La page peut ne pas exister au premier instant : Chrome vient de démarrer.
+ * La session attend donc une cible de type page et, en dernier recours, en
+ * demande une au navigateur.
  */
 export async function connectPage(cdpOrigin) {
-  const cibles = await waitForJson(`${cdpOrigin}/json/list`);
-  const cible = cibles.find((candidat) => candidat.type === 'page');
-  if (!cible?.webSocketDebuggerUrl) {
-    throw new Error('Aucune page Chrome disponible pour le test');
-  }
+  const cible = await attendrePage(cdpOrigin);
 
   const socket = new WebSocket(cible.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -128,8 +157,41 @@ export async function connectPage(cdpOrigin) {
     return response.result?.value;
   }
 
-  /** Attend qu'une expression devienne vraie. */
-  async function waitFor(expression, label, timeoutMs = 15000) {
+  /**
+   * Décrit l'état courant de la page.
+   *
+   * Ce texte accompagne les messages d'attente expirée : il indique ce que
+   * la page montrait réellement au moment de l'échec.
+   */
+  async function etatDeLaPage() {
+    const parties = [];
+    try {
+      const etat = await evaluate(
+        "({ url: location.href, titre: document.title, texte: (document.body?.innerText ?? '').slice(0, 300) })",
+      );
+      if (etat) {
+        parties.push(`URL ${etat.url}`, `titre « ${etat.titre} »`);
+        if (etat.texte) {
+          parties.push(`texte « ${etat.texte.replace(/\s+/g, ' ').trim()} »`);
+        }
+      }
+    } catch (erreur) {
+      parties.push(`état illisible (${erreur.message})`);
+    }
+    if (runtimeExceptions.length > 0) {
+      parties.push(`exceptions : ${runtimeExceptions.slice(0, 3).join(' | ')}`);
+    }
+    return parties.length > 0 ? ` — ${parties.join(', ')}` : '';
+  }
+
+  /**
+   * Attend qu'une expression devienne vraie.
+   *
+   * À l'expiration, le message rappelle ce que la page affichait et les
+   * exceptions JavaScript observées : sans cela, un échec dans l'intégration
+   * continue n'apprend rien.
+   */
+  async function waitFor(expression, label, timeoutMs = 30000) {
     const started = Date.now();
     while (Date.now() - started < timeoutMs) {
       const value = await evaluate(expression);
@@ -138,7 +200,7 @@ export async function connectPage(cdpOrigin) {
       }
       await delay(100);
     }
-    throw new Error(`Délai dépassé: ${label}`);
+    throw new Error(`Délai dépassé: ${label}${await etatDeLaPage()}`);
   }
 
   /** Ouvre une route de l'application et attend son chargement. */

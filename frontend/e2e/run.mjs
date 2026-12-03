@@ -3,7 +3,15 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createProfile, launchChrome, startStaticServer, stopChrome, waitForCdp } from './harness.mjs';
+import {
+  createProfile,
+  launchChrome,
+  signalerEchec,
+  startStaticServer,
+  stopChrome,
+  versionDuNavigateur,
+  waitForCdp,
+} from './harness.mjs';
 
 /**
  * Recette navigateur autonome.
@@ -11,6 +19,9 @@ import { createProfile, launchChrome, startStaticServer, stopChrome, waitForCdp 
  * Sert le build de production, lance Chrome avec le protocole DevTools puis
  * exécute `smoke.mjs`. Aucune dépendance externe : le même script tourne en
  * local et dans l'intégration continue.
+ *
+ * En cas d'échec, la sortie du navigateur est affichée : c'est elle qui
+ * explique un lancement refusé ou un chargement impossible.
  */
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -21,6 +32,7 @@ const appOrigin = `http://127.0.0.1:${port}`;
 
 function fail(message) {
   console.error(`\nE2E ÉCHEC — ${message}`);
+  signalerEchec(`E2E ÉCHEC — ${message}`, 'Recette navigateur');
   process.exitCode = 1;
 }
 
@@ -32,20 +44,46 @@ if (!existsSync(join(dist, 'index.html'))) {
 
 async function main() {
   const profileDir = await createProfile();
-  const arreterServeur = await startStaticServer({ dist, port, host: '127.0.0.1' });
-  const chrome = launchChrome({ profileDir, cdpPort });
+  let arreterServeur = async () => undefined;
+  let chrome = null;
   try {
+    arreterServeur = await startStaticServer({ dist, port, host: '127.0.0.1' });
+    chrome = launchChrome({ profileDir, cdpPort });
+    console.log(`     navigateur : ${await versionDuNavigateur(chrome.chemin)}`);
     await waitForCdp(cdpPort);
     const code = await runSmoke(appOrigin, `http://127.0.0.1:${cdpPort}`);
     if (code !== 0) {
       process.exitCode = code;
+      journaliser(chrome, 'la recette a échoué');
     }
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
+    journaliser(chrome, 'la recette n’a pas pu démarrer');
   } finally {
     stopChrome(chrome);
     await arreterServeur();
     await rm(profileDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Restitue ce que le navigateur a écrit.
+ *
+ * Sans cette trace, un échec dans l'intégration continue ne dit rien de la
+ * cause réelle : ni refus du bac à sable, ni page jamais chargée.
+ */
+function journaliser(chrome, raison) {
+  if (!chrome) {
+    return;
+  }
+  const erreur = chrome.erreur?.();
+  if (erreur) {
+    console.error(`     lancement du navigateur impossible : ${erreur.message}`);
+    return;
+  }
+  const journal = chrome.journal?.() ?? '';
+  if (journal) {
+    console.error(`     sortie du navigateur (${raison}) :\n${journal}`);
   }
 }
 

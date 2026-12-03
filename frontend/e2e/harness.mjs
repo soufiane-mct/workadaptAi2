@@ -11,6 +11,10 @@ import { tmpdir } from 'node:os';
  * Il fournit ce que les deux recettes ont en commun : la résolution de
  * Chrome, son lancement sans interface, l'arrêt propre du processus et le
  * serveur statique qui sert la build (avec repli sur l'entrée Angular).
+ *
+ * Le lancement de Chrome est **instrumenté** : la sortie du navigateur est
+ * conservée et restituée en cas d'échec. Sans cela, une recette qui échoue
+ * dans l'intégration continue ne dit rien de la cause réelle.
  */
 
 const CONTENT_TYPES = {
@@ -30,9 +34,6 @@ const CONTENT_TYPES = {
 
 /** Trouve l'exécutable de Chrome ou de Chromium. */
 export function resolveChrome() {
-  if (process.env.CHROME_BIN) {
-    return process.env.CHROME_BIN;
-  }
   const candidats =
     process.platform === 'win32'
       ? [
@@ -47,18 +48,30 @@ export function resolveChrome() {
           '/usr/bin/chromium',
           '/usr/bin/chromium-browser',
           '/opt/google/chrome/chrome',
+          '/usr/bin/microsoft-edge',
         ];
 
-  const trouve = candidats.find((candidat) => candidat && existsSync(candidat));
-  if (!trouve) {
-    throw new Error(
-      'Chrome introuvable. Définissez CHROME_BIN ou installez Google Chrome / Chromium.',
-    );
+  const impose = process.env.CHROME_BIN;
+  if (impose && existsSync(impose)) {
+    return impose;
   }
-  return trouve;
+  const trouve = candidats.find((candidat) => candidat && existsSync(candidat));
+  if (trouve) {
+    return trouve;
+  }
+  throw new Error(
+    'Chrome introuvable. Définissez CHROME_BIN ou installez Google Chrome / Chromium.' +
+      (impose ? ` (CHROME_BIN pointe sur un fichier absent : ${impose})` : ''),
+  );
 }
 
-/** Lance Chrome sans interface, avec un profil neuf et un port DevTools. */
+/**
+ * Lance Chrome sans interface, avec un profil neuf et un port DevTools.
+ *
+ * En intégration continue, le navigateur tourne dans un environnement
+ * contraint : le bac à sable et la mémoire partagée y sont désactivés, comme
+ * le fait l'action officielle d'installation de Chrome.
+ */
 export function launchChrome({ profileDir, cdpPort }) {
   const args = [
     '--headless=new',
@@ -66,42 +79,111 @@ export function launchChrome({ profileDir, cdpPort }) {
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--mute-audio',
     '--hide-scrollbars',
     `--remote-debugging-port=${cdpPort}`,
+    '--remote-debugging-address=127.0.0.1',
     `--user-data-dir=${profileDir}`,
     '--window-size=1440,960',
     'about:blank',
   ];
-  return spawn(resolveChrome(), args, { stdio: 'ignore' });
+  if (process.env.CI) {
+    args.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-setuid-sandbox');
+  }
+
+  const chemin = resolveChrome();
+  const enfant = spawn(chemin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const sortie = [];
+  const erreurs = [];
+  const enregistrer = (flux) => {
+    flux?.on('data', (bloc) => {
+      sortie.push(String(bloc));
+      if (sortie.length > 200) {
+        sortie.shift();
+      }
+    });
+  };
+  enregistrer(enfant.stdout);
+  enregistrer(enfant.stderr);
+  // Un échec de lancement (binaire absent, droits refusés) remonte par un
+  // événement : sans écouteur, le processus Node s'arrête sans message utile.
+  enfant.on('error', (erreur) => erreurs.push(erreur));
+
+  return {
+    processus: enfant,
+    chemin,
+    /** Sortie récente du navigateur, utile pour comprendre un échec. */
+    journal: () => sortie.join('').trim(),
+    /** Erreur de lancement éventuelle. */
+    erreur: () => erreurs[0] ?? null,
+  };
+}
+
+/** Renvoie la version du navigateur, pour documenter l'environnement d'exécution. */
+export function versionDuNavigateur(chemin) {
+  return new Promise((resoudre) => {
+    const enfant = spawn(chemin, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let texte = '';
+    enfant.stdout?.on('data', (bloc) => {
+      texte += String(bloc);
+    });
+    enfant.on('error', () => resoudre('version inconnue'));
+    enfant.on('close', () => resoudre(texte.trim() || 'version inconnue'));
+  });
+}
+
+/**
+ * Signale un échec à la plateforme d'intégration continue.
+ *
+ * La commande de workflow `::error::` produit une annotation attachée au job :
+ * elle reste lisible dans l'interface et dans l'API publique du dépôt, alors
+ * que le journal détaillé du job exige des droits d'administration. Sans
+ * elle, un échec en intégration continue ne dit rien de sa cause.
+ */
+export function signalerEchec(message, titre = 'Recette navigateur') {
+  const texte = String(message)
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A')
+    .replace(/::/g, '%3A%3A');
+  console.log(`::error title=${titre}::${texte}`);
+  console.error(String(message));
 }
 
 /** Arrête Chrome et tous ses processus enfants. */
-export function stopChrome(child) {
-  if (!child || child.killed) {
+export function stopChrome(launch) {
+  const enfant = launch?.processus ?? launch;
+  if (!enfant || enfant.killed) {
     return;
   }
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    spawn('taskkill', ['/pid', String(enfant.pid), '/T', '/F'], { stdio: 'ignore' });
     return;
   }
-  child.kill('SIGKILL');
+  enfant.kill('SIGKILL');
 }
 
 /** Attend que Chrome expose son port de débogage. */
-export async function waitForCdp(port, timeoutMs = 20000) {
+export async function waitForCdp(port, timeoutMs = 30000) {
   const debut = Date.now();
+  let dernierErreur = null;
   while (Date.now() - debut < timeoutMs) {
     try {
       const reponse = await fetch(`http://127.0.0.1:${port}/json/version`);
       if (reponse.ok) {
-        return;
+        return await reponse.json();
       }
-    } catch {
-      // Chrome démarre encore.
+    } catch (erreur) {
+      dernierErreur = erreur;
     }
     await new Promise((resoudre) => setTimeout(resoudre, 150));
   }
-  throw new Error('Le protocole DevTools de Chrome n’est pas disponible.');
+  throw new Error(
+    `Le protocole DevTools de Chrome n’est pas disponible sur le port ${port}` +
+      (dernierErreur ? ` : ${dernierErreur.message}` : ''),
+  );
 }
 
 /** Crée un profil temporaire pour une recette. */
