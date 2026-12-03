@@ -9,6 +9,9 @@ import { AuthService } from './auth.service';
  * rafraîchissement : la garde attend ce verdict avant de décider. Sans
  * cette attente, un utilisateur connecté serait renvoyé vers l'écran de
  * connexion au premier rechargement de page.
+ *
+ * Un compte inscrit attend une validation administrative : il est renvoyé
+ * vers l'écran d'attente, jamais vers un espace métier.
  */
 export const authGuard: CanActivateFn = async (_route, state) => {
   const auth = inject(AuthService);
@@ -17,6 +20,9 @@ export const authGuard: CanActivateFn = async (_route, state) => {
   await auth.ready();
 
   if (auth.isAuthenticated()) {
+    if (auth.pending()) {
+      return router.createUrlTree(['/compte-en-attente']);
+    }
     return true;
   }
 

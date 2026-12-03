@@ -34,6 +34,12 @@ export interface ServerUser {
   role_validated: boolean;
 }
 
+/** File des comptes en attente de validation : l'effectif est calculé par le serveur. */
+export interface ServerPendingAccounts {
+  total: number;
+  accounts: ServerUser[];
+}
+
 /* -------------------------------------------------------------------------- */
 /* Profil, compétences et écarts                                               */
 /* -------------------------------------------------------------------------- */
@@ -406,6 +412,19 @@ export abstract class ServerApi {
   abstract logout(refreshToken: string): Promise<void>;
 
   abstract me(): Promise<ServerUser>;
+
+  /* Administration des comptes */
+  /** Annuaire des comptes : réservé à l'administrateur validé. */
+  abstract adminAccounts(): Promise<ServerUser[]>;
+
+  /** Comptes dont le rôle demande encore une décision. */
+  abstract pendingAccounts(): Promise<ServerPendingAccounts>;
+
+  /** Valide le rôle demandé d'un compte. */
+  abstract validateRole(userId: string): Promise<ServerUser>;
+
+  /** Refuse le rôle demandé d'un compte : le motif est conservé. */
+  abstract refuseRole(userId: string, reason: string): Promise<ServerUser>;
 
   /* Profil et compétences */
   abstract profile(): Promise<ServerProfile>;

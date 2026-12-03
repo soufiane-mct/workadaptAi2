@@ -134,7 +134,12 @@ export class Shell implements OnInit, OnDestroy {
         {
           title: 'Administration',
           items: [
-            { label: 'Vue système', icon: 'settings', path: '/app/admin' },
+            {
+              label: 'Vue système',
+              icon: 'settings',
+              path: '/app/admin',
+              badge: this.data.pendingAccounts().total,
+            },
             { label: 'Agents IA', icon: 'smart_toy', path: '/app/agents' },
             { label: 'Journal d’audit', icon: 'history', path: '/app/rh/audit' },
             { label: 'Utilisateurs', icon: 'manage_accounts', path: '/app/rh/utilisateurs' },

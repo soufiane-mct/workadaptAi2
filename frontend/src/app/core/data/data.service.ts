@@ -155,7 +155,13 @@ export class DataService {
   /** Identités de l'annuaire, sans progression ni compétence. */
   readonly directoryTeam: TeamMember[] = INITIAL_TEAM;
   /** Annuaire administratif : identités et rôles, sans aucune donnée de compétence. */
-  readonly accounts = computed(() => this.auth.accounts());
+  readonly accounts = computed(() =>
+    this.server ? this.server.accounts() : this.auth.accounts(),
+  );
+  /** File des comptes en attente de validation : l'effectif vient du serveur. */
+  readonly pendingAccounts = computed(() =>
+    this.server ? this.server.pendingAccounts() : this.auth.pendingAccounts(),
+  );
   readonly needs: Signal<TrainingNeed[]> = computed(() =>
     this.server ? this.server.needs() : TRAINING_NEEDS,
   );
@@ -1210,6 +1216,30 @@ export class DataService {
    */
   async loadServerData(): Promise<void> {
     await this.server?.load();
+  }
+
+  /**
+   * Valide le rôle demandé d'un compte.
+   *
+   * En mode serveur, la décision appartient à l'API ; en démonstration, elle
+   * est prise sur le compte local. Dans les deux cas, la file d'attente est
+   * relue après la décision.
+   */
+  async validateAccount(accountId: string): Promise<void> {
+    if (this.server) {
+      await this.server.validateRole(accountId);
+      return;
+    }
+    this.auth.validateAccount(accountId);
+  }
+
+  /** Refuse le rôle demandé d'un compte : le motif est conservé. */
+  async refuseAccount(accountId: string, reason: string): Promise<void> {
+    if (this.server) {
+      await this.server.refuseRole(accountId, reason);
+      return;
+    }
+    this.auth.refuseAccount(accountId, reason);
   }
 
   /**

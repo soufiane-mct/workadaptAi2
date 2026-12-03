@@ -22,6 +22,7 @@ import {
   ServerKpiCapture,
   ServerNotification,
   ServerNotificationSummary,
+  ServerPendingAccounts,
   ServerProfile,
   ServerProgram,
   ServerRemediation,
@@ -97,6 +98,26 @@ export class HttpServerApi extends ServerApi {
 
   me(): Promise<ServerUser> {
     return this.get('/auth/me');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Administration des comptes
+   * ------------------------------------------------------------------ */
+
+  adminAccounts(): Promise<ServerUser[]> {
+    return this.get('/admin/comptes');
+  }
+
+  pendingAccounts(): Promise<ServerPendingAccounts> {
+    return this.get('/admin/comptes/en-attente');
+  }
+
+  validateRole(userId: string): Promise<ServerUser> {
+    return this.post(`/admin/comptes/${userId}/valider-role`, {});
+  }
+
+  refuseRole(userId: string, reason: string): Promise<ServerUser> {
+    return this.post(`/admin/comptes/${userId}/refuser-role`, { reason });
   }
 
   /* ------------------------------------------------------------------ *

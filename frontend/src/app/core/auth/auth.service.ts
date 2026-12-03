@@ -1,6 +1,6 @@
 import { computed, Injectable, inject, signal } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { Role, User } from '../models';
+import { PendingAccounts, Role, User } from '../models';
 import { DEMO_ACCOUNTS } from '../data/mock-data';
 import { ServerSessionService } from '../server/server-session.service';
 
@@ -68,6 +68,25 @@ export class AuthService {
   readonly role = computed<Role | null>(() => this.user()?.role ?? null);
 
   /**
+   * Vrai quand le rôle du compte attend encore une validation.
+   *
+   * Le serveur est l'autorité : il indique si le rôle a été validé. Un
+   * compte en attente peut lire son profil, mais aucun espace métier.
+   */
+  readonly pending = computed(() => this.user()?.roleValidated === false);
+
+  /**
+   * File des comptes en attente de validation.
+   *
+   * En mode serveur, l'effectif est celui du serveur ; en démonstration, il
+   * est établi sur les comptes de ce navigateur.
+   */
+  readonly pendingAccounts = computed<PendingAccounts>(() => {
+    const accounts = this.accounts().filter((account) => account.roleValidated === false);
+    return { total: accounts.length, accounts };
+  });
+
+  /**
    * Ouvre une session de démonstration pour un rôle.
    *
    * Réservé au mode hors ligne : en mode serveur, la connexion exige une
@@ -83,22 +102,33 @@ export class AuthService {
     return account;
   }
 
-  /** Rouvre un compte créé sur ce navigateur. */
+  /**
+   * Rouvre un compte créé sur ce navigateur.
+   *
+   * Un compte dont le rôle a été refusé ne peut pas être rouvert : le motif
+   * du refus est présenté, comme le fait le serveur.
+   */
   loginById(id: string): User | undefined {
     this.assertDemo();
     const account = this.accounts().find((candidate) => candidate.id === id);
     if (!account) {
       return undefined;
     }
+    if (account.roleRejectionReason) {
+      throw new Error(account.roleRejectionReason);
+    }
     this.openSession(account);
     return account;
   }
 
   /**
-   * Inscription simulée : crée un compte local avec le rôle choisi et ouvre
-   * la session. Le rôle accordé est aussi consigné dans un registre séparé :
-   * à la restauration, un rôle modifié dans le stockage des comptes ne suffit
-   * donc pas à usurper un autre espace.
+   * Inscription simulée : crée un compte local et ouvre la session.
+   *
+   * Le rôle demandé reste **en attente** : il porte la mention `SELF` et ne
+   * devient utilisable qu'après une validation administrative, exactement
+   * comme sur le serveur. Le rôle accordé est aussi consigné dans un registre
+   * séparé : à la restauration, un rôle modifié dans le stockage des comptes
+   * ne suffit donc pas à usurper un autre espace.
    */
   register(input: RegistrationInput): User {
     this.assertDemo();
@@ -122,6 +152,8 @@ export class AuthService {
       department: input.department.trim() || 'Non renseigné',
       initials,
       employeeId: `emp-${id}`,
+      roleValidated: false,
+      roleSource: 'SELF',
     };
 
     const accounts = [...this._registeredAccounts(), user];
@@ -136,6 +168,37 @@ export class AuthService {
 
     this.openSession(user);
     return user;
+  }
+
+  /**
+   * Valide le rôle d'un compte : miroir de la décision administrative.
+   *
+   * Réservé à la démonstration locale : en mode serveur, la décision
+   * appartient à l'API et passe par `ServerDataService`.
+   */
+  validateAccount(id: string): void {
+    this.assertDemo();
+    this.updateRegisteredAccount(id, (account) => ({
+      ...account,
+      roleValidated: true,
+      roleSource: 'ADMIN',
+      roleRejectionReason: undefined,
+    }));
+  }
+
+  /**
+   * Refuse le rôle d'un compte : le motif est conservé et sera présenté.
+   *
+   * Réservé à la démonstration locale : en mode serveur, la décision et son
+   * motif appartiennent à l'API.
+   */
+  refuseAccount(id: string, reason: string): void {
+    this.assertDemo();
+    this.updateRegisteredAccount(id, (account) => ({
+      ...account,
+      roleValidated: false,
+      roleRejectionReason: reason,
+    }));
   }
 
   /** Connexion serveur : l'adresse et le mot de passe sont vérifiés par l'API. */
@@ -191,6 +254,21 @@ export class AuthService {
   private openSession(account: User): void {
     this._demoUser.set(account);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(account));
+  }
+
+  /** Met à jour un compte inscrit et le conserve dans le stockage local. */
+  private updateRegisteredAccount(id: string, change: (account: User) => User): void {
+    const accounts = this._registeredAccounts();
+    const existant = accounts.find((account) => account.id === id);
+    if (!existant) {
+      return;
+    }
+    const mis_a_jour = accounts.map((account) => (account.id === id ? change(account) : account));
+    this._registeredAccounts.set(mis_a_jour);
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(mis_a_jour));
+    if (this._demoUser()?.id === id) {
+      this.openSession(mis_a_jour.find((account) => account.id === id)!);
+    }
   }
 
   private assertDemo(): void {

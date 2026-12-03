@@ -60,12 +60,12 @@ vérité.
 | M-03 | Certificat interne honestement libellé | `features/employee/certificate-detail.ts` | Smoke d'impression navigateur | Mention « aucune valeur réglementaire » et impression native |
 | M-04 | Aucun backend frontend choisi | Absence de client HTTP métier et documentation | Documentation du README et du guide | Aucune route ou pile backend annoncée comme implémentée |
 | A-01 | Page d'inscription dédiée et distincte de l'onboarding | `features/auth/register.*`, `app.routes.ts` | `features/auth/register.spec.ts`, `app.routes.spec.ts` | Le formulaire d'inscription est proposé sur `/inscription` |
-| A-02 | Inscription connectée aux quatre rôles | `AuthService.register`, `RegistrationInput.role`, `ROLE_DESCRIPTIONS` | `features/auth/register.spec.ts` — quatre rôles ; `auth.service.spec.ts` — rôle conservé | Le rôle choisi ouvre l'espace correspondant |
+| A-02 | Inscription connectée aux quatre rôles | `AuthService.register`, `RegistrationInput.role`, `ROLE_DESCRIPTIONS` | `features/auth/register.spec.ts` — quatre rôles, tous en attente de validation ; `auth.service.spec.ts` — rôle conservé, origine `SELF` | Le rôle demandé est enregistré et attend une validation ; l'espace correspondant s'ouvre après validation |
 | A-03 | Aucun mot de passe en mode démonstration | `features/auth/register.html`, `AuthService` | `features/auth/register.spec.ts` — aucun champ mot de passe | La notice de démonstration est affichée |
-| A-04 | Rôle local non validé serveur, sans usurpation triviale | `workadapt.account-roles`, `AuthService.restoreGrants` | `auth.service.spec.ts` — registre modifié, compte altéré, compte historique | Un rôle modifié dans le stockage ne suffit pas |
+| A-04 | Rôle local non validé serveur, sans usurpation triviale | `workadapt.account-roles`, `AuthService.restoreGrants`, `AuthService.validateAccount` | `auth.service.spec.ts` — registre modifié, compte altéré, compte historique, validation conservée après rechargement | Un rôle modifié dans le stockage ne suffit pas ; seule la validation administrative rend le rôle demandé utilisable |
 | A-05 | URLs françaises et pages publiques réservées aux visiteurs | `app.routes.ts`, `public-only.guard.ts` | `app.routes.spec.ts` — `/connexion`, `/inscription`, redirections | `/login` et `/register` redirigent vers les adresses françaises |
 | A-06 | Seam API unique avec états de chargement et d'erreur | `core/api/api.contract.ts`, `demo.api.ts`, `http.api.ts`, `api.provider.ts`, `src/environments/*` | `core/api/api.spec.ts` — mode démo, refus sans consentement, reprise et erreur HTTP 500 | Basculer `apiMode` ne change aucun écran ; un échec affiche un message français et une action de reprise |
-| A-07 | Qualité outillée : lint, e2e versionné, CI et packaging | `eslint.config.js`, `e2e/run.mjs`, `e2e/smoke.mjs`, `.github/workflows/frontend-ci.yml`, `Dockerfile`, `nginx.conf` | `npm run lint`, 16 contrôles `e2e/smoke.mjs`, job CI lint → tests → build → e2e | `npm run verify` passe ; l'image nginx sert l'application avec repli SPA |
+| A-07 | Qualité outillée : lint, e2e versionné, CI et packaging | `eslint.config.js`, `e2e/run.mjs`, `e2e/smoke.mjs`, `.github/workflows/frontend-ci.yml`, `Dockerfile`, `nginx.conf` | `npm run lint`, 20 contrôles `e2e/smoke.mjs`, job CI lint → tests → build → e2e | `npm run verify` passe ; l'image nginx sert l'application avec repli SPA |
 | B-01 | Base de données et schéma serveur | `backend/app/models/*`, `backend/migrations/versions/*` | `backend/tests/test_schema.py`, `backend/tests/test_seed.py` | 26 tables créées, écarts calculés par PostgreSQL, seuil stocké par programme |
 | B-02 | Authentification serveur et rôle décidé par le serveur | `backend/app/api/v1/auth.py`, `backend/app/api/v1/admin.py`, `backend/app/api/deps.py`, `backend/app/services/accounts.py`, `backend/app/core/security.py` | `backend/tests/test_auth.py` — 29 cas : mot de passe haché, doublon d'e-mail, politique de mot de passe, rotation du rafraîchissement, déconnexion, garde par rôle, rôle non usurpable | `POST /api/v1/auth/register`, `login`, `refresh`, `logout`, `GET /api/v1/auth/me` et l'espace administrateur répondent en français ; un rôle refusé donne bien « Accès refusé pour votre rôle » |
 | B-03 | Espace collaborateur et collecte permanente côté serveur | `backend/app/api/v1/profile.py`, `backend/app/api/v1/collection.py`, `backend/app/services/profile.py`, `backend/app/services/skills.py`, `backend/app/services/collection.py` | `backend/tests/test_profile.py` — 11 cas : profil, consentements, compétences, propriété ; `backend/tests/test_collection.py` — 20 cas : rattachement de poste, déduplication, retrait de consentement, agrégation par outil et par jour | Le profil et les écarts du collaborateur connecté sont restitués ; le collecteur local envoie ses relevés à `POST /api/v1/collecte/evenements` sans être modifié, et le fil des observations est regroupé par outil et par jour en français |
@@ -73,7 +73,8 @@ vérité.
 | B-05 | Évaluation et certification côté serveur : cinq méthodes, score pondéré, seuil, certificat, remédiation | `backend/app/api/v1/evaluation.py`, `backend/app/services/evaluation.py`, `backend/app/services/evaluation_content.py`, `backend/app/schemas/evaluation.py`, `backend/app/models/evaluation.py`, `backend/migrations/versions/b5a2c3d4e506_suivi_evaluation_certificat.py` | `backend/tests/test_evaluation.py` — 23 cas : cinq épreuves distinctes, épreuve refusée avant la fin de la formation, brouillon conservé, seuil issu du programme, score pondéré sur 100, exigence éliminatoire déclarée, réponse longue hors sujet refusée, aucun certificat après un échec, remédiation non bloquante, relecture possible avec une autre méthode, remédiation fermée après réussite, résultat réinjecté dans la collecte, écart laissé ouvert après un échec, réponses invisibles pour un autre collaborateur | La méthode d'évaluation se choisit **après** la formation ; le serveur corrige et décide seul ; un certificat n'existe qu'après une réussite (seuil 75) ; un échec ouvre une remédiation sans bloquer la relecture, et une réussite referme les remédiations |
 | B-06 | Notifications, journal d'audit, agrégats RH et 13 KPI calculés | `backend/app/api/v1/notifications.py`, `backend/app/api/v1/pilotage.py`, `backend/app/services/notifications.py`, `backend/app/services/audit.py`, `backend/app/services/pilotage.py`, `backend/app/core/metrics.py`, `backend/app/schemas/pilotage.py` | `backend/tests/test_pilotage.py` — 25 cas : notifications personnelles du collaborateur, notification d'autrui invisible, marquage lu refusé hors périmètre, journal d'audit refusé aux rôles non administrateurs, treize KPI exposés et calculés sur les données réelles, agrégats RH et tendances sans identité, quatre exports anonymisés, capture horodatée des KPI | Un collaborateur ne voit que ses notifications ; le journal d'audit renvoie « Accès refusé » hors administrateur ; les 13 KPI sont calculés sur les données enregistrées et leur formule est écrite dans `backend/README.md` ; les besoins, les tendances et les exports RH ne contiennent aucun nom, e-mail ni identifiant ; l'export d'audit remplace les comptes par leur rôle |
 | B-07 | Frontend raccordé au serveur : session, données et règles décidées par l'API | `frontend/src/app/core/server/*` (`server.contract.ts`, `http-server.api.ts`, `server-session.service.ts`, `server-data.service.ts`, `server-token.store.ts`, `server.mappers.ts`), `frontend/src/app/core/api/api.provider.ts`, `frontend/src/app/core/auth/auth.service.ts`, `frontend/src/app/core/data/data.service.ts`, `frontend/src/environments/environment.server.ts`, `frontend/angular.json` | `core/server/server.mappers.spec.ts`, `server-token.store.spec.ts`, `http-server.api.spec.ts` (rotation, message français contextualisé, arrêt sans session), `server-session.service.spec.ts` (restauration par le jeton d'accès, renouvellement, abandon), `server-data.service.spec.ts` (surfaces par rôle), `core/data/data.service.spec.ts` (garde d'évaluation serveur), `features/evaluation/evaluation-workspace.spec.ts` | La build `npm run build:server` sert une application qui n'interroge que l'API : connexion par adresse et mot de passe, message d'erreur français du serveur, curriculum et méthodes d'évaluation servis par le serveur, indicateurs RH calculés sans nom de collaborateur, journal d'audit réservé à l'administrateur, session restaurée après rechargement, déconnexion avec révocation du jeton de rafraîchissement |
-| B-08 | Mode serveur vérifié en continu contre une API réelle | `backend/scripts/recette_api.py`, `frontend/e2e/server-smoke.mjs`, `frontend/e2e/run-server.mjs`, `frontend/e2e/cdp.mjs`, `frontend/e2e/harness.mjs`, `.github/workflows/integration-ci.yml` | Recette API : **37 contrôles** (session, espace collaborateur, cloisonnement des rôles, curriculum et preuves, évaluation après formation, 13 KPI calculés). Recette navigateur : **17 contrôles** (connexion serveur, refus français d'un mot de passe erroné, identité et écarts du serveur, bandeau serveur, curriculum et méthodes servis par le serveur, session restaurée, garde d'audit, déconnexion avec révocation, agrégats RH sans nom) | Le mode serveur n'est plus validé à la main : sur chaque push, une base PostgreSQL neuve est migrée, l'API est démarrée, la recette d'API puis la recette navigateur sont rejouées ; la recette refuse de démarrer si l'API ne répond pas ou si la build servie n'est pas la cible serveur. **Cause racine de l'échec CI corrigée en B9** : le harnais lançait Chrome sans les drapeaux exigés par l'environnement contraint du runner (`--no-sandbox`, `--disable-dev-shm-usage`), ignorait sa sortie (`stdio: 'ignore'`) et ne tarda pas de cible de type page ; le workflow passait en outre une entrée inexistante (`install-chrome`) à l'action d'installation de Chrome. Les deux recettes sont désormais vertes sous Linux (`Frontend CI` et `Intégration serveur CI`) |
+| B-08 | Mode serveur vérifié en continu contre une API réelle | `backend/scripts/recette_api.py`, `frontend/e2e/server-smoke.mjs`, `frontend/e2e/run-server.mjs`, `frontend/e2e/cdp.mjs`, `frontend/e2e/harness.mjs`, `.github/workflows/integration-ci.yml` | Recette API : **51 contrôles** (session, espace collaborateur, cloisonnement des rôles, curriculum et preuves, évaluation après formation, 13 KPI calculés, approbation et refus d'un rôle). Recette navigateur : **33 contrôles** (connexion serveur, refus français d'un mot de passe erroné, identité et écarts du serveur, bandeau serveur, curriculum et méthodes servis par le serveur, session restaurée, garde d'audit, déconnexion avec révocation, agrégats RH sans nom, approbation et refus motivé d'une inscription) | Le mode serveur n'est plus validé à la main : sur chaque push, une base PostgreSQL neuve est migrée, l'API est démarrée, la recette d'API puis la recette navigateur sont rejouées ; la recette refuse de démarrer si l'API ne répond pas ou si la build servie n'est pas la cible serveur. **Cause racine de l'échec CI corrigée en B9** : le harnais lançait Chrome sans les drapeaux exigés par l'environnement contraint du runner (`--no-sandbox`, `--disable-dev-shm-usage`), ignorait sa sortie (`stdio: 'ignore'`) et ne tarda pas de cible de type page ; le workflow passait en outre une entrée inexistante (`install-chrome`) à l'action d'installation de Chrome. Les deux recettes sont désormais vertes sous Linux (`Frontend CI` et `Intégration serveur CI`) |
+| B-09 | Approbation administrative des inscriptions, à deux niveaux | côté serveur `backend/app/services/accounts.py` (`validate_role`, `refuse_role`, `pending_accounts`), `backend/app/api/deps.py` (`require_validated_account`), `backend/app/api/v1/admin.py`, `backend/app/api/v1/auth.py`, `backend/app/db/admin.py`, `backend/app/schemas/auth.py`, `backend/migrations/versions/c6d7e8f90112_motif_refus_role.py` ; côté interface `core/models.ts` (`RoleSource`), `core/server/*`, `core/auth/*` (`pending-account.guard.ts`), `features/auth/pending-account.ts`, `features/admin/admin.ts` | côté serveur `backend/tests/test_account_approval.py` — 22 cas : session ouverte sans accès métier, profil lisible, file comptée par le serveur, validation, journal, auto-approbation refusée, racine plateforme et administrateur validé, refus motivé, motif présenté à la connexion, provisionnement du premier administrateur ; côté interface `auth.service.spec.ts`, `role.guard.spec.ts`, `server.mappers.spec.ts`, `features/auth/pending-account.spec.ts`, `features/admin/admin.spec.ts` | L'inscription ouvre une session mais le rôle demandé reste « en attente » : l'écran `/compte-en-attente` s'affiche et aucun espace métier n'est accessible. L'administrateur voit une pastille « N en attente » et un bandeau, valide ou refuse un rôle. Un refus exige un motif (5 à 400 caractères), désactive le compte et restitue le motif à la connexion. Deux niveaux : la racine plateforme approuve tout, y compris un compte administrateur ; un administrateur validé n'approuve ni lui-même ni un compte administrateur. Le premier administrateur est provisionné par `python -m app.db.admin --email --password [--full-name --department --job-title] [--force]` |
 
 ## Règles de correction
 
@@ -143,9 +144,9 @@ ligne correspondante :
     agrégats) : l'interface ne recalcule rien, elle n'affiche que ce que le
     serveur lui renvoie ;
 13. **contrat entre l'interface et l'API, vérifié en continu** : côté serveur
-    `backend/scripts/recette_api.py` (37 contrôles) ; côté frontend
+    `backend/scripts/recette_api.py` (51 contrôles) ; côté frontend
     `frontend/e2e/server-smoke.mjs` et `frontend/e2e/run-server.mjs`
-    (17 contrôles), pilotés par `frontend/e2e/cdp.mjs` et
+    (33 contrôles), pilotés par `frontend/e2e/cdp.mjs` et
     `frontend/e2e/harness.mjs` ; rejoués par
     `.github/workflows/integration-ci.yml`. Toute modification du contrat
     exposed, du CORS ou de la cible de build serveur doit garder ces deux
@@ -156,7 +157,21 @@ ligne correspondante :
     d'administration, la cause est donc portée par une annotation de job
     (`signalerEchec` dans `frontend/e2e/harness.mjs`), lisible dans l'API
     publique du dépôt. Une recette muette est considérée comme non
-    conforme.
+    conforme ;
+14. **approbation administrative d'une inscription** : côté serveur
+    `backend/app/services/accounts.py`, `backend/app/api/deps.py`
+    (`require_validated_account`), `backend/app/api/v1/admin.py`,
+    `backend/app/api/v1/auth.py`, `backend/app/db/admin.py` et
+    `backend/tests/test_account_approval.py` ; côté interface
+    `core/models.ts` (`RoleSource`), `core/server/*`, `core/auth/*`
+    (`pending-account.guard.ts`), `features/auth/pending-account.ts` et
+    `features/admin/admin.ts`. Le rôle demandé reste **inutilisable** tant
+    qu'un administrateur ne l'a pas validé : le serveur refuse l'accès
+    métier, l'interface ne fait que l'annoncer. Les deux niveaux
+    d'approbation (racine plateforme, administrateur validé), l'auto-approbation
+    refusée, le refus motivé (5 à 400 caractères) et le provisionnement du
+    premier administrateur doivent rester identiques des deux côtés : le
+    serveur est l'autorité, la file et son effectif sont comptés par lui.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.
@@ -185,6 +200,8 @@ cd backend
 Puis le smoke navigateur décrit dans
 [`guide-demo.md`](guide-demo.md), avec les contrôles suivants :
 
+- l'inscription et l'attente de validation de son rôle ;
+- l'approbation du rôle demandé par l'administrateur ;
 - les quatre comptes et leurs espaces ;
 - les sept formats ;
 - les cinq méthodes ;
@@ -206,7 +223,8 @@ La build serveur est servie sur `http://localhost:4200` (origine autorisée par 
 CORS du backend) et contrôlée par une recette navigateur : connexion par
 adresse et mot de passe, curriculum et méthodes d'évaluation servis par le
 serveur, indicateurs RH calculés et non nominatifs, garde du journal d'audit,
-session restaurée après rechargement et déconnexion avec révocation du jeton.
+session restaurée après rechargement, déconnexion avec révocation du jeton,
+approbation d'une inscription et refus motivé présenté à la connexion.
 
 La recette d'API qui accompagne cette recette navigateur est versionnée
 elle aussi :
@@ -219,7 +237,7 @@ python scripts/recette_api.py
 Ces deux recettes sont rejouées à chaque push par
 `.github/workflows/integration-ci.yml`, sur une base PostgreSQL neuve :
 PostgreSQL 16, migrations, jeu de démonstration, API démarrée, recette d'API
-(37 contrôles), build serveur, recette navigateur (17 contrôles).
+(51 contrôles), build serveur, recette navigateur (33 contrôles).
 
 Les budgets de production restent 14 kB d'avertissement et 20 kB d'erreur par
 style de composant. La construction de la version livrable doit donc être

@@ -22,10 +22,10 @@ const FIELD_ORDER: RegisterField[] = [
  * Deux modes, une seule identité :
  *
  * - en **démonstration**, le compte est local, aucun mot de passe n'est
- *   demandé et le rôle choisi ouvre immédiatement son espace simulé ;
+ *   demandé et le rôle choisi attend une validation, comme sur le serveur ;
  * - en **mode serveur**, le compte est créé par l'API : un mot de passe est
- *   exigé, sa politique est vérifiée côté serveur et le rôle accordé est
- *   celui que le serveur renvoie.
+ *   exigé, sa politique est vérifiée côté serveur et le rôle demandé est
+ *   enregistré, en attente de validation.
  */
 @Component({
   selector: 'wa-register',
@@ -136,7 +136,9 @@ export class Register {
         });
       }
       this.password.set('');
-      void this.router.navigate(['/app/onboarding']);
+      // Le rôle demandé reste en attente de validation : la personne est
+      // d'abord envoyée sur l'écran d'attente, jamais sur un espace métier.
+      void this.router.navigate(['/compte-en-attente']);
     } catch (error) {
       this.serverError.set(this.messageFor(error));
     } finally {

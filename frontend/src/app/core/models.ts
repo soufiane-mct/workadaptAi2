@@ -17,6 +17,16 @@
 
 export type Role = 'EMPLOYEE' | 'MANAGER' | 'RH' | 'ADMIN';
 
+/**
+ * Origine du rôle détenu par un compte.
+ *
+ * Le serveur est l'autorité : cette origine n'est jamais choisie dans le
+ * navigateur. `SELF` désigne une inscription autonome en attente de
+ * validation, `DEMO` un compte provisionné par la plateforme et `ADMIN` un
+ * rôle validé par un administrateur.
+ */
+export type RoleSource = 'SELF' | 'DEMO' | 'ADMIN';
+
 export const ROLE_LABELS: Record<Role, string> = {
   EMPLOYEE: 'Employé',
   MANAGER: 'Superviseur',
@@ -42,6 +52,24 @@ export interface User {
   initials: string;
   /** Identifiant métier de l'employé : cible des notifications et des preuves. */
   employeeId?: string;
+  /**
+   * Rôle validé par un administrateur.
+   *
+   * Un compte inscrit attend une décision : il ne peut ouvrir aucun espace
+   * métier tant que cette validation n'a pas eu lieu. Absent, le compte est
+   * considéré comme validé (comptes de démonstration).
+   */
+  roleValidated?: boolean;
+  /** Origine du rôle, décidée par le serveur. */
+  roleSource?: RoleSource;
+  /** Motif du refus du rôle : il est présenté à la personne à sa connexion. */
+  roleRejectionReason?: string;
+}
+
+/** File des comptes en attente de validation : elle est comptée par le serveur. */
+export interface PendingAccounts {
+  total: number;
+  accounts: User[];
 }
 
 /* ------------------------------------------------------------------ *

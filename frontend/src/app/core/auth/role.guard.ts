@@ -14,6 +14,12 @@ export const roleGuard =
       return router.createUrlTree(['/connexion']);
     }
 
+    // Un rôle en attente de validation n'ouvre aucun espace métier : c'est
+    // le serveur qui le refuse, l'interface l'annonce.
+    if (auth.pending()) {
+      return router.createUrlTree(['/compte-en-attente']);
+    }
+
     if (auth.hasRole(...allowed)) {
       return true;
     }

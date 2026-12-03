@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Kpi, ROLE_LABELS } from '../../core/models';
+import { Kpi, ROLE_LABELS, User } from '../../core/models';
 import { DataService } from '../../core/data/data.service';
+import { apiErrorMessage } from '../../core/api/api.contract';
 
 @Component({
   selector: 'wa-admin-page',
@@ -19,6 +20,9 @@ import { DataService } from '../../core/data/data.service';
           </p>
         </div>
         <div class="page-head__actions">
+          @if (pending().total > 0) {
+            <span class="wa-chip wa-chip--warning">{{ pending().total }} en attente</span>
+          }
           <span class="wa-chip wa-chip--info">{{ kpisOnTarget() }} / {{ kpis().length }} KPI dans la cible</span>
           <a class="btn" routerLink="/app/agents">
             <span class="material-symbols-outlined">smart_toy</span>
@@ -31,8 +35,33 @@ import { DataService } from '../../core/data/data.service';
         </div>
       </header>
 
+      @if (pending().total > 0) {
+        <div class="note note--warning approval">
+          <strong>{{ pending().total }} inscription(s) attendent une validation.</strong>
+          <p>
+            Le rôle demandé reste inutilisable tant qu’il n’est pas validé. L’administrateur
+            racine de la plateforme valide tous les rôles ; un administrateur validé valide
+            les rôles collaborateur, encadrant et RH, mais jamais un compte administrateur.
+          </p>
+          <ul class="approval__list">
+            @for (account of pending().accounts; track account.id) {
+              <li>
+                <strong>{{ account.name }}</strong>
+                <span class="wa-small wa-muted">
+                  {{ account.email }} · {{ roleLabels[account.role] }}
+                </span>
+              </li>
+            }
+          </ul>
+        </div>
+      }
+
       @if (message()) {
         <p class="note note--ok">{{ message() }}</p>
+      }
+
+      @if (error()) {
+        <p class="note note--danger" role="alert">{{ error() }}</p>
       }
 
       <div class="stat-grid">
@@ -122,7 +151,8 @@ import { DataService } from '../../core/data/data.service';
             <h2>Comptes et rôles</h2>
             <p class="panel__sub">
               L’annuaire administratif ne contient ni niveau de compétence, ni écart, ni
-              résultat d’évaluation. Ces données restent dans leurs domaines respectifs.
+              résultat d’évaluation. Ces données restent dans leurs domaines respectifs. La
+              colonne « Statut » indique si le rôle demandé a été validé.
             </p>
             <div class="table-wrap">
               <table>
@@ -131,8 +161,10 @@ import { DataService } from '../../core/data/data.service';
                     <th>Nom</th>
                     <th>E-mail</th>
                     <th>Rôle</th>
+                    <th>Statut</th>
                     <th>Poste</th>
                     <th>Département</th>
+                    <th>Décision</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -145,10 +177,79 @@ import { DataService } from '../../core/data/data.service';
                         </span>
                       </td>
                       <td class="wa-small">{{ account.email }}</td>
-                      <td><span class="wa-chip wa-chip--neutral">{{ roleLabels[account.role] }}</span></td>
+                      <td>
+                        <span class="wa-chip wa-chip--neutral">{{ roleLabels[account.role] }}</span>
+                      </td>
+                      <td>
+                        @if (account.roleValidated === false) {
+                          <span class="wa-chip wa-chip--warning">En attente</span>
+                        } @else {
+                          <span class="wa-chip wa-chip--success">Validé</span>
+                        }
+                      </td>
                       <td class="wa-small">{{ account.jobTitle }}</td>
                       <td class="wa-small">{{ account.department }}</td>
+                      <td>
+                        @if (account.roleValidated === false) {
+                          <div class="actions">
+                            <button
+                              class="btn btn--small"
+                              type="button"
+                              [disabled]="busy()"
+                              (click)="validate(account)"
+                            >
+                              Valider
+                            </button>
+                            <button
+                              class="btn btn--small btn--danger"
+                              type="button"
+                              [disabled]="busy()"
+                              (click)="openRefusal(account)"
+                            >
+                              Refuser
+                            </button>
+                          </div>
+                        } @else {
+                          <span class="wa-small wa-muted">—</span>
+                        }
+                      </td>
                     </tr>
+                    @if (refusalFor() === account.id) {
+                      <tr class="refusal">
+                        <td colspan="7">
+                          <label class="wa-field">
+                            <span class="wa-field__label">
+                              Motif du refus (5 caractères minimum) *
+                            </span>
+                            <input
+                              class="wa-input"
+                              type="text"
+                              [value]="refusalReason()"
+                              (input)="refusalReason.set($any($event.target).value)"
+                              placeholder="Ex. Le service demandé n’existe pas dans cette équipe."
+                            />
+                          </label>
+                          <div class="actions">
+                            <button
+                              class="btn btn--small btn--danger"
+                              type="button"
+                              [disabled]="busy()"
+                              (click)="refuse(account)"
+                            >
+                              Confirmer le refus
+                            </button>
+                            <button
+                              class="btn btn--small"
+                              type="button"
+                              [disabled]="busy()"
+                              (click)="cancelRefusal()"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    }
                   }
                 </tbody>
               </table>
@@ -311,6 +412,37 @@ import { DataService } from '../../core/data/data.service';
         align-items: center;
         gap: 7px;
       }
+      .approval__list {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .approval__list li {
+        display: flex;
+        flex-direction: column;
+      }
+      .approval__list strong {
+        font-size: 12.5px;
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .btn--small {
+        padding: 5px 10px;
+        font-size: 11.5px;
+      }
+      .refusal td {
+        background: var(--wa-surface-2);
+      }
+      .refusal .wa-field {
+        display: block;
+        margin-bottom: 8px;
+      }
       .account__initials {
         width: 24px;
         height: 24px;
@@ -429,6 +561,8 @@ export class AdminPage {
   private readonly data = inject(DataService);
 
   readonly accounts = this.data.accounts;
+  /** File des comptes en attente : l'effectif est celui du serveur. */
+  readonly pending = this.data.pendingAccounts;
   readonly sources = this.data.dataSources;
   readonly agents = computed(() => this.data.agents);
   readonly kpis = computed(() => this.data.kpis());
@@ -440,6 +574,12 @@ export class AdminPage {
   readonly serverMode = this.data.serverMode;
 
   readonly message = signal('');
+  readonly error = signal('');
+  readonly busy = signal(false);
+
+  /** Compte dont le refus est en cours de saisie. */
+  readonly refusalFor = signal<string | null>(null);
+  readonly refusalReason = signal('');
 
   readonly connectedSources = computed(
     () => this.sources().filter((source) => source.status === 'CONNECTED').length,
@@ -477,6 +617,61 @@ export class AdminPage {
     this.message.set(
       'Les données de démonstration ont été rétablies. Les comptes et la session restent disponibles.',
     );
+  }
+
+  /**
+   * Valide le rôle demandé d'un compte.
+   *
+   * Le serveur est l'autorité : il refuse lui-même une validation qui
+   * dépasserait le niveau de l'administrateur connecté.
+   */
+  async validate(account: User): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    this.message.set('');
+    try {
+      await this.data.validateAccount(account.id);
+      this.message.set(`Le rôle ${this.roleLabels[account.role]} de ${account.name} est validé.`);
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Ouvre la saisie du motif de refus. */
+  openRefusal(account: User): void {
+    this.error.set('');
+    this.message.set('');
+    this.refusalReason.set('');
+    this.refusalFor.set(account.id);
+  }
+
+  /** Ferme la saisie du motif de refus. */
+  cancelRefusal(): void {
+    this.refusalFor.set(null);
+    this.refusalReason.set('');
+  }
+
+  /** Refuse le rôle demandé d'un compte : le motif est conservé par le serveur. */
+  async refuse(account: User): Promise<void> {
+    const motif = this.refusalReason().trim();
+    if (motif.length < 5) {
+      this.error.set('Le motif du refus doit comporter au moins 5 caractères.');
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.message.set('');
+    try {
+      await this.data.refuseAccount(account.id, motif);
+      this.cancelRefusal();
+      this.message.set(`Le rôle demandé par ${account.name} a été refusé.`);
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   isOnTarget(kpi: Kpi): boolean {

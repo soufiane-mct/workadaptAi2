@@ -128,6 +128,79 @@ describe('AuthService', () => {
     }
   });
 
+  it('laisse le compte inscrit en attente de validation', () => {
+    const registered = service.register({
+      firstName: 'Nora',
+      lastName: 'Martin',
+      email: 'nora.martin@exemple.test',
+      jobTitle: 'Analyste',
+      department: 'Opérations',
+      role: 'EMPLOYEE',
+    });
+
+    expect(registered.roleValidated).toBe(false);
+    expect(registered.roleSource).toBe('SELF');
+    expect(service.pending()).toBe(true);
+    expect(service.pendingAccounts().total).toBe(1);
+  });
+
+  it('valide le rôle d’un compte inscrit', () => {
+    const registered = service.register({
+      firstName: 'Nora',
+      lastName: 'Martin',
+      email: 'nora.martin@exemple.test',
+      jobTitle: 'Analyste',
+      department: 'Opérations',
+      role: 'EMPLOYEE',
+    });
+
+    service.validateAccount(registered.id);
+
+    expect(service.pending()).toBe(false);
+    expect(service.pendingAccounts().total).toBe(0);
+    expect(service.registeredAccounts()[0].roleValidated).toBe(true);
+    expect(service.registeredAccounts()[0].roleSource).toBe('ADMIN');
+  });
+
+  it('conserve le motif d’un refus et refuse la réouverture du compte', () => {
+    const registered = service.register({
+      firstName: 'Nora',
+      lastName: 'Martin',
+      email: 'nora.martin@exemple.test',
+      jobTitle: 'Analyste',
+      department: 'Opérations',
+      role: 'EMPLOYEE',
+    });
+
+    service.refuseAccount(registered.id, 'Le service demandé n’existe pas dans cette équipe.');
+
+    expect(service.registeredAccounts()[0].roleRejectionReason).toBe(
+      'Le service demandé n’existe pas dans cette équipe.',
+    );
+    expect(() => service.loginById(registered.id)).toThrowError(
+      'Le service demandé n’existe pas dans cette équipe.',
+    );
+  });
+
+  it('conserve la validation d’un compte après rechargement', () => {
+    const registered = service.register({
+      firstName: 'Nora',
+      lastName: 'Martin',
+      email: 'nora.martin@exemple.test',
+      jobTitle: 'Analyste',
+      department: 'Opérations',
+      role: 'EMPLOYEE',
+    });
+    service.validateAccount(registered.id);
+
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({});
+    const restored = TestBed.inject(AuthService);
+
+    expect(restored.registeredAccounts()[0].roleValidated).toBe(true);
+    expect(restored.pending()).toBe(false);
+  });
+
   it('refuse un rôle d’inscription inconnu', () => {
     expect(() =>
       service.register({

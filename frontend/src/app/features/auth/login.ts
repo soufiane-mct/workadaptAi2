@@ -86,6 +86,8 @@ export class Login {
       this.password.set('');
       this.navigate();
     } catch (error) {
+      // Un rôle refusé est présenté par le serveur : son motif est affiché
+      // tel quel, sans code technique.
       this.error.set(apiErrorMessage(error));
     } finally {
       this.busy.set(false);
@@ -93,12 +95,22 @@ export class Login {
   }
 
   openRegisteredAccount(id: string): void {
-    if (this.auth.loginById(id)) {
-      this.navigate();
+    try {
+      if (this.auth.loginById(id)) {
+        this.navigate();
+      }
+    } catch (error) {
+      this.error.set(error instanceof Error ? error.message : apiErrorMessage(error));
     }
   }
 
   private navigate(): void {
+    // Un compte dont le rôle attend une validation ne rejoint pas son espace :
+    // il est envoyé sur l'écran d'attente.
+    if (this.auth.pending()) {
+      void this.router.navigate(['/compte-en-attente']);
+      return;
+    }
     const redirect = this.route.snapshot.queryParamMap.get('redirect');
     void this.router.navigateByUrl(redirect ?? '/app/tableau-de-bord');
   }

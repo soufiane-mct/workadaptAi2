@@ -10,7 +10,7 @@ import { Register } from './register';
  *
  * L'identité et le rôle sont saisis avant l'onboarding. Aucun compte ne doit
  * être créé tant que le formulaire est incomplet, et le rôle choisi doit être
- * celui réellement accordé au compte.
+ * celui réellement enregistré — en attente de validation.
  */
 describe('Page d’inscription', () => {
   let auth: AuthService;
@@ -93,14 +93,16 @@ describe('Page d’inscription', () => {
   });
 
   for (const role of ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'] as Role[]) {
-    it(`crée un compte ${role} puis ouvre l’étape suivante`, () => {
+    it(`crée un compte ${role} en attente de validation`, () => {
       fillValidForm(role);
       component.submit(new Event('submit'));
 
       expect(component.serverError()).toBe('');
       expect(auth.user()?.role).toBe(role);
       expect(auth.registeredAccounts().map((account) => account.role)).toEqual([role]);
-      expect(router.navigate).toHaveBeenCalledWith(['/app/onboarding']);
+      // Le rôle demandé attend une validation : aucun espace métier n'est ouvert.
+      expect(auth.pending()).toBe(true);
+      expect(router.navigate).toHaveBeenCalledWith(['/compte-en-attente']);
     });
   }
 

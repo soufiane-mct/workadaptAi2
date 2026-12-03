@@ -8,6 +8,7 @@ import {
 } from '@angular/router';
 import { AuthService } from './auth.service';
 import { authGuard } from './auth.guard';
+import { pendingAccountGuard } from './pending-account.guard';
 import { roleGuard } from './role.guard';
 
 const route = {} as ActivatedRouteSnapshot;
@@ -79,6 +80,52 @@ describe('Gardes de route', () => {
       );
 
       expect(result).toBe(true);
+    });
+  });
+
+  describe('compte en attente de validation', () => {
+    function inscrireEnAttente(): string {
+      return auth.register({
+        firstName: 'Nora',
+        lastName: 'Martin',
+        email: 'nora.martin@exemple.test',
+        jobTitle: 'Analyste',
+        department: 'Opérations',
+        role: 'EMPLOYEE',
+      }).id;
+    }
+
+    it('renvoie un compte en attente vers l’écran d’attente', async () => {
+      inscrireEnAttente();
+
+      const result = await TestBed.runInInjectionContext(() => authGuard(route, state));
+
+      expect(await redirectTo(result)).toBe('/compte-en-attente');
+    });
+
+    it('ferme les espaces métier à un compte en attente', async () => {
+      inscrireEnAttente();
+
+      const result = TestBed.runInInjectionContext(() => roleGuard(['EMPLOYEE'])(route, state));
+
+      expect(await redirectTo(result)).toBe('/compte-en-attente');
+    });
+
+    it('laisse l’écran d’attente au compte concerné', async () => {
+      inscrireEnAttente();
+
+      const result = await TestBed.runInInjectionContext(() => pendingAccountGuard(route, state));
+
+      expect(result).toBe(true);
+    });
+
+    it('renvoie un compte déjà validé vers son espace', async () => {
+      const id = inscrireEnAttente();
+      auth.validateAccount(id);
+
+      const result = await TestBed.runInInjectionContext(() => pendingAccountGuard(route, state));
+
+      expect(await redirectTo(result)).toBe('/app/tableau-de-bord');
     });
   });
 });

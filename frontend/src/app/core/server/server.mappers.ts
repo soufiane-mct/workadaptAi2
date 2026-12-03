@@ -17,8 +17,10 @@ import {
   KpiUnit,
   OnboardingProfile,
   PastTraining,
+  PendingAccounts,
   ReportExport,
   Role,
+  RoleSource,
   SkillEstimate,
   SkillGap,
   SkillHistoryEntry,
@@ -46,6 +48,7 @@ import {
   ServerGap,
   ServerKpi,
   ServerNotification,
+  ServerPendingAccounts,
   ServerProfile,
   ServerSkill,
   ServerSkillHistory,
@@ -66,6 +69,9 @@ import {
 
 /** Rôles connus : une valeur inattendue retombe sur le rôle le plus prudent. */
 const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'];
+
+/** Origines de rôle connues : une valeur inattendue retombe sur la plateforme. */
+const SOURCES_ROLE: RoleSource[] = ['SELF', 'DEMO', 'ADMIN'];
 
 const SOURCES: CollectionSource[] = [
   'CV',
@@ -157,6 +163,20 @@ export function toUser(dto: ServerUser): User {
     department: dto.department ?? '',
     initials: initialsDe(dto.full_name),
     employeeId: dto.employee_id ?? undefined,
+    roleValidated: dto.role_validated,
+    roleSource: oneOf(dto.role_source, SOURCES_ROLE, 'DEMO'),
+  };
+}
+
+/**
+ * File des comptes en attente de validation.
+ *
+ * L'effectif vient du serveur : l'interface ne le recalcule pas.
+ */
+export function toPendingAccounts(dto: ServerPendingAccounts): PendingAccounts {
+  return {
+    total: dto.total,
+    accounts: dto.accounts.map(toUser),
   };
 }
 

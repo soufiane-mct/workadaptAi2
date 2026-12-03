@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './core/auth/auth.guard';
+import { pendingAccountGuard } from './core/auth/pending-account.guard';
 import { publicOnlyGuard } from './core/auth/public-only.guard';
 import { roleGuard } from './core/auth/role.guard';
 
@@ -16,6 +17,14 @@ export const routes: Routes = [
     canActivate: [publicOnlyGuard],
     title: 'Créer un compte — WorkAdapt AI',
     loadComponent: () => import('./features/auth/register').then((m) => m.Register),
+  },
+  {
+    // Compte inscrit : le rôle demandé attend une validation administrative.
+    path: 'compte-en-attente',
+    canActivate: [pendingAccountGuard],
+    title: 'Compte en attente — WorkAdapt AI',
+    loadComponent: () =>
+      import('./features/auth/pending-account').then((m) => m.PendingAccount),
   },
   // Anciennes adresses conservées pour les liens déjà partagés.
   { path: 'login', pathMatch: 'full', redirectTo: 'connexion' },

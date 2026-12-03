@@ -12,6 +12,7 @@ import {
   EvaluationReport,
   Kpi,
   OnboardingProfile,
+  PendingAccounts,
   ReportExport,
   SkillEstimate,
   SkillGap,
@@ -22,6 +23,7 @@ import {
   TrainingProgram,
   TrainingProgress,
   TrainingRequest,
+  User,
 } from '../models';
 import { ServerApi, ServerStepEvidence } from './server.contract';
 import {
@@ -35,6 +37,7 @@ import {
   toHistoryEntry,
   toKpi,
   toNotification,
+  toPendingAccounts,
   toProfile,
   toProgress,
   toProgram,
@@ -44,6 +47,7 @@ import {
   toSkillTrend,
   toTrainingNeed,
   toTrainingRequest,
+  toUser,
 } from './server.mappers';
 import { ServerSessionService } from './server-session.service';
 
@@ -97,6 +101,8 @@ export class ServerDataService {
   private readonly _needs = signal<TrainingNeed[]>([]);
   private readonly _trends = signal<SkillTrendSeries[]>([]);
   private readonly _exports = signal<ReportExport[]>([]);
+  private readonly _accounts = signal<User[]>([]);
+  private readonly _pendingAccounts = signal<PendingAccounts>({ total: 0, accounts: [] });
   private readonly _loading = signal(false);
   private readonly _error = signal('');
 
@@ -121,6 +127,10 @@ export class ServerDataService {
   readonly needs = this._needs.asReadonly();
   readonly trends = this._trends.asReadonly();
   readonly exports = this._exports.asReadonly();
+  /** Annuaire administratif des comptes : identités et rôles seulement. */
+  readonly accounts = this._accounts.asReadonly();
+  /** File des comptes en attente de validation, comptée par le serveur. */
+  readonly pendingAccounts = this._pendingAccounts.asReadonly();
   readonly loading = this._loading.asReadonly();
   readonly error = this._error.asReadonly();
 
@@ -136,7 +146,8 @@ export class ServerDataService {
    *
    * Chaque rôle n'appelle que les surfaces qui le concernent : le
    * collaborateur n'interroge pas l'audit, les ressources humaines
-   * n'interrogent pas l'espace personnel.
+   * n'interrogent pas l'espace personnel, l'administrateur n'interroge pas
+   * la file de validation, qui appartient au superviseur.
    */
   async load(): Promise<void> {
     this._loading.set(true);
@@ -147,14 +158,18 @@ export class ServerDataService {
       if (role === 'EMPLOYEE') {
         await this.loadPersonal();
       }
-      if (role === 'MANAGER' || role === 'ADMIN') {
+      if (role === 'MANAGER') {
         await this.loadValidations();
+      }
+      if (role === 'ADMIN') {
+        // Les surfaces de l'administrateur lui appartiennent : elles sont
+        // chargées avant les agrégats, pour qu'un espace étranger ne puisse
+        // les priver de leur contenu.
+        await this.loadAudit();
+        await this.loadAccounts();
       }
       if (role === 'RH' || role === 'ADMIN') {
         await this.loadPilotage();
-      }
-      if (role === 'ADMIN') {
-        await this.loadAudit();
       }
     } catch (error) {
       this._error.set(apiErrorMessage(error));
@@ -300,6 +315,38 @@ export class ServerDataService {
   /** Journal d'audit nominatif, réservé à l'administrateur. */
   async loadAudit(): Promise<void> {
     this._auditEntries.set((await this.api.auditEntries()).map(toAuditEntry));
+  }
+
+  /**
+   * Annuaire administratif et file des comptes en attente.
+   *
+   * Les deux viennent du serveur : l'effectif de la file n'est pas recalculé
+   * dans le navigateur.
+   */
+  async loadAccounts(): Promise<void> {
+    const [comptes, en_attente] = await Promise.all([
+      this.api.adminAccounts(),
+      this.api.pendingAccounts(),
+    ]);
+    this._accounts.set(comptes.map(toUser));
+    this._pendingAccounts.set(toPendingAccounts(en_attente));
+  }
+
+  /**
+   * Valide le rôle demandé d'un compte.
+   *
+   * Le serveur tranche : la file est relue après la décision, l'effectif
+   * affiché reste celui du serveur.
+   */
+  async validateRole(userId: string): Promise<void> {
+    await this.api.validateRole(userId);
+    await this.loadAccounts();
+  }
+
+  /** Refuse le rôle demandé d'un compte : le motif est conservé par le serveur. */
+  async refuseRole(userId: string, reason: string): Promise<void> {
+    await this.api.refuseRole(userId, reason);
+    await this.loadAccounts();
   }
 
   /** Notifications visibles par le rôle connecté. */

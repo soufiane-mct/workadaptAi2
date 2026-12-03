@@ -22,5 +22,11 @@ export const publicOnlyGuard: CanActivateFn = async () => {
     return true;
   }
 
+  // Un compte en attente de validation n'a rien à faire sur l'écran de
+  // connexion : il lui reste l'écran d'attente.
+  if (auth.pending()) {
+    return router.createUrlTree(['/compte-en-attente']);
+  }
+
   return router.createUrlTree(['/app/tableau-de-bord']);
 };

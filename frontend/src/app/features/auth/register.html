@@ -6,8 +6,9 @@
     </div>
     <h1>Un espace pour chaque rôle, un même socle de preuves.</h1>
     <p>
-      Créez votre compte local et découvrez l’espace correspondant. Chaque rôle ne voit
-      que ce qui le concerne : aucun accès n’est élargi par simple changement de page.
+      Créez votre compte et demandez le rôle qui vous correspond. Un administrateur valide
+      ce rôle : chaque espace ne montre que ce qui le concerne, et aucun accès n’est élargi
+      par simple changement de page.
     </p>
     <ul class="intro__list">
       <li>
@@ -41,13 +42,13 @@
       <h2>Créer un compte</h2>
       @if (serverMode) {
         <p>
-          Le compte est créé par le serveur WorkAdapt. L’étape suivante complète le profil
-          professionnel et les consentements.
+          Le compte est créé par le serveur WorkAdapt. Le rôle demandé attend une validation
+          administrative : l’espace de travail s’ouvre dès qu’un administrateur l’a validé.
         </p>
       } @else {
         <p>
-          Le compte reste sur cet appareil. Le rôle choisi ouvre immédiatement son espace de
-          démonstration ; l’étape suivante complète le profil professionnel.
+          Le compte reste sur cet appareil. Le rôle choisi attend une validation, comme sur
+          le serveur : l’espace de démonstration s’ouvre après validation.
         </p>
       }
     </header>
@@ -214,14 +215,14 @@
       @if (serverMode) {
         <p class="demo-note">
           <span class="material-symbols-outlined">info</span>
-          Le rôle demandé est enregistré par le serveur et journalisé. Un administrateur peut le
-          revalider ; l’espace ouvert reste celui du rôle accordé.
+          Le rôle demandé est enregistré par le serveur et journalisé. Il reste « en attente »
+          tant qu’un administrateur ne l’a pas validé : aucun espace de travail n’est ouvert.
         </p>
       } @else {
         <p class="demo-note">
           <span class="material-symbols-outlined">info</span>
-          Mode démonstration : le rôle choisi est enregistré localement, sans validation serveur.
-          Aucun mot de passe n’est demandé ni conservé.
+          Mode démonstration : le rôle choisi est enregistré localement et attend une validation,
+          comme sur le serveur. Aucun mot de passe n’est demandé ni conservé.
         </p>
       }
 

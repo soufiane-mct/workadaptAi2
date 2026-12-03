@@ -19,6 +19,7 @@ import {
   toHistoryEntry,
   toKpi,
   toNotification,
+  toPendingAccounts,
   toProfile,
   toReport,
   toSkill,
@@ -59,6 +60,29 @@ describe('Conversion des charges utiles serveur', () => {
   it('retombe sur le rôle le plus prudent si le serveur en envoie un inconnu', () => {
     const dto = { ...compteDeBase(), role: 'INCONNU' as never };
     expect(toUser(dto).role).toBe('EMPLOYEE');
+  });
+
+  it('conserve l’état de validation et l’origine du rôle', () => {
+    const en_attente = toUser({ ...compteDeBase(), role_source: 'SELF', role_validated: false });
+    const valide = toUser({ ...compteDeBase(), role_source: 'ADMIN', role_validated: true });
+
+    expect(en_attente.roleValidated).toBe(false);
+    expect(en_attente.roleSource).toBe('SELF');
+    expect(valide.roleValidated).toBe(true);
+    expect(valide.roleSource).toBe('ADMIN');
+  });
+
+  it('retombe sur la plateforme si le serveur en envoie une origine inconnue', () => {
+    const dto = { ...compteDeBase(), role_source: 'INCONNU' as never };
+    expect(toUser(dto).roleSource).toBe('DEMO');
+  });
+
+  it('conserve l’effectif de la file d’attente établi par le serveur', () => {
+    const file = toPendingAccounts({ total: 2, accounts: [compteDeBase(), compteDeBase()] });
+
+    expect(file.total).toBe(2);
+    expect(file.accounts).toHaveLength(2);
+    expect(file.accounts[0].roleValidated).toBe(false);
   });
 
   it('conserve les deux consentements distincts', () => {

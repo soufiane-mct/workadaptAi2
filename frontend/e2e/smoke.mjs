@@ -5,9 +5,10 @@ import { signalerEchec } from './harness.mjs';
 /**
  * Smoke navigateur piloté par le protocole DevTools.
  *
- * Couvre l'inscription, les quatre rôles, les sept formats, les cinq méthodes,
- * le certificat, les gardes RH/administrateur et le tiroir mobile. Le script
- * est lancé par `run.mjs`, qui fournit `APP_ORIGIN` et `CDP_ORIGIN`.
+ * Couvre l'inscription et son approbation administrative, les quatre rôles,
+ * les sept formats, les cinq méthodes, le certificat, les gardes
+ * RH/administrateur et le tiroir mobile. Le script est lancé par `run.mjs`,
+ * qui fournit `APP_ORIGIN` et `CDP_ORIGIN`.
  */
 
 /**
@@ -141,7 +142,10 @@ const { send, evaluate, waitFor, runtimeExceptions } = page;
 
 async function navigate(path) {
   await page.navigate(APP_ORIGIN, path);
-  await waitFor("document.querySelector('main, .auth') !== null", `shell ${path}`);
+  await waitFor(
+    "document.querySelector('main, .auth, .pending') !== null",
+    `shell ${path}`,
+  );
   await delay(250);
 }
 
@@ -168,6 +172,10 @@ async function seedState() {
 
 async function mainText() {
   return (await evaluate("document.querySelector('main')?.innerText ?? ''")) ?? '';
+}
+
+async function bodyText() {
+  return (await evaluate("document.body?.innerText ?? ''")) ?? '';
 }
 
 async function assertNoRawEnums(text, context) {
@@ -224,21 +232,34 @@ await evaluate(
   "Array.from(document.querySelectorAll('button')).find((el) => el.type === 'submit')?.click(); true",
 );
 
-await waitFor("location.pathname === '/app/onboarding'", 'onboarding après inscription');
+await waitFor("location.pathname === '/compte-en-attente'", 'écran d’attente après inscription');
 await waitFor(
-  "document.body.innerText.includes('Bienvenue dans votre espace')",
-  'écran de prise en main',
+  "document.body.innerText.includes('Votre compte attend une validation')",
+  'annonce de l’attente',
 );
-const onboardingText = await mainText();
-assert(onboardingText.includes('Ressources humaines'), 'Le rôle RH n’est pas rappelé');
+const pendingText = await bodyText();
+assert(pendingText.includes('Ressources humaines'), 'Le rôle demandé n’est pas rappelé');
+assert(pendingText.includes('En attente'), 'La mention « En attente » est absente');
 assert(
-  onboardingText.includes('sans validation serveur'),
-  'La limite du rôle local n’est pas affichée',
+  pendingText.includes('aucun espace de travail n’est accessible'),
+  'La limite de l’accès métier n’est pas expliquée',
+);
+const liensMetier = await evaluate(
+  "Array.from(document.querySelectorAll('a')).filter((a) => (a.getAttribute('href') || '').startsWith('/app/')).length",
 );
 assert(
-  !onboardingText.includes('Je consens à la collecte permanente'),
-  'Un consentement de collecte est demandé à un rôle non employé',
+  liensMetier === 0,
+  `Un accès métier est proposé au compte en attente (${liensMetier} lien(s))`,
 );
+pass('Inscription : le rôle demandé attend une validation', 'aucun accès métier');
+
+// Le compte inscrit est conservé, en attente, et son rôle demandé est consigné.
+const registered = await evaluate(
+  "JSON.parse(localStorage.getItem('workadapt.accounts') || '[]')",
+);
+assert(registered.length === 1, `Comptes inscrits conservés : ${registered.length}`);
+assert(registered[0].roleValidated === false, 'Le compte inscrit est déjà validé');
+assert(registered[0].roleSource === 'SELF', `Origine du rôle : ${registered[0].roleSource}`);
 const grants = await evaluate(
   "JSON.parse(localStorage.getItem('workadapt.account-roles') || '{}')",
 );
@@ -246,7 +267,90 @@ assert(
   Object.values(grants).some((grant) => grant.role === 'RH'),
   'Le registre local ne contient pas le rôle RH',
 );
-pass('Inscription RH en deux étapes', 'aucun consentement de collecte');
+
+/* ------------------------------------------------------------------ *
+ * Approbation administrative : le miroir démo
+ * ------------------------------------------------------------------ */
+
+// L'administrateur prend le relais : seule la session change, le compte
+// inscrit reste conservé sur l'appareil.
+await setSession('ADMIN');
+await navigate('/app/admin');
+await waitFor(
+  "document.querySelector('main')?.innerText.includes('Administration du système')",
+  'administration',
+);
+const pastille = await evaluate(
+  "document.querySelector('.page-head__actions .wa-chip--warning')?.textContent?.trim() ?? ''",
+);
+assert(/\d+ en attente/.test(pastille), `La pastille des comptes en attente est absente : ${pastille}`);
+const bandeau = await evaluate(
+  "document.querySelector('.approval')?.textContent?.replace(/\\s+/g, ' ').trim() ?? ''",
+);
+assert(
+  bandeau.includes('attendent une validation'),
+  `Le bandeau d’approbation est absent : ${bandeau}`,
+);
+assert(bandeau.includes('Ines Bouchard'), 'Le compte inscrit n’est pas dans le bandeau');
+assert((await mainText()).includes('En attente'), 'Le statut « En attente » n’est pas affiché');
+pass('Espace administrateur : pastille et bandeau des comptes en attente');
+
+// L'administrateur valide le rôle demandé.
+await evaluate(`(() => {
+  const ligne = Array.from(document.querySelectorAll('tbody tr')).find((tr) => tr.innerText.includes('Ines Bouchard'));
+  const bouton = Array.from(ligne?.querySelectorAll('button') ?? []).find((b) => b.innerText.trim() === 'Valider');
+  bouton?.click();
+  return true;
+})()`);
+await waitFor(
+  "document.querySelector('main')?.innerText.includes('est validé')",
+  'confirmation de la validation',
+);
+await waitFor(
+  "document.querySelector('.page-head__actions .wa-chip--warning') === null",
+  'file d’attente vidée',
+);
+const validated = await evaluate(
+  "JSON.parse(localStorage.getItem('workadapt.accounts') || '[]')",
+);
+assert(validated[0].roleValidated === true, 'Le rôle demandé n’est pas validé');
+pass('Validation du rôle demandé', 'la file d’attente est vide');
+
+/* ------------------------------------------------------------------ *
+ * Le compte validé retrouve son espace
+ * ------------------------------------------------------------------ */
+
+await evaluate("localStorage.removeItem('workadapt.session'); true");
+await navigate('/connexion');
+await waitFor("document.querySelector('.auth') !== null", 'écran de connexion');
+await evaluate(`(() => {
+  const bouton = Array.from(document.querySelectorAll('.registered__list button')).find((b) => b.innerText.includes('Ines Bouchard'));
+  bouton?.click();
+  return true;
+})()`);
+await waitFor("location.pathname.startsWith('/app')", 'espace du compte validé');
+assert(
+  !(await evaluate('location.pathname')).includes('compte-en-attente'),
+  'Le compte validé reste sur l’écran d’attente',
+);
+pass('Compte validé : accès à son espace', 'Ressources humaines');
+
+await navigate('/app/onboarding');
+await waitFor(
+  "document.body.innerText.includes('Bienvenue dans votre espace')",
+  'écran de prise en main',
+);
+const onboardingText = await mainText();
+assert(onboardingText.includes('Ressources humaines'), 'Le rôle RH n’est pas rappelé');
+assert(
+  onboardingText.includes('vérifiées côté serveur'),
+  'La limite du rôle n’est pas affichée',
+);
+assert(
+  !onboardingText.includes('Je consens à la collecte permanente'),
+  'Un consentement de collecte est demandé à un rôle non employé',
+);
+pass('Prise en main RH', 'aucun consentement de collecte');
 
 await navigate('/inscription');
 await waitFor("location.pathname === '/app/tableau-de-bord'", 'page publique fermée');

@@ -34,6 +34,7 @@ const API_BASE = (process.env.WORKADAPT_API_URL ?? 'http://127.0.0.1:8010/api/v1
 );
 const DEMO_EMAIL = process.env.WORKADAPT_DEMO_EMAIL ?? 'soufiane.mechta@workadapt.demo';
 const RH_EMAIL = process.env.WORKADAPT_RH_EMAIL ?? 'kawtar.souiyah@workadapt.demo';
+const ADMIN_EMAIL = process.env.WORKADAPT_ADMIN_EMAIL ?? 'yassine.berrada@workadapt.demo';
 const DEMO_PASSWORD = process.env.WORKADAPT_SEED_PASSWORD ?? 'Demo2026!';
 
 let ok = 0;
@@ -79,6 +80,54 @@ async function jetonActif(page) {
   return page.evaluate(
     "JSON.parse(localStorage.getItem('workadapt.server.tokens') || '{}').accessToken ?? ''",
   );
+}
+
+/**
+ * Ferme la session ouverte depuis l'interface.
+ *
+ * La déconnexion passe par le bouton de la barre latérale : le jeton de
+ * rafraîchissement est révoqué côté serveur, comme dans l'application.
+ */
+async function deconnexion() {
+  const trouve = await page.evaluate(`(() => {
+    const boutons = Array.from(document.querySelectorAll('button'));
+    const bouton = boutons.find(
+      (candidat) =>
+        /déconnexion|se déconnecter/i.test(candidat.getAttribute('aria-label') ?? '') ||
+        /déconnexion|se déconnecter/i.test(candidat.textContent ?? ''),
+    );
+    if (bouton) { bouton.click(); return true; }
+    return false;
+  })()`);
+  await page.waitFor("location.pathname === '/connexion'", 'retour à la connexion');
+  return trouve;
+}
+
+/** Inscrit un compte par l'API et renvoie ses jetons. */
+async function inscrire(email, role, motDePasse) {
+  const reponse = await fetch(`${API_BASE}/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      password: motDePasse,
+      first_name: 'Recette',
+      last_name: 'Approbation',
+      role,
+      department: 'Opérations',
+      job_title: 'Analyste',
+    }),
+  });
+  const corps = await reponse.json();
+  return { statut: reponse.status, corps };
+}
+
+/** Compte connecté, lu par l'API. */
+async function profil(jeton) {
+  const reponse = await fetch(`${API_BASE}/auth/me`, {
+    headers: { Authorization: `Bearer ${jeton}` },
+  });
+  return { statut: reponse.status, corps: await reponse.json() };
 }
 
 /** Liste les demandes de formation du collaborateur, via l'API. */
@@ -132,6 +181,12 @@ page.on('Network.responseReceived', async (params) => {
   // il ne doit pas figurer parmi les requêtes en échec.
   if (reponse.status === 401 && reponse.url.endsWith('/auth/login')) {
     echecsReseau.push(`${reponse.status} ${reponse.url} — refus volontaire du contrôle`);
+    return;
+  }
+  // Le refus motivé du rôle passe lui aussi par la connexion : il est
+  // attendu, et son motif est vérifié par l'interface.
+  if (reponse.status === 403 && reponse.url.endsWith('/auth/login')) {
+    echecsReseau.push(`${reponse.status} ${reponse.url} — refus motivé du contrôle`);
     return;
   }
   let corps = '';
@@ -295,18 +350,8 @@ etape('Journal d’audit réservé à l’administrateur', cheminAudit.includes(
  * ------------------------------------------------------------------ */
 await page.navigate(APP_ORIGIN, '/app/tableau-de-bord');
 await page.waitFor("document.body.innerText.includes('Soufiane')", 'retour au tableau de bord');
-await page.evaluate(`(() => {
-  const boutons = Array.from(document.querySelectorAll('button'));
-  const bouton = boutons.find(
-    (candidat) =>
-      /déconnexion|se déconnecter/i.test(candidat.getAttribute('aria-label') ?? '') ||
-      /déconnexion|se déconnecter/i.test(candidat.textContent ?? ''),
-  );
-  if (bouton) { bouton.click(); return true; }
-  return false;
-})()`);
-await page.waitFor("location.pathname === '/connexion'", 'retour à la connexion');
-etape('Déconnexion : retour à l’écran de connexion', true);
+const deconnecte = await deconnexion();
+etape('Déconnexion : retour à l’écran de connexion', deconnecte);
 
 await page.navigate(APP_ORIGIN, '/app/tableau-de-bord');
 await page.waitFor("location.pathname === '/connexion'", 'garde après déconnexion');
@@ -337,6 +382,207 @@ etape(
   'Espace RH agrégé : aucun nom de collaborateur',
   !/Soufiane/i.test(texteRh),
   /Soufiane/i.test(texteRh) ? 'nom détecté' : 'aucun nom',
+);
+
+/* ------------------------------------------------------------------ *
+ * 10. Approbation administrative des inscriptions
+ * ------------------------------------------------------------------ */
+
+// L'inscription ouvre une session, mais le rôle demandé reste « en attente » :
+// le compte peut lire son profil, pas les espaces métier.
+const suffixe = Date.now();
+const motDePasseRecette = 'motdepasse2026';
+const emailAttente = `recette.approbation.${suffixe}@exemple.test`;
+const inscription = await inscrire(emailAttente, 'EMPLOYEE', motDePasseRecette);
+etape(
+  'Inscription acceptée par le serveur',
+  inscription.statut === 201,
+  `statut ${inscription.statut}`,
+);
+const jetonAttente = inscription.corps?.access_token ?? '';
+const profilAttente = await profil(jetonAttente);
+etape(
+  'Le compte inscrit connaît son rôle et l’état de sa demande',
+  profilAttente.statut === 200 &&
+    profilAttente.corps?.role === 'EMPLOYEE' &&
+    profilAttente.corps?.role_validated === false &&
+    profilAttente.corps?.role_source === 'SELF',
+  `validé : ${profilAttente.corps?.role_validated}`,
+);
+const identifiantAttente = profilAttente.corps?.id;
+
+const reponseEspace = await fetch(`${API_BASE}/profil/competences`, {
+  headers: { Authorization: `Bearer ${jetonAttente}` },
+});
+etape(
+  'Aucun espace métier avant validation',
+  reponseEspace.status === 403,
+  `statut ${reponseEspace.status}`,
+);
+
+// L'administrateur racine de la plateforme prend le relais.
+await deconnexion();
+await page.evaluate(connexion(ADMIN_EMAIL, DEMO_PASSWORD));
+await page.waitFor("location.pathname.startsWith('/app')", 'espace administrateur');
+await page.navigate(APP_ORIGIN, '/app/admin');
+await page.waitFor(
+  "document.querySelector('main')?.innerText.includes('Administration du système')",
+  'administration',
+);
+await page.waitFor("document.querySelector('.approval') !== null", 'bandeau d’approbation');
+const pastille = await page.evaluate(
+  "document.querySelector('.page-head__actions .wa-chip--warning')?.textContent?.trim() ?? ''",
+);
+etape('Pastille des comptes en attente', /\d+ en attente/.test(pastille), pastille);
+const bandeau = await page.evaluate(
+  "document.querySelector('.approval')?.textContent?.replace(/\\s+/g, ' ').trim() ?? ''",
+);
+etape(
+  'Bandeau d’approbation : la file des comptes en attente est affichée',
+  bandeau.includes('attendent une validation') && bandeau.includes(emailAttente),
+  bandeau.slice(0, 120),
+);
+
+// L'administrateur valide le rôle demandé, depuis l'interface.
+await page.evaluate(`(() => {
+  const ligne = Array.from(document.querySelectorAll('tbody tr')).find((tr) => tr.innerText.includes(${JSON.stringify(emailAttente)}));
+  const bouton = Array.from(ligne?.querySelectorAll('button') ?? []).find((b) => b.innerText.trim() === 'Valider');
+  bouton?.click();
+  return true;
+})()`);
+await page.waitFor(
+  "document.querySelector('main')?.innerText.includes('est validé')",
+  'validation du rôle demandé',
+);
+etape('L’administrateur valide le rôle demandé', true);
+
+const ligneValidee = await page.evaluate(`(() => {
+  const ligne = Array.from(document.querySelectorAll('tbody tr')).find((tr) => tr.innerText.includes(${JSON.stringify(emailAttente)}));
+  return ligne?.innerText ?? '';
+})()`);
+etape(
+  'Le compte validé quitte la file d’attente',
+  !ligneValidee.includes('En attente'),
+  ligneValidee.replace(/\s+/g, ' ').slice(0, 80),
+);
+
+const profilApres = await profil(jetonAttente);
+etape(
+  'Le serveur acte la validation du rôle',
+  profilApres.statut === 200 &&
+    profilApres.corps?.role_validated === true &&
+    profilApres.corps?.role_source === 'ADMIN',
+  `validé : ${profilApres.corps?.role_validated}`,
+);
+const reponseEspaceApres = await fetch(`${API_BASE}/profil/competences`, {
+  headers: { Authorization: `Bearer ${jetonAttente}` },
+});
+etape(
+  'L’espace métier s’ouvre après validation',
+  reponseEspaceApres.status === 200,
+  `statut ${reponseEspaceApres.status}`,
+);
+
+// L'annuaire du serveur reflète la décision : c'est lui qui fait foi.
+const jetonAdmin = await jetonActif(page);
+const reponseAnnuaire = await fetch(`${API_BASE}/admin/comptes`, {
+  headers: { Authorization: `Bearer ${jetonAdmin}` },
+});
+const annuaire = await reponseAnnuaire.json();
+const compteValide = Array.isArray(annuaire)
+  ? annuaire.find((compte) => compte.id === identifiantAttente)
+  : undefined;
+etape(
+  'L’annuaire administratif du serveur acte la validation',
+  reponseAnnuaire.status === 200 && compteValide?.role_validated === true,
+  `validé : ${compteValide?.role_validated}`,
+);
+
+/* ------------------------------------------------------------------ *
+ * 11. Refus motivé : le motif est conservé et présenté à la connexion
+ * ------------------------------------------------------------------ */
+
+const emailRefuse = `recette.refus.${suffixe}@exemple.test`;
+const motif = 'Le service demandé n’existe pas dans cette équipe.';
+const second = await inscrire(emailRefuse, 'EMPLOYEE', motDePasseRecette);
+etape('Compte à refuser inscrit', second.statut === 201, `statut ${second.statut}`);
+const jetonSecond = second.corps?.access_token ?? '';
+const profilSecond = await profil(jetonSecond);
+const identifiantRefuse = profilSecond.corps?.id;
+
+// L'inscription vient d'arriver : l'espace administrateur est rechargé pour
+// que la file affichée soit bien celle du serveur.
+await page.navigate(APP_ORIGIN, '/app/admin');
+await page.waitFor(
+  `document.querySelector('.approval')?.textContent?.includes(${JSON.stringify(emailRefuse)}) ?? false`,
+  'bandeau d’approbation actualisé',
+);
+
+// Le refus est décidé depuis l'espace administrateur, avec son motif.
+await page.evaluate(`(() => {
+  const ligne = Array.from(document.querySelectorAll('tbody tr')).find((tr) => tr.innerText.includes(${JSON.stringify(emailRefuse)}));
+  const bouton = Array.from(ligne?.querySelectorAll('button') ?? []).find((b) => b.innerText.trim() === 'Refuser');
+  bouton?.click();
+  return true;
+})()`);
+await page.waitFor("document.querySelector('.refusal') !== null", 'saisie du motif');
+const motifSaisi = await page.evaluate(`(() => {
+  const champ = document.querySelector('.refusal input');
+  if (!champ) { return false; }
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(champ, ${JSON.stringify(motif)});
+  champ.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+})()`);
+etape('Motif du refus saisi', motifSaisi);
+await page.evaluate(`(() => {
+  const bouton = Array.from(document.querySelectorAll('.refusal button')).find((b) => b.innerText.includes('Confirmer le refus'));
+  bouton?.click();
+  return true;
+})()`);
+await page.waitFor(
+  "document.querySelector('main')?.innerText.includes('a été refusé')",
+  'refus du rôle demandé',
+);
+etape('L’administrateur refuse le rôle demandé avec son motif', true);
+
+const reponseLoginRefuse = await fetch(`${API_BASE}/auth/login`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email: emailRefuse, password: motDePasseRecette }),
+});
+const corpsRefus = await reponseLoginRefuse.json();
+etape(
+  'Le serveur refuse la connexion et restitue le motif du refus',
+  reponseLoginRefuse.status === 403 && corpsRefus?.detail === motif,
+  `statut ${reponseLoginRefuse.status}`,
+);
+
+// La file des comptes en attente est comptée par le serveur : le compte
+// refusé n'y figure plus.
+const reponseFile = await fetch(`${API_BASE}/admin/comptes/en-attente`, {
+  headers: { Authorization: `Bearer ${jetonAdmin}` },
+});
+const file = await reponseFile.json();
+etape(
+  'La file des comptes en attente est retirée par le serveur',
+  reponseFile.status === 200 &&
+    Array.isArray(file?.accounts) &&
+    !file.accounts.some((compte) => compte.id === identifiantRefuse),
+  `${file?.total} en attente`,
+);
+
+// La personne refusée retrouve le motif à la connexion.
+await deconnexion();
+await page.evaluate(connexion(emailRefuse, motDePasseRecette));
+await page.waitFor("document.querySelector('.server-error') !== null", 'message de refus');
+const messageRefus = await page.evaluate(
+  "document.querySelector('.server-error')?.textContent?.trim() ?? ''",
+);
+etape(
+  'Le motif du refus est affiché à la connexion',
+  messageRefus === motif,
+  messageRefus,
 );
 
 etape(

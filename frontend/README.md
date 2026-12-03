@@ -22,7 +22,7 @@ branché à l'application et ne constitue pas le backend du produit.
 6. [Certification et reprise](#6-certification-et-reprise)
 7. [Rôles, propriété et consentement](#7-rôles-propriété-et-consentement)
 8. [Collecte permanente](#8-collecte-permanente)
-9. [Seam API et environnements](#9-seam-api-et-environnements)
+9. [Seam API, environnements et mode serveur](#9-seam-api-environnements-et-mode-serveur)
 10. [Persistance et réinitialisation](#10-persistance-et-réinitialisation)
 11. [Architecture](#11-architecture)
 12. [Qualité, CI et packaging](#12-qualité-ci-et-packaging)
@@ -70,10 +70,12 @@ La page de connexion (`/connexion`) propose quatre comptes de démonstration,
 sans mot de passe. Tous les rôles rejoignent le tableau de bord dispatcher par
 rôle.
 
-La page d'inscription (`/inscription`) crée un compte local en deux étapes :
-identité et rôle, puis complément du profil. Les quatre rôles sont
-auto-inscriptibles en démonstration ; le rôle accordé est stocké localement et
-devra être revalidé par le serveur lors du raccordement du backend.
+La page d'inscription (`/inscription`) demande l'identité et le rôle. Le compte
+est créé, mais le **rôle demandé reste en attente de validation** : l'écran
+`/compte-en-attente` s'affiche et aucun espace métier n'est accessible. Les
+quatre rôles sont inscriptibles ; la validation est faite par un
+administrateur, dans la zone d'administration (pastille « N en attente » et
+bandeau de validation). Le rôle accordé n'est utilisable qu'une fois validé.
 
 | Rôle | Compte | Périmètre |
 | --- | --- | --- |
@@ -83,21 +85,24 @@ devra être revalidé par le serveur lors du raccordement du backend.
 | Administrateur | Yassine Berrada — Administrateur plateforme | Paramètres, agents, journal d'audit, annuaire et réinitialisation globale |
 
 Des comptes peuvent aussi être créés depuis la page d'inscription. Ils restent
-disponibles sur le navigateur utilisé, avec le rôle choisi lors de la création.
+disponibles sur le navigateur utilisé, avec le rôle **demandé**, en attente
+jusqu'à validation administrative.
 
 Quatre clés `localStorage` sont employées :
 
 | Clé | Contenu |
 | --- | --- |
 | `workadapt.session` | Session et rôle courants |
-| `workadapt.accounts` | Comptes créés localement |
+| `workadapt.accounts` | Comptes créés localement, avec l'état de validation de leur rôle |
 | `workadapt.account-roles` | Rôles accordés à l'inscription, recoupés à la restauration |
 | `workadapt.demo-state.v1` | État de démonstration versionné |
 
-Les gardes `authGuard`, `roleGuard` et `publicOnlyGuard` contrôlent les routes.
-Les adresses `/login` et `/register` sont conservées comme redirections vers
-`/connexion` et `/inscription`. Dans cette démonstration, ce contrôle est côté
-client et ne remplace pas une autorisation serveur future.
+Les gardes `authGuard`, `roleGuard`, `publicOnlyGuard` et
+`pendingAccountGuard` contrôlent les routes : la dernière écarte un compte
+dont le rôle n'est pas validé de tous les espaces métier. Les adresses
+`/login` et `/register` sont conservées comme redirections vers `/connexion`
+et `/inscription`. Dans cette démonstration, ce contrôle est côté client et ne
+remplace pas une autorisation serveur future.
 
 ---
 
@@ -234,6 +239,25 @@ l'impression du navigateur ; aucun PDF natif n'est fabriqué.
 - Le journal d'audit et l'annuaire nominatif sont réservés à
   l'administrateur.
 - L'approbation d'un curriculum est réservée au superviseur.
+- L'approbation d'un **rôle demandé** est réservée à l'administrateur, à
+  deux niveaux : la racine plateforme approuve tous les rôles, y compris un
+  compte administrateur ; un administrateur validé n'approuve ni lui-même ni un
+  compte administrateur. L'auto-approbation est impossible. Un refus exige un
+  motif (5 à 400 caractères) : le compte est désactivé et le motif est présenté
+  à la personne concernée à sa connexion.
+
+### Approbation d'une inscription
+
+| Situation | Effet |
+| --- | --- |
+| Inscription | Compte créé, session ouverte, rôle demandé marqué « en attente » |
+| Compte en attente | Aucun accès métier ; l'écran `/compte-en-attente` l'annonce |
+| Rôle validé | L'espace du rôle validé s'ouvre |
+| Rôle refusé | Compte désactivé ; le motif est présenté à la connexion |
+
+Le serveur est l'autorité : le rôle demandé, son état de validation, la file
+et son effectif sont lus sur l'API. L'interface ne recalcule rien et ne
+décide rien.
 
 ### Consentements
 
@@ -324,12 +348,30 @@ Points importants :
 - la façade `DataService` est commune aux deux modes : elle lit des signaux et
   délègue les mutations, en mode serveur comme en démonstration ;
 - le serveur reste l'autorité : score, seuil, certification, consentement,
-  propriété des ressources et agrégats sont décidés par l'API ;
+  propriété des ressources, rôle effectif et agrégats sont décidés par l'API ;
 - une session est restaurée avec le jeton d'accès d'abord ; le jeton de
   rafraîchissement n'est échangé (et l'ancien n'est révoqué) que si le
   jeton d'accès n'est plus valable ;
 - la build serveur doit être servie sur `http://localhost:4200`, seule origine
   autorisée par le CORS du backend.
+
+### Approbation administrative en mode serveur
+
+La pile serveur expose les quatre opérations de la file d'attente, via
+`src/app/core/server/http-server.api.ts` :
+
+| Méthode et route | Effet |
+| --- | --- |
+| `GET /admin/comptes/en-attente` | File des comptes dont le rôle demandé attend une validation |
+| `GET /admin/comptes` | Annuaire des comptes, avec l'état de validation de chaque rôle |
+| `POST /admin/comptes/{id}/valider-role` | Valide le rôle demandé |
+| `POST /admin/comptes/{id}/refuser-role` | Refuse le rôle demandé, avec son motif |
+
+La pile ne demande que les surfaces qui concernent le rôle connecté : le
+superviseur interroge la file de validation des parcours, l'administrateur
+interroge l'audit, l'annuaire et la file des comptes, les ressources humaines
+interrogent les agrégats. Un espace qui n'appartient pas au rôle n'est jamais
+demandé — le serveur le refuserait.
 
 L'API de développement répond sur `http://127.0.0.1:8010`
 (voir `backend/README.md`).
@@ -390,7 +432,7 @@ src/app/
 │     ├─ training/               constructeurs des sept formats
 │     └─ evaluation/             constructeurs des cinq méthodes
 ├─ features/
-│  ├─ auth/                      connexion, inscription et accès refusé
+│  ├─ auth/                      connexion, inscription, compte en attente et accès refusé
 │  ├─ dashboard/                 dispatch par rôle
 │  ├─ employee/                  espace collaborateur
 │  ├─ training/                  sept expériences de formation
@@ -424,7 +466,7 @@ fermé `inert`, ferme avec Échap et piège le focus pendant son ouverture.
 
 ### Suite automatisée
 
-La suite de référence contient 30 fichiers de tests et 181 cas. Elle couvre
+La suite de référence contient 32 fichiers de tests et 203 cas. Elle couvre
 notamment :
 
 - les sept formats, les cinq méthodes, les 13 KPI et le seuil de réussite ;
@@ -441,8 +483,10 @@ notamment :
 - le tiroir mobile, son état accessible et le piège de focus ;
 - le port API : mode démonstration, refus sans consentement, reprise après
   échec et message français d'une erreur HTTP ;
-- l'inscription dédiée aux quatre rôles, le registre local des rôles et les
-  redirections des adresses historiques.
+- l'inscription dédiée aux quatre rôles, le registre local des rôles, les
+  redirections des adresses historiques ;
+- l'approbation administrative : compte en attente écarté des espaces métier,
+  validation, refus motivé, file d'attente et mappage de l'état du rôle.
 
 ```powershell
 npm run lint
@@ -457,17 +501,22 @@ npm run verify
 
 `e2e/run.mjs` démarre un serveur statique sur `http://127.0.0.1:4310` à partir
 de `dist/frontend/browser`, lance Chrome sans interface avec le protocole de
-débogage, puis exécute `e2e/smoke.mjs` : 16 contrôles couvrant l'inscription,
-les quatre espaces, les gardes de rôle, le parcours de démonstration et le
-tiroir mobile à 390 px. La variable `CHROME_BIN` permet de désigner un Chrome
-particulier.
+débogage, puis exécute `e2e/smoke.mjs` : **20 contrôles** couvrant
+l'inscription et l'attente de validation de son rôle, l'approbation
+administrative, les quatre espaces, les gardes de rôle, le parcours de
+démonstration et le tiroir mobile à 390 px. La variable `CHROME_BIN` permet
+de désigner un Chrome particulier.
 
 ### Recette navigateur du mode serveur
 
 `e2e/run-server.mjs` sert la cible `server` sur `http://localhost:4200` — la
 seule origine autorisée par le CORS du backend — puis exécute
-`e2e/server-smoke.mjs` : **17 contrôles** contre l'API réelle, sans amorcer
-d'état local.
+`e2e/server-smoke.mjs` : **33 contrôles** contre l'API réelle, sans amorcer
+d'état local. Le parcours couvre la connexion serveur, l'identité et les
+écarts servis par le serveur, le curriculum et les méthodes d'évaluation, la
+session restaurée, la garde du journal d'audit, la déconnexion avec révocation
+du jeton, les agrégats RH sans nom, l'approbation d'une inscription et le
+refus motivé présenté à la connexion.
 
 ```powershell
 npm run build:server
@@ -528,9 +577,9 @@ le **mode serveur** contre une API réelle, sur une base PostgreSQL neuve.
 
 1. PostgreSQL 16 (service éphémère), migrations et jeu de démonstration ;
 2. démarrage de l'API sur le port 8010, attente de sa santé ;
-3. `python scripts/recette_api.py` — 37 contrôles d'API ;
+3. `python scripts/recette_api.py` — 51 contrôles d'API ;
 4. `npm run build:server` ;
-5. installation de Chrome puis `npm run e2e:server` — 17 contrôles navigateur ;
+5. installation de Chrome puis `npm run e2e:server` — 33 contrôles navigateur ;
 6. journal de l'API publié en cas d'échec.
 
 ### Image Docker

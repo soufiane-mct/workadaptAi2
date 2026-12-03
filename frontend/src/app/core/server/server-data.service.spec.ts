@@ -28,6 +28,8 @@ describe('État serveur', () => {
     skillTrends: ReturnType<typeof vi.fn>;
     exports: ReturnType<typeof vi.fn>;
     auditEntries: ReturnType<typeof vi.fn>;
+    adminAccounts: ReturnType<typeof vi.fn>;
+    pendingAccounts: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -54,6 +56,8 @@ describe('État serveur', () => {
       skillTrends: vi.fn().mockResolvedValue([]),
       exports: vi.fn().mockResolvedValue([]),
       auditEntries: vi.fn().mockResolvedValue([]),
+      adminAccounts: vi.fn().mockResolvedValue([]),
+      pendingAccounts: vi.fn().mockResolvedValue({ total: 0, accounts: [] }),
     };
     TestBed.configureTestingModule({
       providers: [
@@ -114,6 +118,44 @@ describe('État serveur', () => {
     await data().load();
 
     expect(api.auditEntries).toHaveBeenCalled();
+  });
+
+  it('charge l’annuaire et la file des comptes pour l’administrateur', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('ADMIN') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+    api.adminAccounts.mockResolvedValue([compteDeBase()]);
+    api.pendingAccounts.mockResolvedValue({ total: 1, accounts: [compteDeBase()] });
+
+    await data().load();
+
+    expect(api.adminAccounts).toHaveBeenCalled();
+    expect(api.pendingAccounts).toHaveBeenCalled();
+    expect(data().pendingAccounts().total).toBe(1);
+    expect(data().accounts()).toHaveLength(1);
+  });
+
+  it('n’interroge pas la file de validation du superviseur pour l’administrateur', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('ADMIN') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+
+    await data().load();
+
+    // La file de validation appartient au superviseur : l'administrateur ne
+    // doit pas la demander, le serveur la lui refuserait.
+    expect(api.pendingTrainingRequests).not.toHaveBeenCalled();
+    expect(api.teamTrainingRequests).not.toHaveBeenCalled();
   });
 
   it('porte la file de validation du superviseur', async () => {
@@ -205,5 +247,20 @@ function demandeDeBase() {
     completed_at: null,
     program_id: null,
     progress_percent: 0,
+  };
+}
+
+/** Compte de l'annuaire administratif, tel que le serveur le renvoie. */
+function compteDeBase() {
+  return {
+    id: 'usr-2',
+    email: 'yanis.benali@exemple.fr',
+    full_name: 'Yanis Benali',
+    role: 'EMPLOYEE',
+    employee_id: 'emp-2',
+    department: 'Opérations',
+    job_title: 'Analyste',
+    role_source: 'SELF',
+    role_validated: false,
   };
 }

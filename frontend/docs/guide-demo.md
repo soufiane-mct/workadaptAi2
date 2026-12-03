@@ -39,21 +39,34 @@ renvoie `index.html` pour toute route Angular : les adresses restent identiques
 
 ---
 
-## Inscription en deux étapes
+## Inscription et approbation du rôle
 
 1. Ouvrir `/inscription` depuis le lien **Créer un compte** de la connexion.
 2. Renseigner prénom, nom, adresse professionnelle, département et poste.
-3. Choisir l'un des quatre rôles ; sa description rappelle l'espace ouvert.
+3. Choisir l'un des quatre rôles ; sa description rappelle l'espace demandé.
 4. Accepter les conditions de la démonstration puis créer le compte.
-5. Étape suivante :
-   - **Employé** : compléter le profil, les préférences et les consentements ;
-   - **Superviseur, RH, Administrateur** : lire l'écran de prise en main puis
-     ouvrir l'espace.
+5. L'écran **Compte en attente** s'affiche : le rôle demandé est enregistré,
+   marqué « en attente », et aucun espace de travail n'est accessible.
 
-Aucun mot de passe n'est demandé ni conservé. Le rôle est enregistré localement
-dans `workadapt.account-roles`, sans validation serveur : l'interface l'indique
-explicitement. Un rôle modifié directement dans le stockage est rejeté, et un
-compte créé avant l'arrivée de ce registre reste un compte employé.
+Aucun mot de passe n'est demandé ni conservé. Le rôle demandé est enregistré
+localement dans `workadapt.account-roles` et attend une validation
+administrative, comme sur le serveur. Un rôle modifié directement dans le
+stockage est rejeté, et un compte créé avant l'arrivée de ce registre reste un
+compte employé.
+
+### Faire valider le rôle
+
+1. Se connecter comme **Administrateur**.
+2. Ouvrir **Vue système**.
+3. Repérer la pastille « N en attente » et le bandeau de validation.
+4. Dans **Comptes et rôles**, cliquer sur **Valider** en face du compte inscrit :
+   son rôle devient utilisable et l'espace correspondant s'ouvre.
+5. Pour un refus, cliquer sur **Refuser** et saisir un motif : le compte est
+   désactivé et le motif est présenté à la personne concernée à sa connexion.
+
+L'approbation administrative est distincte de l'approbation d'un curriculum :
+la première porte sur le rôle d'un compte, la seconde reste réservée au
+superviseur.
 
 ---
 
@@ -228,13 +241,18 @@ de démonstration.
 1. Se connecter comme **Administrateur**.
 2. Ouvrir **Vue système**.
 3. Vérifier le journal d'audit et l'annuaire des utilisateurs.
-4. Vérifier que les actions de supervision et de certification ne sont pas
+4. Vérifier la file des comptes en attente : pastille, bandeau, colonne
+   **Statut**, puis **Valider** ou **Refuser** avec un motif.
+5. Vérifier que les actions de supervision et de certification ne sont pas
    proposées comme des pouvoirs administrateur.
-5. Utiliser **Rétablir les données** pour remettre le jeu initial dans le
+6. Utiliser **Rétablir les données** pour remettre le jeu initial dans le
    navigateur.
 
 Le journal et l'annuaire restent nominatifs et réservés à l'administrateur.
-Les vues RH ne le sont pas.
+Les vues RH ne le sont pas. L'approbation d'un rôle demandé est également
+réservée à l'administrateur, à deux niveaux : la racine plateforme approuve
+tous les rôles, un administrateur validé n'approuve ni lui-même ni un compte
+administrateur.
 
 ---
 
@@ -301,10 +319,11 @@ réinitialisation destructive.
 | RH | Agrégats sans identité |
 | Administration | Journal et annuaire réservés à l'administrateur |
 | Approbation | Superviseur uniquement |
+| Approbation administrative | Inscription → rôle « en attente » → validation ou refus motivé par l'administrateur |
 | Collecte | Continue dans le shell ; fins et résultats réinjectés |
 | Chargement et erreur | Message français, échec conservé, action **Reprendre** |
 | Persistance | État restauré après rechargement |
 | Impression | Dialogue natif du navigateur déclenché |
 | Mobile | Tiroir accessible, inertie, Échap et piège de focus |
-| Qualité | `npm run verify` passe : lint, 133 tests, build et 16 contrôles e2e |
+| Qualité | `npm run verify` passe : lint, 203 tests, build et 20 contrôles e2e |
 | Packaging | L'image nginx sert le build et replie les routes vers `index.html` |
