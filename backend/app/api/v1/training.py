@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import employee_id_de, get_current_user, require_role
+from app.api.deps import employee_id_de, require_role, require_validated_account
 from app.core.db import get_db
 from app.models import (
     EmployeeProfile,
@@ -225,7 +225,7 @@ def lister_equipe(
 def lire(
     request_id: uuid.UUID,
     session: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
 ) -> TrainingRequestOut:
     """Détail d'une demande de formation."""
     request = _lire_demande(session, request_id, current_user)
@@ -237,7 +237,7 @@ def lire(
 def lire_programme(
     request_id: uuid.UUID,
     session: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
 ) -> ProgramOut:
     """Curriculum complet du parcours, format compris."""
     request = _lire_demande(session, request_id, current_user)
@@ -259,7 +259,7 @@ def lire_programme(
 def lire_progression(
     request_id: uuid.UUID,
     session: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
 ) -> TrainingProgressOut:
     """Progression du collaborateur sur le parcours."""
     request = _lire_demande(session, request_id, current_user)
@@ -270,7 +270,7 @@ def lire_progression(
 def lister_preuves(
     request_id: uuid.UUID,
     session: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
 ) -> list[StepEvidenceOut]:
     """Preuves transmises pour le parcours, avec leur verdict."""
     request = _lire_demande(session, request_id, current_user)

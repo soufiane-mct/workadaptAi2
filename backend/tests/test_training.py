@@ -550,7 +550,7 @@ def test_le_temps_credite_est_la_duree_du_curriculum(session) -> None:
     assert corps["units"][1]["status"] == "AVAILABLE"
 
 
-def test_une_demande_appartient_a_un_seul_collaborateur(session) -> None:
+def test_une_demande_appartient_a_un_seul_collaborateur(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
     demande = demander(entetes)
@@ -565,6 +565,7 @@ def test_une_demande_appartient_a_un_seul_collaborateur(session) -> None:
             "role": "EMPLOYEE",
         },
     )
+    valider("yanis.benali@workadapt.demo")
     jeton = inscription.json()["access_token"]
     entetes_autre = {"Authorization": f"Bearer {jeton}"}
 
@@ -772,7 +773,7 @@ def test_les_preuves_sont_tracees_dans_l_audit_et_la_collecte(session) -> None:
     assert evenements[0].skill_codes == []
 
 
-def test_les_preuves_ne_sont_visibles_que_par_leur_auteur(session) -> None:
+def test_les_preuves_ne_sont_visibles_que_par_leur_auteur(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
     demande = demander(entetes)
@@ -787,6 +788,7 @@ def test_les_preuves_ne_sont_visibles_que_par_leur_auteur(session) -> None:
             "role": "EMPLOYEE",
         },
     )
+    valider("yanis.benali@workadapt.demo")
     entetes_autre = {"Authorization": f"Bearer {inscription.json()['access_token']}"}
 
     reponse = client.get(

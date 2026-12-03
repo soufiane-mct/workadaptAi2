@@ -10,7 +10,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import require_validated_account
 from app.core.db import get_db
 from app.models import Notification, User
 from app.schemas.pilotage import NotificationOut, NotificationSummary
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 @router.get("", response_model=list[NotificationOut])
 def lister(
     maximum: int = 100,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
     session: Session = Depends(get_db),
 ) -> list[NotificationOut]:
     """Notifications visibles par le rôle connecté."""
@@ -37,7 +37,7 @@ def lister(
 
 @router.get("/non-lues", response_model=NotificationSummary)
 def non_lues(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
     session: Session = Depends(get_db),
 ) -> NotificationSummary:
     """Nombre de notifications non lues pour le rôle connecté."""
@@ -53,7 +53,7 @@ def non_lues(
 @router.post("/{notification_id}/lue", response_model=NotificationOut)
 def marquer_lue(
     notification_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
     session: Session = Depends(get_db),
 ) -> NotificationOut:
     """Marque une notification comme lue."""
@@ -80,7 +80,7 @@ def marquer_lue(
 
 @router.post("/tout-lire", response_model=NotificationSummary)
 def tout_lire(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
     session: Session = Depends(get_db),
 ) -> NotificationSummary:
     """Marque comme lues toutes les notifications visibles par le rôle."""

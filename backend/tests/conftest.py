@@ -2,10 +2,11 @@
 
 import os
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +25,11 @@ from alembic.config import Config  # noqa: E402
 
 from app.core.db import SessionLocal  # noqa: E402
 from app.core.db import engine as db_engine  # noqa: E402
-from app.models import Base  # noqa: E402
+from app.models import (  # noqa: E402
+    Base,
+    User,
+)
+from app.models.enums import RoleSource  # noqa: E402
 
 
 def _ensure_database() -> None:
@@ -73,3 +78,22 @@ def session():
     """Session SQLAlchemy liée à la base de test."""
     with SessionLocal() as db_session:
         yield db_session
+
+
+def valider_compte(session, email: str) -> None:
+    """Valide un compte inscrit : son rôle demandé devient utilisable.
+
+    Les tests qui portent sur un espace métier utilisent ce raccourci : ils
+    s'intéressent à la règle testée, pas à l'approbation administrative.
+    """
+    compte = session.scalar(select(User).where(User.email == email))
+    assert compte is not None, f"compte inconnu : {email}"
+    compte.role_source = RoleSource.ADMIN
+    compte.role_validated_at = datetime.now(UTC)
+    session.commit()
+
+
+@pytest.fixture
+def valider(session):
+    """Raccourci de validation d'un compte inscrit."""
+    return lambda email: valider_compte(session, email)

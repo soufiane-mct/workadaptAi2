@@ -49,10 +49,25 @@ def get_current_user(
     return user
 
 
-def require_role(*roles: Role) -> Callable[..., User]:
-    """Garde : n'autorise que les rôles indiqués."""
+def require_validated_account(current_user: User = Depends(get_current_user)) -> User:
+    """Garde : n'autorise que les comptes dont le rôle a été validé.
 
-    def dependency(current_user: User = Depends(get_current_user)) -> User:
+    Un compte inscrit attend une décision administrative : il peut lire son
+    propre profil, mais pas les espaces métier. Le serveur est l'autorité :
+    c'est lui qui refuse l'accès, pas l'écran qui le fait.
+    """
+    if current_user.role_validated_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Votre compte attend la validation d'un administrateur.",
+        )
+    return current_user
+
+
+def require_role(*roles: Role) -> Callable[..., User]:
+    """Garde : n'autorise que les rôles indiqués, une fois le rôle validé."""
+
+    def dependency(current_user: User = Depends(require_validated_account)) -> User:
         if current_user.role not in roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -63,7 +78,7 @@ def require_role(*roles: Role) -> Callable[..., User]:
     return dependency
 
 
-def get_employee(current_user: User = Depends(get_current_user)) -> User:
+def get_employee(current_user: User = Depends(require_validated_account)) -> User:
     """Compte collaborateur : les ressources personnelles lui sont réservées."""
     if current_user.role != Role.EMPLOYEE or not current_user.employee_id:
         raise HTTPException(

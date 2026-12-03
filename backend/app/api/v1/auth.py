@@ -16,6 +16,7 @@ from app.schemas.auth import (
 )
 from app.services.accounts import (
     AccountAlreadyExists,
+    AccountRejected,
     InvalidCredentials,
     InvalidRefreshToken,
     WeakPassword,
@@ -34,8 +35,9 @@ router = APIRouter(prefix="/auth", tags=["authentification"])
 def register(data: RegisterInput, session: Session = Depends(get_db)) -> TokenPair:
     """Crée un compte et ouvre une session.
 
-    En démonstration, le rôle demandé est accordé par le serveur et journalisé ;
-    la revalidation par un administrateur arrive dans un incrément ultérieur.
+    La session est ouverte, mais le rôle demandé reste **en attente** : aucun
+    espace métier n'est accessible tant qu'un administrateur ne l'a pas
+    validé.
     """
     try:
         user = register_account(session, data)
@@ -57,6 +59,11 @@ def login(data: LoginInput, session: Session = Depends(get_db)) -> TokenPair:
     """Ouvre une session à partir d'une adresse e-mail et d'un mot de passe."""
     try:
         user = authenticate_user(session, data.email, data.password)
+    except AccountRejected as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=error.reason,
+        ) from error
     except InvalidCredentials as error:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -98,5 +105,9 @@ def logout(
 
 @router.get("/me", response_model=UserOut)
 def me(current_user: User = Depends(get_current_user)) -> UserOut:
-    """Compte associé au jeton d'accès présenté."""
+    """Compte associé au jeton d'accès présenté.
+
+    Lisible même par un compte en attente : c'est ce qui permet à la personne
+    de connaître le rôle demandé et l'état de sa demande.
+    """
     return user_payload(current_user)

@@ -85,13 +85,15 @@ utilisé.
 
 | Route | Accès | Effet |
 | --- | --- | --- |
-| `POST /api/v1/auth/register` | public | Crée le compte, attribue l'identifiant métier aux collaborateurs, journalise l'inscription et ouvre une session |
-| `POST /api/v1/auth/login` | public | Vérifie le mot de passe (Argon2id) et ouvre une session |
+| `POST /api/v1/auth/register` | public | Crée le compte, attribue l'identifiant métier aux collaborateurs, journalise l'inscription et ouvre une session — le rôle demandé reste **en attente** |
+| `POST /api/v1/auth/login` | public | Vérifie le mot de passe (Argon2id) et ouvre une session ; un compte dont le rôle a été refusé renvoie `403` avec son motif |
 | `POST /api/v1/auth/refresh` | public | Renvoie un couple de jetons et révoque le précédent |
 | `POST /api/v1/auth/logout` | authentifié | Révoque le jeton de rafraîchissement du compte connecté |
-| `GET /api/v1/auth/me` | authentifié | Renvoie le compte et le rôle **décidé par la base** |
+| `GET /api/v1/auth/me` | authentifié | Renvoie le compte et le rôle **décidé par la base**, avec l'état de validation du rôle |
 | `GET /api/v1/admin/comptes` | `ADMIN` | Annuaire des comptes |
+| `GET /api/v1/admin/comptes/en-attente` | `ADMIN` | File des comptes dont le rôle demandé attend une décision, et son effectif |
 | `POST /api/v1/admin/comptes/{id}/valider-role` | `ADMIN` | Valide le rôle du compte et journalise la décision |
+| `POST /api/v1/admin/comptes/{id}/refuser-role` | `ADMIN` | Refuse le rôle du compte, conserve le motif et journalise la décision |
 
 Règles appliquées côté serveur :
 
@@ -99,7 +101,10 @@ Règles appliquées côté serveur :
 - la politique exige au moins 10 caractères, une lettre et un chiffre ;
 - l'adresse e-mail est normalisée en minuscules et unique ;
 - un rôle refusé renvoie `403`, une session absente ou expirée renvoie `401` ;
-- les inscriptions et validations de rôle alimentent le journal d'audit.
+- les inscriptions, validations et refus de rôle alimentent le journal d'audit ;
+- un compte dont le rôle n'est pas validé **n'accède à aucun espace métier** :
+  la garde `require_validated_account` le refuse sur les routes métier, alors
+  que son profil et son rôle demandé restent lisibles.
 
 > En démonstration, l'inscription accorde le rôle demandé : il porte la mention
 > `role_source = SELF` et attend une validation d'administrateur. Un compte
@@ -116,6 +121,59 @@ $login = Invoke-RestMethod -Method Post http://localhost:8010/api/v1/auth/login 
 Invoke-RestMethod http://localhost:8010/api/v1/auth/me `
   -Headers @{ Authorization = "Bearer $($login.access_token)" }
 ```
+
+## Approbation administrative des inscriptions (B9)
+
+Une inscription ouvre une session, mais le **rôle demandé reste en attente** :
+aucun espace métier n'est accessible tant qu'un administrateur ne l'a pas
+validé. L'écran d'attente n'annonce rien d'autre : le serveur est l'autorité.
+
+### Modèle de confiance
+
+| Source du rôle | Signification | Peut décider |
+| --- | --- | --- |
+| `SELF` | Auto-inscrit, en attente de validation | Rien |
+| `DEMO` | Provisionné par la plateforme — **racine plateforme** | Tout, y compris un compte administrateur |
+| `ADMIN` | Validé par un administrateur | Collaborateur, encadrant et RH — **jamais** un compte administrateur |
+
+L'auto-approbation est impossible : la comparaison se fait sur les identifiants
+des comptes, jamais sur un rôle déclaré.
+
+### Routes
+
+| Route | Accès | Effet |
+| --- | --- | --- |
+| `GET /api/v1/admin/comptes/en-attente` | `ADMIN` | File des comptes en attente et son effectif |
+| `POST /api/v1/admin/comptes/{id}/valider-role` | `ADMIN` | Valide le rôle demandé (source `ADMIN`, date de validation) |
+| `POST /api/v1/admin/comptes/{id}/refuser-role` | `ADMIN` | Refuse le rôle demandé (motif de 5 à 400 caractères) |
+
+### Refus motivé
+
+- le motif est obligatoire : de 5 à 400 caractères ;
+- le motif est **vérifié avant** la désactivation : un motif invalide ne laisse
+  jamais un compte désactivé sans raison ;
+- le compte est désactivé et ses jetons de rafraîchissement sont révoqués ;
+- le motif est conservé et **présenté à la personne à sa connexion** (`403`
+  avec le motif), après vérification du mot de passe ;
+- une validation ultérieure efface le motif.
+
+### Provisionner le premier administrateur
+
+```powershell
+cd backend
+python -m app.db.admin --email admin@exemple.fr --password "MotDePasse2026!"
+```
+
+Options : `--full-name`, `--department`, `--job-title` et `--force`. Le refus
+est la règle : si un administrateur existe déjà, la commande s'arrête ; `--force`
+réinitialise le compte concerné (mot de passe, rôle, informations). Le compte
+provisionné porte la source `DEMO` : c'est la racine plateforme, seule
+habilitée à valider un compte administrateur. Chaque opération est journalisée
+dans l'audit.
+
+> Le produit est mono-entreprise : aucune entité entreprise n'existe, le
+> provisionnement ne porte que sur le compte et ses informations
+> professionnelles.
 
 ## Espace collaborateur et collecte (B2/B3)
 
@@ -496,7 +554,7 @@ python scripts/recette_api.py
 
 Le script n'utilise que la bibliothèque standard : aucune dépendance
 supplémentaire n'est nécessaire. Il exerce l'API telle que l'interface la
-consomme — **37 contrôles** :
+consomme — **51 contrôles** :
 
 | Famille | Contrôles |
 | --- | --- |
@@ -506,6 +564,7 @@ consomme — **37 contrôles** :
 | Formation | demande, curriculum complet et seuil 75, approbation par le superviseur, dépôt des preuves, fin des unités, temps crédité, preuve de fin, clôture |
 | Évaluation | aucune épreuve avant le choix de méthode, ouverture après la formation, passation, brouillon conservé |
 | Pilotage | 13 KPI calculés avec définition et valeur, besoins agrégés sans identité |
+| Approbation | compte inscrit en attente sans accès métier, profil et rôle demandés lisibles, file d'attente comptée par le serveur, validation par l'administrateur, refus motivé avec motif présenté à la connexion |
 
 Configuration par variables d'environnement :
 
@@ -529,6 +588,7 @@ mypy app
 pytest
 alembic check
 python scripts/recette_api.py    # recette d'intégration contre une API démarrée
+python -m app.db.admin --email admin@exemple.fr --password "MotDePasse2026!"
 ```
 
 ## Schéma (26 tables)
@@ -557,6 +617,11 @@ Invariants garantis par le schéma :
   colonnes sont nullables, `ON DELETE SET NULL`, et `certificate_id` non nul
   ferme la boucle de certification ;
 - `collection_events.event_id` est unique : l'ingestion déduplique ;
+- `users.role_validated_at` est nul tant que le rôle demandé n'a pas été
+  validé ; `users.role_source` dit d'où vient la confiance (`SELF`, `DEMO`,
+  `ADMIN`) ;
+- `users.role_rejection_reason` porte le motif d'un refus (400 caractères
+  maximum) : il est vérifié avant la désactivation du compte ;
 - scores et niveaux sont contraints entre 0 et 100.
 
 ## Comptes de démonstration (seed)
@@ -609,6 +674,13 @@ Depuis l'incrément B8, ce raccordement n'est plus vérifié à la main : la
 recette de l'API (`scripts/recette_api.py`) et la recette navigateur du mode
 serveur (`frontend/e2e/server-smoke.mjs`) sont versionnées et rejouées à
 chaque push par l'intégration continue, sur une base neuve.
+
+Depuis l'incrément B9, l'approbation administrative des inscriptions est
+branchée : le rôle demandé reste inutilisable tant qu'il n'est pas validé, la
+file et son effectif sont comptés par le serveur, les deux niveaux
+d'approbation (racine plateforme, administrateur validé), l'auto-approbation
+refusée, le refus motivé et le provisionnement du premier administrateur sont
+garantis par le serveur et par ses tests.
 
 Le backend ne dépend plus du frontend : il est utilisable avec n'importe quel
 client HTTP conforme au contrat documenté ci-dessus.

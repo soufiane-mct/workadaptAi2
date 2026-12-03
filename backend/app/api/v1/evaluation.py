@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import employee_id_de, get_current_user
+from app.api.deps import employee_id_de, require_validated_account
 from app.core.db import get_db
 from app.models import (
     Certificate,
@@ -356,7 +356,7 @@ def finaliser(
 
 @router.get("/certificats", response_model=list[CertificateOut])
 def lister_certificats(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_validated_account),
     session: Session = Depends(get_db),
 ) -> list[CertificateOut]:
     """Certificats du collaborateur connecté.

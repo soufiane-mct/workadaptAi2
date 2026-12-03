@@ -291,7 +291,7 @@ def test_epreuve_refusee_avant_la_fin_de_la_formation(session) -> None:
     assert "formation" in reponse.json()["detail"].lower()
 
 
-def test_epreuve_refusee_a_un_autre_collaborateur(session) -> None:
+def test_epreuve_refusee_a_un_autre_collaborateur(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
     request = parcours_termine(entetes)
@@ -307,6 +307,7 @@ def test_epreuve_refusee_a_un_autre_collaborateur(session) -> None:
             "role": "EMPLOYEE",
         },
     )
+    valider("yanis.benali@workadapt.demo")
     entetes_autre = {"Authorization": f"Bearer {inscription.json()['access_token']}"}
 
     reponse = client.post(
@@ -676,7 +677,7 @@ def test_le_certificat_est_lisible_par_le_superviseur(session) -> None:
     assert all(serial.startswith("WA-") for serial in serials)
 
 
-def test_les_reponses_ne_sont_visibles_que_par_leur_auteur(session) -> None:
+def test_les_reponses_ne_sont_visibles_que_par_leur_auteur(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
     request = parcours_termine(entetes)
@@ -693,6 +694,7 @@ def test_les_reponses_ne_sont_visibles_que_par_leur_auteur(session) -> None:
             "role": "EMPLOYEE",
         },
     )
+    valider("yanis.benali@workadapt.demo")
     entetes_autre = {"Authorization": f"Bearer {inscription.json()['access_token']}"}
 
     lecture = client.get(f"/api/v1/evaluations/epreuves/{epreuve['id']}", headers=entetes_autre)

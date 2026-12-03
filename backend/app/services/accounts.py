@@ -7,7 +7,7 @@ validité de sa session sont décidés ici, jamais dans le navigateur.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -33,6 +33,18 @@ from app.schemas.auth import RegisterInput, TokenPair, UserOut
 
 class AccountAlreadyExists(Exception):
     """Un compte utilise déjà cette adresse e-mail."""
+
+
+class AccountRejected(Exception):
+    """Le rôle demandé a été refusé : le motif est présenté à la personne."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class ApprovalNotAllowed(Exception):
+    """L'approbateur n'a pas le droit de décider de ce rôle."""
 
 
 class InvalidCredentials(Exception):
@@ -63,8 +75,8 @@ def next_employee_id(session: Session) -> str:
 def register_account(session: Session, data: RegisterInput) -> User:
     """Crée un compte serveur.
 
-    En démonstration, le rôle demandé est accordé par le serveur et journalisé
-    dans l'audit : il porte la mention `SELF` et attend une validation
+    Le rôle demandé est enregistré, mais il reste **en attente** : il porte la
+    mention `SELF` et ne devient utilisable qu'après une validation
     administrative.
     """
     policy_error = check_password_policy(data.password)
@@ -122,8 +134,7 @@ def register_account(session: Session, data: RegisterInput) -> User:
             action="Inscription",
             target=str(user.id),
             detail=(
-                f"Compte créé avec le rôle {data.role.value} "
-                "(démonstration locale, validation administrateur à venir)"
+                f"Compte créé avec le rôle {data.role.value} (validation administrateur en attente)"
             ),
             employee_id=employee_id,
             at=datetime.now(UTC),
@@ -135,11 +146,19 @@ def register_account(session: Session, data: RegisterInput) -> User:
 
 
 def authenticate_user(session: Session, email: str, password: str) -> User:
-    """Vérifie les identifiants et renvoie le compte actif."""
+    """Vérifie les identifiants et renvoie le compte actif.
+
+    Le mot de passe est vérifié avant tout : un compte refusé ne doit pas
+    être identifiable sans les bons identifiants.
+    """
     user = session.scalar(select(User).where(User.email == email.strip().lower()))
-    if user is None or not user.is_active:
+    if user is None:
         raise InvalidCredentials()
     if not verify_password(password, user.password_hash):
+        raise InvalidCredentials()
+    if user.role_rejection_reason:
+        raise AccountRejected(user.role_rejection_reason)
+    if not user.is_active:
         raise InvalidCredentials()
     user.last_login_at = datetime.now(UTC)
     session.commit()
@@ -197,17 +216,44 @@ def revoke_refresh_token(session: Session, refresh_token: str, user_id: uuid.UUI
         session.commit()
 
 
-def validate_role(session: Session, user_id: uuid.UUID, actor: str) -> User:
+def _approver_can_decide(approver: User, target: User) -> None:
+    """Vérifie que l'approbateur a le droit de décider du rôle visé.
+
+    Deux niveaux d'approbation :
+
+    - la racine plateforme (`DEMO`) approuve tout, y compris un compte
+      administrateur ;
+    - un administrateur validé (`ADMIN`) approuve les rôles collaborateur,
+      encadrant et RH, mais jamais un compte administrateur.
+
+    Un compte ne décide jamais de son propre rôle, et un compte encore en
+    attente (`SELF`) ne décide de rien.
+    """
+    if approver.id == target.id:
+        raise ApprovalNotAllowed("Vous ne pouvez pas décider du rôle de votre propre compte.")
+    if approver.role_source == RoleSource.SELF:
+        raise ApprovalNotAllowed(
+            "Votre compte doit être validé par un administrateur avant de décider d'un rôle."
+        )
+    if approver.role_source == RoleSource.ADMIN and target.role == Role.ADMIN:
+        raise ApprovalNotAllowed(
+            "Seul un administrateur de la plateforme peut décider d'un compte administrateur."
+        )
+
+
+def validate_role(session: Session, user_id: uuid.UUID, approver: User) -> User:
     """Un administrateur valide le rôle d'un compte : le serveur tranche."""
     user = session.get(User, user_id)
     if user is None or not user.is_active:
         raise UnknownAccount()
+    _approver_can_decide(approver, user)
     now = datetime.now(UTC)
     user.role_source = RoleSource.ADMIN
     user.role_validated_at = now
+    user.role_rejection_reason = None
     session.add(
         AuditEntry(
-            actor=actor,
+            actor=approver.email,
             action="Validation de rôle",
             target=str(user.id),
             detail=f"Rôle {user.role.value} validé par un administrateur",
@@ -218,6 +264,53 @@ def validate_role(session: Session, user_id: uuid.UUID, actor: str) -> User:
     session.commit()
     session.refresh(user)
     return user
+
+
+def refuse_role(session: Session, user_id: uuid.UUID, reason: str, approver: User) -> User:
+    """Un administrateur refuse le rôle demandé : le compte est désactivé.
+
+    Le motif est conservé : il est présenté à la personne concernée au moment
+    de sa connexion, et retiré si le rôle est validé plus tard.
+    """
+    user = session.get(User, user_id)
+    if user is None:
+        raise UnknownAccount()
+    _approver_can_decide(approver, user)
+    now = datetime.now(UTC)
+    user.is_active = False
+    user.role_rejection_reason = reason
+    session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    session.add(
+        AuditEntry(
+            actor=approver.email,
+            action="Refus de rôle",
+            target=str(user.id),
+            detail=f"Rôle {user.role.value} refusé : {reason}",
+            employee_id=user.employee_id,
+            at=now,
+        )
+    )
+    session.commit()
+    session.refresh(user)
+    return user
+
+
+def pending_accounts(session: Session) -> list[User]:
+    """Comptes dont le rôle demande encore une décision administrative.
+
+    La file est établie par le serveur : le frontend ne la recalcule pas.
+    """
+    return list(
+        session.scalars(
+            select(User)
+            .where(User.role_validated_at.is_(None), User.is_active.is_(True))
+            .order_by(User.created_at)
+        ).all()
+    )
 
 
 def user_payload(user: User) -> UserOut:

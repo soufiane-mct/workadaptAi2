@@ -153,7 +153,7 @@ def test_jeton_de_synchronisation_n_est_pas_stocke_en_clair(session) -> None:
     assert len(appareil.sync_token_hash) == 64
 
 
-def test_meme_poste_ne_peut_pas_etre_rattache_a_un_autre_compte(session) -> None:
+def test_meme_poste_ne_peut_pas_etre_rattache_a_un_autre_compte(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = connexion_employe()
     enregistrer_poste(entetes)
@@ -169,6 +169,7 @@ def test_meme_poste_ne_peut_pas_etre_rattache_a_un_autre_compte(session) -> None
         },
     )
     assert inscription.status_code == 201, inscription.text
+    valider("yanis.benali@workadapt.demo")
     jeton_employe = inscription.json()["access_token"]
 
     reponse = client.post(
@@ -480,7 +481,7 @@ def test_fil_agrege_par_outil_et_par_jour(session) -> None:
     assert premier["type"] == "APP_USAGE"
 
 
-def test_fil_ne_contient_que_les_releves_du_collaborateur(session) -> None:
+def test_fil_ne_contient_que_les_releves_du_collaborateur(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = connexion_employe()
     jeton = enregistrer_poste(entetes)
@@ -501,6 +502,7 @@ def test_fil_ne_contient_que_les_releves_du_collaborateur(session) -> None:
             "role": "EMPLOYEE",
         },
     )
+    valider("yanis.benali@workadapt.demo")
     jeton_employe = inscription.json()["access_token"]
 
     reponse = client.get(

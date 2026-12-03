@@ -319,9 +319,10 @@ def test_deconnexion_exige_un_jeton_d_acces() -> None:
 # --- Gardes par rôle -------------------------------------------------------
 
 
-def test_espace_administrateur_reserve_aux_administrateurs(session) -> None:
+def test_espace_administrateur_reserve_aux_administrateurs(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     jetons = creer_compte("RH", email="camille.durand@workadapt.demo")
+    valider("camille.durand@workadapt.demo")
 
     reponse = client.get("/api/v1/admin/comptes", headers=entete_jeton(jetons["access_token"]))
 

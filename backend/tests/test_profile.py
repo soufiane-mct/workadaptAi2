@@ -164,7 +164,7 @@ def test_ecart_calcule_par_postgres_et_non_recalcule(session) -> None:
     assert docker["priority"] == "HIGH"
 
 
-def test_competences_ne_exposent_pas_un_autre_collaborateur(session) -> None:
+def test_competences_ne_exposent_pas_un_autre_collaborateur(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     inscription = client.post(
         "/api/v1/auth/register",
@@ -176,6 +176,7 @@ def test_competences_ne_exposent_pas_un_autre_collaborateur(session) -> None:
             "role": "EMPLOYEE",
         },
     )
+    valider("yanis.benali@workadapt.demo")
     jeton = inscription.json()["access_token"]
 
     reponse = client.get("/api/v1/profil/competences", headers={"Authorization": f"Bearer {jeton}"})

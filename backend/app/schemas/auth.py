@@ -62,6 +62,29 @@ class LogoutInput(BaseModel):
     refresh_token: str = Field(min_length=20, max_length=200)
 
 
+class RefuseRoleIn(BaseModel):
+    """Refus du rôle demandé : le motif est obligatoire et il est conservé."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    reason: str = Field(min_length=5, max_length=400)
+
+    @field_validator("reason")
+    @classmethod
+    def motif_exploitable(cls, value: str) -> str:
+        """Le motif doit pouvoir être lu et compris par la personne refusée."""
+        if len(value) < 5:
+            raise ValueError("Le motif du refus doit comporter au moins 5 caractères.")
+        return value
+
+
+class PendingAccountsOut(BaseModel):
+    """Comptes en attente de validation : la file est comptée par le serveur."""
+
+    total: int
+    accounts: list["UserOut"]
+
+
 class TokenPair(BaseModel):
     """Jetons d'accès et de rafraîchissement."""
 
@@ -98,3 +121,8 @@ class UserOut(BaseModel):
             role_source=user.role_source.value,
             role_validated=user.role_validated_at is not None,
         )
+
+
+# La file en attente renvoie des comptes : le type est résolu ici, une fois
+# `UserOut` défini.
+PendingAccountsOut.model_rebuild()

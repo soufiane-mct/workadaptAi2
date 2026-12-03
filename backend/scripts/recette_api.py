@@ -14,6 +14,7 @@ Configuration (variables d'environnement) :
   par défaut ;
 - ``WORKADAPT_DEMO_EMAIL`` : compte collaborateur du jeu de démonstration ;
 - ``WORKADAPT_RH_EMAIL`` : compte ressources humaines du jeu de démonstration ;
+- ``WORKADAPT_ADMIN_EMAIL`` : compte administrateur racine de la plateforme ;
 - ``WORKADAPT_SEED_PASSWORD`` : mot de passe commun des comptes de démonstration.
 """
 
@@ -29,6 +30,7 @@ import urllib.request
 BASE = os.environ.get("WORKADAPT_API_URL", "http://127.0.0.1:8010/api/v1").rstrip("/")
 DEMO_EMAIL = os.environ.get("WORKADAPT_DEMO_EMAIL", "soufiane.mechta@workadapt.demo")
 RH_EMAIL = os.environ.get("WORKADAPT_RH_EMAIL", "kawtar.souiyah@workadapt.demo")
+ADMIN_EMAIL = os.environ.get("WORKADAPT_ADMIN_EMAIL", "yassine.berrada@workadapt.demo")
 DEMO_PASSWORD = os.environ.get("WORKADAPT_SEED_PASSWORD", "Demo2026!")
 
 # L'inscription est vérifiée à chaque exécution : une adresse unique évite de
@@ -187,7 +189,7 @@ def principal() -> int:
         return 1
 
     # ------------------------------------------------------------------
-    # Inscription : le serveur accorde le rôle demandé et l'identifie
+    # Inscription : le compte est créé, mais son rôle reste en attente
     # ------------------------------------------------------------------
     email = f"recette.api.{SUFFIXE}@exemple.test"
     statut, paire = appel(
@@ -206,6 +208,170 @@ def principal() -> int:
     etape("Inscription acceptée", statut == 201, f"statut {statut}")
     if statut != 201 or not isinstance(paire, dict):
         return 1
+    jeton_inscrit = paire["access_token"]
+
+    statut, compte_inscrit = appel("GET", "/auth/me", jeton=jeton_inscrit)
+    etape(
+        "Le compte inscrit connaît son rôle et l’état de sa demande",
+        statut == 200
+        and isinstance(compte_inscrit, dict)
+        and compte_inscrit.get("role") == "EMPLOYEE"
+        and compte_inscrit.get("role_validated") is False,
+    )
+    identifiant_inscrit = compte_inscrit.get("id") if isinstance(compte_inscrit, dict) else None
+
+    statut, _ = appel("GET", "/profil/competences", jeton=jeton_inscrit)
+    etape("Aucun espace métier avant validation", statut == 403, f"statut {statut}")
+
+    # ------------------------------------------------------------------
+    # Approbation administrative : la file est comptée par le serveur
+    # ------------------------------------------------------------------
+    statut, paire_admin = connexion(ADMIN_EMAIL, DEMO_PASSWORD)
+    etape("Connexion de l’administrateur", statut == 200, f"statut {statut}")
+    if statut != 200 or not isinstance(paire_admin, dict):
+        return 1
+    jeton_admin = paire_admin["access_token"]
+
+    statut, file_attente = appel("GET", "/admin/comptes/en-attente", jeton=jeton_admin)
+    etape(
+        "La file des comptes en attente est comptée par le serveur",
+        statut == 200
+        and isinstance(file_attente, dict)
+        and isinstance(file_attente.get("total"), int)
+        and file_attente.get("total", 0) >= 1
+        and any(compte.get("email") == email for compte in file_attente.get("accounts", [])),
+        f"{file_attente.get('total')} en attente" if isinstance(file_attente, dict) else "",
+    )
+
+    # ------------------------------------------------------------------
+    # Validation : le rôle demandé devient utilisable
+    # ------------------------------------------------------------------
+    statut, validation = appel(
+        "POST",
+        f"/admin/comptes/{identifiant_inscrit}/valider-role",
+        jeton=jeton_admin,
+    )
+    etape(
+        "L’administrateur valide le rôle demandé",
+        statut == 200 and isinstance(validation, dict) and validation.get("role_validated") is True,
+        f"statut {statut}",
+    )
+
+    statut, _ = appel("GET", "/profil/competences", jeton=jeton_inscrit)
+    etape("L’espace métier s’ouvre après validation", statut == 200, f"statut {statut}")
+
+    statut, compte_admin = appel("GET", "/auth/me", jeton=jeton_admin)
+    identifiant_admin = compte_admin.get("id") if isinstance(compte_admin, dict) else None
+    statut, _ = appel(
+        "POST",
+        f"/admin/comptes/{identifiant_admin}/valider-role",
+        jeton=jeton_admin,
+    )
+    etape("L’auto-validation est refusée", statut == 403, f"statut {statut}")
+
+    # ------------------------------------------------------------------
+    # Deux niveaux : un administrateur validé ne valide pas un administrateur
+    # ------------------------------------------------------------------
+    email_admin = f"recette.api.admin.{SUFFIXE}@exemple.test"
+    statut, paire_admin_valide = appel(
+        "POST",
+        "/auth/register",
+        {
+            "email": email_admin,
+            "password": "motdepasse2026",
+            "first_name": "Recette",
+            "last_name": "Porte",
+            "role": "ADMIN",
+            "department": "Opérations",
+            "job_title": "Administratrice",
+        },
+    )
+    etape("Compte administrateur inscrit", statut == 201, f"statut {statut}")
+    if statut != 201 or not isinstance(paire_admin_valide, dict):
+        return 1
+    jeton_admin_valide = paire_admin_valide["access_token"]
+    statut, profil_admin = appel("GET", "/auth/me", jeton=jeton_admin_valide)
+    identifiant_admin_valide = profil_admin.get("id") if isinstance(profil_admin, dict) else None
+    statut, _ = appel(
+        "POST",
+        f"/admin/comptes/{identifiant_admin_valide}/valider-role",
+        jeton=jeton_admin,
+    )
+    etape(
+        "La racine plateforme valide un compte administrateur",
+        statut == 200,
+        f"statut {statut}",
+    )
+
+    email_admin_second = f"recette.api.admin2.{SUFFIXE}@exemple.test"
+    statut, paire_admin_second = appel(
+        "POST",
+        "/auth/register",
+        {
+            "email": email_admin_second,
+            "password": "motdepasse2026",
+            "first_name": "Recette",
+            "last_name": "Porte",
+            "role": "ADMIN",
+            "department": "Opérations",
+            "job_title": "Administratrice",
+        },
+    )
+    if statut == 201 and isinstance(paire_admin_second, dict):
+        statut, profil_second = appel("GET", "/auth/me", jeton=paire_admin_second["access_token"])
+        identifiant_second = profil_second.get("id") if isinstance(profil_second, dict) else None
+        statut, _ = appel(
+            "POST",
+            f"/admin/comptes/{identifiant_second}/valider-role",
+            jeton=jeton_admin_valide,
+        )
+        etape(
+            "Un administrateur validé ne valide pas un compte administrateur",
+            statut == 403,
+            f"statut {statut}",
+        )
+
+    # ------------------------------------------------------------------
+    # Refus : le motif est conservé et présenté à la connexion
+    # ------------------------------------------------------------------
+    email_refuse = f"recette.api.refuse.{SUFFIXE}@exemple.test"
+    motif = "Le service demandé n’existe pas dans cette équipe."
+    statut, paire_refuse = appel(
+        "POST",
+        "/auth/register",
+        {
+            "email": email_refuse,
+            "password": "motdepasse2026",
+            "first_name": "Recette",
+            "last_name": "Refus",
+            "role": "EMPLOYEE",
+            "department": "Opérations",
+            "job_title": "Analyste",
+        },
+    )
+    etape("Compte à refuser inscrit", statut == 201, f"statut {statut}")
+    if statut != 201 or not isinstance(paire_refuse, dict):
+        return 1
+    statut, profil_refuse = appel("GET", "/auth/me", jeton=paire_refuse["access_token"])
+    identifiant_refuse = profil_refuse.get("id") if isinstance(profil_refuse, dict) else None
+    statut, _ = appel(
+        "POST",
+        f"/admin/comptes/{identifiant_refuse}/refuser-role",
+        {"reason": motif},
+        jeton=jeton_admin,
+    )
+    etape("Le refus du rôle est enregistré", statut == 200, f"statut {statut}")
+
+    statut, refus = appel(
+        "POST",
+        "/auth/login",
+        {"email": email_refuse, "password": "motdepasse2026"},
+    )
+    etape(
+        "Le motif du refus est présenté à la connexion",
+        statut == 403 and isinstance(refus, dict) and refus.get("detail") == motif,
+        f"statut {statut}",
+    )
 
     # Le collaborateur du jeu de démonstration porte les compétences et les
     # écarts : c'est son espace que l'interface consomme.
@@ -338,12 +504,14 @@ def principal() -> int:
     )
     etape("Le collaborateur ne décide pas", statut == 403, f"statut {statut}")
 
-    # Un compte superviseur décide réellement.
+    # Un compte superviseur décide réellement : son rôle doit d'abord être
+    # validé par un administrateur.
+    email_gestion = f"recette.api.manager.{SUFFIXE}@exemple.test"
     statut, paire_gestion = appel(
         "POST",
         "/auth/register",
         {
-            "email": f"recette.api.manager.{SUFFIXE}@exemple.test",
+            "email": email_gestion,
             "password": "motdepasse2026",
             "first_name": "Recette",
             "last_name": "Gestion",
@@ -353,7 +521,18 @@ def principal() -> int:
         },
     )
     etape("Compte superviseur créé", statut == 201, f"statut {statut}")
-    jeton_gestion = paire_gestion["access_token"] if isinstance(paire_gestion, dict) else None
+    if statut != 201 or not isinstance(paire_gestion, dict):
+        return 1
+    jeton_gestion = paire_gestion["access_token"]
+
+    statut, profil_gestion = appel("GET", "/auth/me", jeton=jeton_gestion)
+    identifiant_gestion = profil_gestion.get("id") if isinstance(profil_gestion, dict) else None
+    statut, _ = appel(
+        "POST",
+        f"/admin/comptes/{identifiant_gestion}/valider-role",
+        jeton=jeton_admin,
+    )
+    etape("Rôle superviseur validé", statut == 200, f"statut {statut}")
 
     statut, _ = appel(
         "POST",

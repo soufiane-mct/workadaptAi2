@@ -32,6 +32,8 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     role_validated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Motif du refus du rôle : il est présenté à la personne à sa connexion.
+    role_rejection_reason: Mapped[str | None] = mapped_column(String(400), nullable=True)
     # Identifiant métier, renseigné uniquement pour les comptes EMPLOYEE.
     employee_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
