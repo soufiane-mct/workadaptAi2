@@ -18,7 +18,7 @@ Les chemins sont relatifs à `frontend/`.
 | `src/app/app.routes.ts` | Matrice d'accès aux espaces |
 | `src/app/features/**` | Interfaces, copy française et retours utilisateur |
 | `src/app/**/*.spec.ts` | Non-régressions automatisées |
-| `e2e/*` | Recette navigateur versionnée (serveur statique et smoke) |
+| `e2e/*` | Recettes navigateur versionnées : démonstration (`run.mjs`, `smoke.mjs`) et mode serveur (`run-server.mjs`, `server-smoke.mjs`), sur le socle commun `cdp.mjs` et `harness.mjs` |
 
 La documentation décrit le comportement ; elle ne remplace pas ces sources de
 vérité.
@@ -73,6 +73,7 @@ vérité.
 | B-05 | Évaluation et certification côté serveur : cinq méthodes, score pondéré, seuil, certificat, remédiation | `backend/app/api/v1/evaluation.py`, `backend/app/services/evaluation.py`, `backend/app/services/evaluation_content.py`, `backend/app/schemas/evaluation.py`, `backend/app/models/evaluation.py`, `backend/migrations/versions/b5a2c3d4e506_suivi_evaluation_certificat.py` | `backend/tests/test_evaluation.py` — 23 cas : cinq épreuves distinctes, épreuve refusée avant la fin de la formation, brouillon conservé, seuil issu du programme, score pondéré sur 100, exigence éliminatoire déclarée, réponse longue hors sujet refusée, aucun certificat après un échec, remédiation non bloquante, relecture possible avec une autre méthode, remédiation fermée après réussite, résultat réinjecté dans la collecte, écart laissé ouvert après un échec, réponses invisibles pour un autre collaborateur | La méthode d'évaluation se choisit **après** la formation ; le serveur corrige et décide seul ; un certificat n'existe qu'après une réussite (seuil 75) ; un échec ouvre une remédiation sans bloquer la relecture, et une réussite referme les remédiations |
 | B-06 | Notifications, journal d'audit, agrégats RH et 13 KPI calculés | `backend/app/api/v1/notifications.py`, `backend/app/api/v1/pilotage.py`, `backend/app/services/notifications.py`, `backend/app/services/audit.py`, `backend/app/services/pilotage.py`, `backend/app/core/metrics.py`, `backend/app/schemas/pilotage.py` | `backend/tests/test_pilotage.py` — 25 cas : notifications personnelles du collaborateur, notification d'autrui invisible, marquage lu refusé hors périmètre, journal d'audit refusé aux rôles non administrateurs, treize KPI exposés et calculés sur les données réelles, agrégats RH et tendances sans identité, quatre exports anonymisés, capture horodatée des KPI | Un collaborateur ne voit que ses notifications ; le journal d'audit renvoie « Accès refusé » hors administrateur ; les 13 KPI sont calculés sur les données enregistrées et leur formule est écrite dans `backend/README.md` ; les besoins, les tendances et les exports RH ne contiennent aucun nom, e-mail ni identifiant ; l'export d'audit remplace les comptes par leur rôle |
 | B-07 | Frontend raccordé au serveur : session, données et règles décidées par l'API | `frontend/src/app/core/server/*` (`server.contract.ts`, `http-server.api.ts`, `server-session.service.ts`, `server-data.service.ts`, `server-token.store.ts`, `server.mappers.ts`), `frontend/src/app/core/api/api.provider.ts`, `frontend/src/app/core/auth/auth.service.ts`, `frontend/src/app/core/data/data.service.ts`, `frontend/src/environments/environment.server.ts`, `frontend/angular.json` | `core/server/server.mappers.spec.ts`, `server-token.store.spec.ts`, `http-server.api.spec.ts` (rotation, message français contextualisé, arrêt sans session), `server-session.service.spec.ts` (restauration par le jeton d'accès, renouvellement, abandon), `server-data.service.spec.ts` (surfaces par rôle), `core/data/data.service.spec.ts` (garde d'évaluation serveur), `features/evaluation/evaluation-workspace.spec.ts` | La build `npm run build:server` sert une application qui n'interroge que l'API : connexion par adresse et mot de passe, message d'erreur français du serveur, curriculum et méthodes d'évaluation servis par le serveur, indicateurs RH calculés sans nom de collaborateur, journal d'audit réservé à l'administrateur, session restaurée après rechargement, déconnexion avec révocation du jeton de rafraîchissement |
+| B-08 | Mode serveur vérifié en continu contre une API réelle | `backend/scripts/recette_api.py`, `frontend/e2e/server-smoke.mjs`, `frontend/e2e/run-server.mjs`, `frontend/e2e/cdp.mjs`, `frontend/e2e/harness.mjs`, `.github/workflows/integration-ci.yml` | Recette API : **37 contrôles** (session, espace collaborateur, cloisonnement des rôles, curriculum et preuves, évaluation après formation, 13 KPI calculés). Recette navigateur : **17 contrôles** (connexion serveur, refus français d'un mot de passe erroné, identité et écarts du serveur, bandeau serveur, curriculum et méthodes servis par le serveur, session restaurée, garde d'audit, déconnexion avec révocation, agrégats RH sans nom) | Le mode serveur n'est plus validé à la main : sur chaque push, une base PostgreSQL neuve est migrée, l'API est démarrée, la recette d'API puis la recette navigateur sont rejouées ; la recette refuse de démarrer si l'API ne répond pas ou si la build servie n'est pas la cible serveur |
 
 ## Règles de correction
 
@@ -140,7 +141,17 @@ ligne correspondante :
     démonstration hors ligne reste la référence par défaut. Le serveur reste
     l'autorité (score, seuil, certification, consentement, propriété,
     agrégats) : l'interface ne recalcule rien, elle n'affiche que ce que le
-    serveur lui renvoie.
+    serveur lui renvoie ;
+13. **contrat entre l'interface et l'API, vérifié en continu** : côté serveur
+    `backend/scripts/recette_api.py` (37 contrôles) ; côté frontend
+    `frontend/e2e/server-smoke.mjs` et `frontend/e2e/run-server.mjs`
+    (17 contrôles), pilotés par `frontend/e2e/cdp.mjs` et
+    `frontend/e2e/harness.mjs` ; rejoués par
+    `.github/workflows/integration-ci.yml`. Toute modification du contrat
+    exposed, du CORS ou de la cible de build serveur doit garder ces deux
+    recettes vertes : une recette qui passe en local mais échoue en
+    intégration continue indique un environnement ou une addresse codée en
+    dur, pas un défaut de l'interface.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.
@@ -183,6 +194,7 @@ La cible serveur se valide de la même façon, contre l'API réelle :
 ```powershell
 cd frontend
 npm run build:server
+npm run e2e:server
 ```
 
 La build serveur est servie sur `http://localhost:4200` (origine autorisée par le
@@ -190,6 +202,19 @@ CORS du backend) et contrôlée par une recette navigateur : connexion par
 adresse et mot de passe, curriculum et méthodes d'évaluation servis par le
 serveur, indicateurs RH calculés et non nominatifs, garde du journal d'audit,
 session restaurée après rechargement et déconnexion avec révocation du jeton.
+
+La recette d'API qui accompagne cette recette navigateur est versionnée
+elle aussi :
+
+```powershell
+cd backend
+python scripts/recette_api.py
+```
+
+Ces deux recettes sont rejouées à chaque push par
+`.github/workflows/integration-ci.yml`, sur une base PostgreSQL neuve :
+PostgreSQL 16, migrations, jeu de démonstration, API démarrée, recette d'API
+(37 contrôles), build serveur, recette navigateur (17 contrôles).
 
 Les budgets de production restent 14 kB d'avertissement et 20 kB d'erreur par
 style de composant. La construction de la version livrable doit donc être

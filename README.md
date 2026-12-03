@@ -34,6 +34,11 @@ docker run --rm -p 8080:80 workadapt-frontend
 La CI GitHub Actions (`.github/workflows/frontend-ci.yml`) rejoue lint, tests,
 build et recette e2e sur chaque modification de `frontend/`.
 
+Une seconde CI (`.github/workflows/integration-ci.yml`) vérifie le **mode
+serveur** contre une API réelle, sur une base PostgreSQL neuve : migrations,
+jeu de démonstration, API démarrée, recette d'API (37 contrôles), build
+serveur et recette navigateur (17 contrôles).
+
 Elle couvre la collecte permanente, la détection d'écarts, sept formats de
 formation, cinq méthodes d'évaluation après la formation, le score pondéré sur
 100, la certification interne après réussite et la reprise non bloquante après
@@ -68,6 +73,17 @@ backend). Dans ce mode, la session, les compétences, les écarts, les parcours,
 les épreuves, les certificats, les notifications, le journal d'audit et les
 indicateurs RH proviennent de l'API ; le serveur est l'autorité, l'interface
 n'affiche que ce qu'elle reçoit.
+
+Le mode serveur se vérifie par deux recettes versionnées :
+
+```powershell
+cd backend
+python scripts/recette_api.py      # 37 contrôles d'API
+
+cd ..\frontend
+npm run build:server
+npm run e2e:server                  # 17 contrôles navigateur
+```
 
 Le mode démonstration reste la référence par défaut : il fonctionne sans
 serveur et sans base de données.
@@ -112,7 +128,8 @@ Le serveur prend en charge l'authentification (B1), l'espace collaborateur et
 la collecte permanente (B2/B3), la formation (B4), l'évaluation et la
 certification (B5), les notifications, le journal d'audit, les agrégats RH et
 les 13 KPI calculés (B6) ; le raccordement des écrans au serveur
-(`apiMode: 'server'`) est l'incrément B7.
+(`apiMode: 'server'`) est l'incrément B7, et la vérification continue de ce
+raccordement — recettes versionnées et CI d'intégration — l'incrément B8.
 
 - [README du backend](backend/README.md)
 

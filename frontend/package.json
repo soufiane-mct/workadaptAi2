@@ -12,7 +12,9 @@
     "test:ci": "ng test --watch=false",
     "lint": "ng lint",
     "e2e": "node e2e/run.mjs",
-    "verify": "npm run lint && npm run test:ci && npm run build && npm run e2e"
+    "e2e:server": "node e2e/run-server.mjs",
+    "verify": "npm run lint && npm run test:ci && npm run build && npm run e2e",
+    "verify:server": "npm run build:server && npm run e2e:server"
   },
   "private": true,
   "packageManager": "npm@11.13.0",

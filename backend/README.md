@@ -484,6 +484,42 @@ le parcours réel sans recalculer ni deviner le contenu du curriculum.
 - la déconnexion révoque le jeton de rafraîchissement côté serveur, puis ferme
   la session locale.
 
+## Recette d'intégration serveur (B8)
+
+La recette est versionnée dans le dépôt et rejouée à chaque push par
+`.github/workflows/integration-ci.yml`, sur une base PostgreSQL neuve.
+
+```powershell
+cd backend
+python scripts/recette_api.py
+```
+
+Le script n'utilise que la bibliothèque standard : aucune dépendance
+supplémentaire n'est nécessaire. Il exerce l'API telle que l'interface la
+consomme — **37 contrôles** :
+
+| Famille | Contrôles |
+| --- | --- |
+| Session | inscription, connexion, rôle et identifiant métier renvoyés par le serveur, rotation du jeton de rafraîchissement et révocation de l'ancien |
+| Espace collaborateur | profil, compétences, écarts, historique, consentements, fil de collecte |
+| Cloisonnement | journal d'audit et agrégats RH refusés au collaborateur comme aux ressources humaines |
+| Formation | demande, curriculum complet et seuil 75, approbation par le superviseur, dépôt des preuves, fin des unités, temps crédité, preuve de fin, clôture |
+| Évaluation | aucune épreuve avant le choix de méthode, ouverture après la formation, passation, brouillon conservé |
+| Pilotage | 13 KPI calculés avec définition et valeur, besoins agrégés sans identité |
+
+Configuration par variables d'environnement :
+
+| Variable | Défaut |
+| --- | --- |
+| `WORKADAPT_API_URL` | `http://127.0.0.1:8010/api/v1` |
+| `WORKADAPT_DEMO_EMAIL` | `soufiane.mechta@workadapt.demo` |
+| `WORKADAPT_RH_EMAIL` | `kawtar.souiyah@workadapt.demo` |
+| `WORKADAPT_SEED_PASSWORD` | `Demo2026!` |
+
+> La recette écrit dans la base qu'elle interroge : elle crée des comptes et
+> une demande de formation. Pour retrouver le jeu de démonstration d'origine,
+> relancez `python -m app.db.seed --force`.
+
 ## Commandes
 
 ```powershell
@@ -492,6 +528,7 @@ ruff format --check .
 mypy app
 pytest
 alembic check
+python scripts/recette_api.py    # recette d'intégration contre une API démarrée
 ```
 
 ## Schéma (26 tables)
@@ -567,6 +604,11 @@ l'API. Le frontend conserve son mode démonstration pour rester utilisable sans
 serveur : les deux modes partagent la même façade, et la pile serveur est
 absente du mode démonstration — aucun chemin de code ne peut donc appeler le
 serveur par accident.
+
+Depuis l'incrément B8, ce raccordement n'est plus vérifié à la main : la
+recette de l'API (`scripts/recette_api.py`) et la recette navigateur du mode
+serveur (`frontend/e2e/server-smoke.mjs`) sont versionnées et rejouées à
+chaque push par l'intégration continue, sur une base neuve.
 
 Le backend ne dépend plus du frontend : il est utilisable avec n'importe quel
 client HTTP conforme au contrat documenté ci-dessus.

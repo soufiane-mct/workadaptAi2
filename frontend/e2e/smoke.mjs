@@ -1,4 +1,5 @@
 import process from 'node:process';
+import { connectPage, delay } from './cdp.mjs';
 
 /**
  * Smoke navigateur piloté par le protocole DevTools.
@@ -109,8 +110,6 @@ const evaluationLabels = [
 const rawEnumPattern =
   /\b(EMPLOYEE|MANAGER|ADMIN|IN_PROGRESS|COMPLETED|REUSSI|ECHOUE|PENDING|CORRIGEE|PRETE|EN_COURS|CHANGES_REQUESTED)\b/;
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function assert(condition, message) {
   if (!condition) {
     throw new Error(message);
@@ -121,109 +120,11 @@ function quote(value) {
   return JSON.stringify(value);
 }
 
-async function waitForJson(url, timeoutMs = 20000) {
-  const started = Date.now();
-  let lastError;
-  while (Date.now() - started < timeoutMs) {
-    try {
-      const response = await fetch(url);
-      if (response.ok) {
-        return await response.json();
-      }
-    } catch (error) {
-      lastError = error;
-    }
-    await delay(100);
-  }
-  throw new Error(`Délai dépassé pour ${url}: ${lastError ?? 'réponse indisponible'}`);
-}
-
-const targets = await waitForJson(`${CDP_ORIGIN}/json/list`);
-const target = targets.find((candidate) => candidate.type === 'page');
-assert(target?.webSocketDebuggerUrl, 'Aucune page Chrome disponible pour le test');
-
-const socket = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((resolve, reject) => {
-  socket.addEventListener('open', resolve, { once: true });
-  socket.addEventListener('error', reject, { once: true });
-});
-
-let nextId = 1;
-const pending = new Map();
-const runtimeExceptions = [];
-
-socket.addEventListener('message', (event) => {
-  const message = JSON.parse(String(event.data));
-  if (message.id) {
-    const handler = pending.get(message.id);
-    if (!handler) {
-      return;
-    }
-    pending.delete(message.id);
-    if (message.error) {
-      handler.reject(new Error(`${message.error.code}: ${message.error.message}`));
-    } else {
-      handler.resolve(message.result);
-    }
-    return;
-  }
-  if (message.method === 'Runtime.exceptionThrown') {
-    runtimeExceptions.push(
-      message.params?.exceptionDetails?.text ?? 'Exception JavaScript inconnue',
-    );
-  }
-});
-
-function send(method, params = {}) {
-  const id = nextId++;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error(`Délai CDP dépassé pour ${method}`));
-    }, 15000);
-    pending.set(id, {
-      resolve: (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      reject: (error) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    });
-    socket.send(JSON.stringify({ id, method, params }));
-  });
-}
-
-async function evaluate(expression) {
-  const response = await send('Runtime.evaluate', {
-    expression,
-    awaitPromise: true,
-    returnByValue: true,
-  });
-  if (response.exceptionDetails) {
-    throw new Error(
-      `Erreur dans la page: ${response.exceptionDetails.text ?? 'exception inconnue'}\n${expression}`,
-    );
-  }
-  return response.result?.value;
-}
-
-async function waitFor(expression, label, timeoutMs = 15000) {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const value = await evaluate(expression);
-    if (value) {
-      return value;
-    }
-    await delay(100);
-  }
-  throw new Error(`Délai dépassé: ${label}`);
-}
+const page = await connectPage(CDP_ORIGIN);
+const { send, evaluate, waitFor, runtimeExceptions } = page;
 
 async function navigate(path) {
-  await send('Page.navigate', { url: `${APP_ORIGIN}${path}` });
-  await waitFor("document.readyState === 'complete'", `chargement ${path}`);
+  await page.navigate(APP_ORIGIN, path);
   await waitFor("document.querySelector('main, .auth') !== null", `shell ${path}`);
   await delay(250);
 }
@@ -514,4 +415,4 @@ assert(
 pass('Aucune exception JavaScript observée');
 
 console.log(`\nSMOKE OK — ${checks.length} contrôles réussis`);
-socket.close();
+page.close();

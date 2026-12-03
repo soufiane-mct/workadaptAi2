@@ -424,7 +424,7 @@ fermé `inert`, ferme avec Échap et piège le focus pendant son ouverture.
 
 ### Suite automatisée
 
-La suite de référence contient 23 fichiers de tests et 133 cas. Elle couvre
+La suite de référence contient 30 fichiers de tests et 181 cas. Elle couvre
 notamment :
 
 - les sept formats, les cinq méthodes, les 13 KPI et le seuil de réussite ;
@@ -462,6 +462,30 @@ les quatre espaces, les gardes de rôle, le parcours de démonstration et le
 tiroir mobile à 390 px. La variable `CHROME_BIN` permet de désigner un Chrome
 particulier.
 
+### Recette navigateur du mode serveur
+
+`e2e/run-server.mjs` sert la cible `server` sur `http://localhost:4200` — la
+seule origine autorisée par le CORS du backend — puis exécute
+`e2e/server-smoke.mjs` : **17 contrôles** contre l'API réelle, sans amorcer
+d'état local.
+
+```powershell
+npm run build:server
+npm run e2e:server
+# ou, en une seule commande :
+npm run verify:server
+```
+
+La recette refuse de démarrer si l'API ne répond pas ou si la build servie
+n'est pas la cible serveur ; elle échoue si une exception JavaScript apparaît,
+si une requête échoue ou si l'interface affiche autre chose que ce que le
+serveur a décidé.
+
+Le pilotage DevTools est factorisé : `e2e/cdp.mjs` fournit la session Chrome,
+l'évaluation d'expressions et les attentes, `e2e/harness.mjs` fournit le
+lancement de Chrome et le serveur statique. Les deux recettes — démonstration
+et serveur — s'appuient sur ce socle commun.
+
 ### Intégration continue
 
 `.github/workflows/frontend-ci.yml` s'exécute sur chaque modification de
@@ -474,6 +498,16 @@ particulier.
 5. `npm run build` ;
 6. installation de Chrome puis `npm run e2e` ;
 7. publication de `frontend/dist/frontend/browser` comme artefact sur `main`.
+
+`.github/workflows/integration-ci.yml` complète cette couverture : il vérifie
+le **mode serveur** contre une API réelle, sur une base PostgreSQL neuve.
+
+1. PostgreSQL 16 (service éphémère), migrations et jeu de démonstration ;
+2. démarrage de l'API sur le port 8010, attente de sa santé ;
+3. `python scripts/recette_api.py` — 37 contrôles d'API ;
+4. `npm run build:server` ;
+5. installation de Chrome puis `npm run e2e:server` — 17 contrôles navigateur ;
+6. journal de l'API publié en cas d'échec.
 
 ### Image Docker
 
