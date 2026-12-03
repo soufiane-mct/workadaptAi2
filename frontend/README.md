@@ -486,6 +486,24 @@ l'évaluation d'expressions et les attentes, `e2e/harness.mjs` fournit le
 lancement de Chrome et le serveur statique. Les deux recettes — démonstration
 et serveur — s'appuient sur ce socle commun.
 
+#### Un échec reste diagnosticable
+
+Le journal détaillé d'un job GitHub Actions exige des droits d'administration
+sur le dépôt. Les recettes publient donc leur cause d'échec comme **annotation**
+de job, lisible dans l'interface et dans l'API publique du dépôt :
+
+- la sortie du navigateur est capturée au lieu d'être ignorée, et restituée
+  en cas d'échec ;
+- la version du navigateur et les drapeaux d'environnement contraint sont
+  affichés (`--no-sandbox`, `--disable-dev-shm-usage` quand `CI` est défini) ;
+- une attente expirée rappelle l'adresse affichée, le titre de la page, le
+  texte visible et les exceptions JavaScript observées ;
+- un contrôle raté, un arrêt inattendu ou un lancement impossible produit une
+  annotation nommant la cause.
+
+`CHROME_BIN` peut désigner un navigateur précis ; si le chemin indiqué n'existe
+pas, la recette retombe sur un Chrome ou Chromium installé par le système.
+
 ### Intégration continue
 
 `.github/workflows/frontend-ci.yml` s'exécute sur chaque modification de

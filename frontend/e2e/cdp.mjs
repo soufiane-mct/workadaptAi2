@@ -34,7 +34,6 @@ export async function waitForJson(url, timeoutMs = 20000) {
   throw new Error(`Délai dépassé pour ${url}: ${lastError ?? 'réponse indisponible'}`);
 }
 
-/**
 /** Attend une cible de type page, ou en demande une au navigateur. */
 async function attendrePage(cdpOrigin, timeoutMs = 20000) {
   const debut = Date.now();

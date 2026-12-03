@@ -151,7 +151,12 @@ ligne correspondante :
     exposed, du CORS ou de la cible de build serveur doit garder ces deux
     recettes vertes : une recette qui passe en local mais échoue en
     intégration continue indique un environnement ou une addresse codée en
-    dur, pas un défaut de l'interface.
+    dur, pas un défaut de l'interface. Une recette qui échoue doit **publier
+    sa cause** : le journal d'un job GitHub Actions exige des droits
+    d'administration, la cause est donc portée par une annotation de job
+    (`signalerEchec` dans `frontend/e2e/harness.mjs`), lisible dans l'API
+    publique du dépôt. Une recette muette est considérée comme non
+    conforme.
 
 Une exigence sans source de vérité ou sans test doit être traitée comme non
 tracée, même si l'interface semble la respecter.
