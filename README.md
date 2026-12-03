@@ -36,8 +36,8 @@ build et recette e2e sur chaque modification de `frontend/`.
 
 Une seconde CI (`.github/workflows/integration-ci.yml`) vérifie le **mode
 serveur** contre une API réelle, sur une base PostgreSQL neuve : migrations,
-jeu de démonstration, API démarrée, recette d'API (37 contrôles), build
-serveur et recette navigateur (17 contrôles).
+jeu de démonstration, API démarrée, recette d'API (51 contrôles), build
+serveur et recette navigateur (33 contrôles).
 
 Elle couvre la collecte permanente, la détection d'écarts, sept formats de
 formation, cinq méthodes d'évaluation après la formation, le score pondéré sur
@@ -78,11 +78,11 @@ Le mode serveur se vérifie par deux recettes versionnées :
 
 ```powershell
 cd backend
-python scripts/recette_api.py      # 37 contrôles d'API
+python scripts/recette_api.py      # 51 contrôles d'API
 
 cd ..\frontend
 npm run build:server
-npm run e2e:server                  # 17 contrôles navigateur
+npm run e2e:server                  # 33 contrôles navigateur
 ```
 
 Le mode démonstration reste la référence par défaut : il fonctionne sans
@@ -128,8 +128,35 @@ Le serveur prend en charge l'authentification (B1), l'espace collaborateur et
 la collecte permanente (B2/B3), la formation (B4), l'évaluation et la
 certification (B5), les notifications, le journal d'audit, les agrégats RH et
 les 13 KPI calculés (B6) ; le raccordement des écrans au serveur
-(`apiMode: 'server'`) est l'incrément B7, et la vérification continue de ce
-raccordement — recettes versionnées et CI d'intégration — l'incrément B8.
+(`apiMode: 'server'`) est l'incrément B7, la vérification continue de ce
+raccordement — recettes versionnées et CI d'intégration — l'incrément B8, et
+l'approbation administrative des inscriptions l'incrément B9.
+
+### Approbation administrative des inscriptions (B9)
+
+Une inscription ouvre une session, mais le rôle demandé reste **en attente** :
+aucun espace métier n'est accessible tant qu'un administrateur ne l'a pas
+validé. L'écran `/compte-en-attente` l'annonce, la zone d'administration
+affiche une pastille « N en attente » et un bandeau de validation.
+
+- Deux niveaux : la racine plateforme approuve tous les rôles, y compris un
+  compte administrateur ; un administrateur validé approuve les rôles
+  collaborateur, encadrant et RH, mais jamais un compte administrateur ;
+- l'auto-approbation est impossible ;
+- un refus exige un motif (5 à 400 caractères) : le compte est désactivé et le
+  motif est présenté à la personne concernée à sa connexion.
+
+Le premier administrateur d'une installation se provisionne en ligne de
+commande :
+
+```powershell
+cd backend
+python -m app.db.admin --email admin@exemple.fr --password "MotDePasse2026!"
+```
+
+La commande refuse de s'exécuter si un administrateur existe déjà, sauf
+option `--force` qui réinitialise le compte concerné. Chaque décision est
+journalisée dans l'audit.
 
 - [README du backend](backend/README.md)
 
