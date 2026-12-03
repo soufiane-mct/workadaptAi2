@@ -504,6 +504,12 @@ de job, lisible dans l'interface et dans l'API publique du dépôt :
 `CHROME_BIN` peut désigner un navigateur précis ; si le chemin indiqué n'existe
 pas, la recette retombe sur un Chrome ou Chromium installé par le système.
 
+Cette mécanique est née de l'échec de la recette sous Linux : le harnais
+lançait Chrome sans les drapeaux exigés par l'environnement contraint du
+runner (`--no-sandbox`, `--disable-dev-shm-usage`), ignorait sa sortie et ne
+tarda pas de cible de type page. Les deux recettes — démonstration et mode
+serveur — sont vertes en intégration continue depuis cette correction.
+
 ### Intégration continue
 
 `.github/workflows/frontend-ci.yml` s'exécute sur chaque modification de
