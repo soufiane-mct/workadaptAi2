@@ -2,7 +2,7 @@ import { Routes } from '@angular/router';
 import { authGuard } from './core/auth/auth.guard';
 import { pendingAccountGuard } from './core/auth/pending-account.guard';
 import { publicOnlyGuard } from './core/auth/public-only.guard';
-import { roleGuard } from './core/auth/role.guard';
+import { roleGuard, roleHomeGuard } from './core/auth/role.guard';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'app' },
@@ -42,7 +42,10 @@ export const routes: Routes = [
           import('./features/auth/access-denied').then((m) => m.AccessDenied),
       },
       {
+        // Chaque rôle est conduit vers son propre espace : le tableau de bord
+        // est celui du collaborateur et de l'encadrant.
         path: 'tableau-de-bord',
+        canActivate: [roleHomeGuard],
         title: 'Tableau de bord — WorkAdapt AI',
         loadComponent: () =>
           import('./features/dashboard/dashboard').then((m) => m.DashboardDispatcher),

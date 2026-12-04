@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Role, ROLE_DESCRIPTIONS, ROLE_LABELS } from '../../core/models';
 import { AuthService } from '../../core/auth/auth.service';
+import { accueilDeRole } from '../../core/auth/role.guard';
 import { apiErrorMessage } from '../../core/api/api.contract';
 import { DEMO_ACCOUNTS } from '../../core/data/mock-data';
 
@@ -111,7 +112,12 @@ export class Login {
       void this.router.navigate(['/compte-en-attente']);
       return;
     }
+    // La redirection suit le rôle connecté : l'administrateur rejoint son
+    // espace système, les ressources humaines leur pilotage, le collaborateur
+    // et l'encadrant leur tableau de bord. Une destination demandée
+    // explicitement reste prioritaire : les gardes de route decident alors si
+    // elle est ouverte au rôle.
     const redirect = this.route.snapshot.queryParamMap.get('redirect');
-    void this.router.navigateByUrl(redirect ?? '/app/tableau-de-bord');
+    void this.router.navigateByUrl(redirect ?? accueilDeRole(this.auth.role()));
   }
 }

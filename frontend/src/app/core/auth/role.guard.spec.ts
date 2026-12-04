@@ -9,7 +9,7 @@ import {
 import { AuthService } from './auth.service';
 import { authGuard } from './auth.guard';
 import { pendingAccountGuard } from './pending-account.guard';
-import { roleGuard } from './role.guard';
+import { roleGuard, roleHomeGuard } from './role.guard';
 
 const route = {} as ActivatedRouteSnapshot;
 const state = { url: '/app/validations' } as RouterStateSnapshot;
@@ -80,6 +80,55 @@ describe('Gardes de route', () => {
       );
 
       expect(result).toBe(true);
+    });
+  });
+
+  describe('roleHomeGuard', () => {
+    it('laisse le collaborateur et l’encadrant sur leur tableau de bord', async () => {
+      for (const role of ['EMPLOYEE', 'MANAGER'] as const) {
+        auth.login(role);
+
+        const result = TestBed.runInInjectionContext(() => roleHomeGuard(route, state));
+
+        expect(result).toBe(true);
+      }
+    });
+
+    it('conduit l’administrateur vers son espace système', async () => {
+      auth.login('ADMIN');
+
+      const result = TestBed.runInInjectionContext(() => roleHomeGuard(route, state));
+
+      expect(await redirectTo(result)).toBe('/app/admin');
+    });
+
+    it('conduit les ressources humaines vers leur pilotage', async () => {
+      auth.login('RH');
+
+      const result = TestBed.runInInjectionContext(() => roleHomeGuard(route, state));
+
+      expect(await redirectTo(result)).toBe('/app/rh');
+    });
+
+    it('renvoie vers la connexion sans session', async () => {
+      const result = TestBed.runInInjectionContext(() => roleHomeGuard(route, state));
+
+      expect(await redirectTo(result)).toBe('/connexion');
+    });
+
+    it('renvoie un compte en attente vers l’écran d’attente', async () => {
+      auth.register({
+        firstName: 'Nora',
+        lastName: 'Martin',
+        email: 'nora.martin@exemple.test',
+        jobTitle: 'Analyste',
+        department: 'Opérations',
+        role: 'EMPLOYEE',
+      });
+
+      const result = TestBed.runInInjectionContext(() => roleHomeGuard(route, state));
+
+      expect(await redirectTo(result)).toBe('/compte-en-attente');
     });
   });
 
