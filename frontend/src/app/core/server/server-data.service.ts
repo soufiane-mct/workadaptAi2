@@ -13,6 +13,7 @@ import {
   Kpi,
   OnboardingProfile,
   PendingAccounts,
+  PurgeReport,
   ReportExport,
   SkillEstimate,
   SkillGap,
@@ -41,6 +42,7 @@ import {
   toProfile,
   toProgress,
   toProgram,
+  toPurgeReport,
   toReport,
   toReportExport,
   toSkill,
@@ -296,6 +298,33 @@ export class ServerDataService {
       executions.map((execution) => toCollectionRun(execution, employeeId)),
     );
     this._dataSources.set(sources.map((source) => toDataSource(source, employeeId)));
+  }
+
+  /**
+   * Relit les compétences et les écarts du collaborateur connecté.
+   *
+   * Après une purge, l'estimation d'exposition et l'écart d'exposition
+   * disparaissent : l'interface doit refléter cet état, sans le deviner.
+   */
+  async refreshSkills(): Promise<void> {
+    const employeeId = this.employeeId();
+    const competences = await this.api.skills();
+    this._skills.set(competences.skills.map((skill) => toSkill(skill, employeeId)));
+    this._gaps.set(competences.gaps.map((gap) => toGap(gap, employeeId)));
+  }
+
+  /**
+   * Purge volontaire des données de collecte.
+   *
+   * L'appel est destructif et irréversible pour les données brutes : il est
+   * confirmé par l'utilisateur avant d'être effectué. Le fil de collecte est
+   * ensuite relu, pour que l'interface reflète l'état réel du serveur.
+   */
+  async purgeCollection(): Promise<PurgeReport> {
+    const rapport = await this.api.purgeCollection();
+    await this.refreshCollection();
+    await this.refreshSkills();
+    return toPurgeReport(rapport);
   }
 
   /** Agrégats RH : KPI calculés, besoins, tendances, exports. */

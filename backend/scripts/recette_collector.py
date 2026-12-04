@@ -2,8 +2,8 @@
 
 Le script exerce le chemin réel du poste émetteur : enregistrement du poste,
 délivrance du jeton de synchronisation, dépôt d'un lot de relevés réellement
-produits par le collecteur, rejeu du même lot, refus des mauvais jetons et
-refus sans consentement.
+produits par le collecteur, rejeu du même lot, refus des mauvais jetons,
+révocation du jeton au retrait du consentement et refus sans consentement.
 
 La recette ne suppose que la bibliothèque standard : aucune dépendance
 supplémentaire n'est nécessaire pour la lancer. Elle n'écrit rien dans le
@@ -292,6 +292,8 @@ def principal() -> int:
     )
 
     # --- Consentement retiré -----------------------------------------------
+    # Le retrait du consentement est immédiat : les jetons des postes sont
+    # révoqués. Le poste ne peut donc plus émettre du tout.
     statut, _corps = appel(
         "PUT",
         "/profil/consentements",
@@ -311,10 +313,43 @@ def principal() -> int:
         jeton=jeton_poste,
     )
     etape(
-        "Sans consentement, aucun relevé n'est enregistré",
-        statut == 403,
+        "Le retrait du consentement révoque le jeton du poste",
+        statut == 401,
         f"statut {statut}",
     )
+
+    # Le garde-fou du serveur reste actif : un poste ré-enregistré pendant la
+    # suspension est refusé, même avec un jeton valide.
+    statut, corps = appel(
+        "POST",
+        "/collecte/appareils",
+        {"device_id": poste, "label": "Poste de recette"},
+        jeton=jeton_session,
+    )
+    etape(
+        "Le poste peut être ré-enregistré pendant la suspension",
+        statut == 201,
+        f"statut {statut}",
+    )
+    jeton_suspendu = corps.get("sync_token", "") if isinstance(corps, dict) else ""
+    if jeton_suspendu:
+        statut, _corps = appel(
+            "POST",
+            "/collecte/evenements",
+            lot(releves[:1]),
+            jeton=jeton_suspendu,
+        )
+        etape(
+            "Sans consentement, aucun relevé n'est enregistré",
+            statut == 403,
+            f"statut {statut}",
+        )
+    else:
+        etape(
+            "Sans consentement, aucun relevé n'est enregistré",
+            False,
+            "aucun jeton de poste obtenu",
+        )
 
     statut, _corps = appel(
         "PUT",
@@ -327,6 +362,24 @@ def principal() -> int:
         statut == 200,
         f"statut {statut}",
     )
+
+    # L'autorisation d'émettre reste explicite : le poste doit être
+    # réenregistré pour obtenir un nouveau jeton.
+    statut, appareil = appel(
+        "POST",
+        "/collecte/appareils",
+        {"device_id": poste, "label": "Poste de recette", "platform": "windows"},
+        jeton=jeton_session,
+    )
+    if isinstance(appareil, dict):
+        jeton_poste = str(appareil.get("sync_token") or "")
+    etape(
+        "Le poste est réenregistré et reçoit un nouveau jeton",
+        statut == 201 and bool(jeton_poste),
+        f"statut {statut}",
+    )
+    if not jeton_poste:
+        return 1
 
     # --- Relevé déclarant un autre poste -------------------------------------
     etranger = dict(releves[0])

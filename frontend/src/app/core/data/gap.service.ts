@@ -180,12 +180,18 @@ export class GapService {
   detectFromSkills(skills: SkillEstimate[], activeTraining: boolean): SkillGap[] {
     const created: SkillGap[] = [];
     for (const skill of skills) {
-      const gapSize = skill.target - skill.level;
+      // Une compétence non évaluée n'a pas de niveau : aucun déficit ne peut
+      // en être déduit, et aucun écart n'est créé.
+      const niveau = skill.level;
+      if (niveau === null) {
+        continue;
+      }
+      const gapSize = skill.target - niveau;
       const existing = this.bySkill(skill.code, skill.employeeId);
 
       if (gapSize <= 0) {
         if (existing && existing.status !== 'RESOLU') {
-          this.markResolved(existing.id, skill.level, skill.employeeId);
+          this.markResolved(existing.id, niveau, skill.employeeId);
         }
         continue;
       }
@@ -197,7 +203,7 @@ export class GapService {
             gap.id === existing.id && gap.employeeId === skill.employeeId
               ? {
                   ...gap,
-                  currentLevel: skill.level,
+                  currentLevel: niveau,
                   targetLevel: skill.target,
                   gap: gapSize,
                   confidence: skill.confidence,
@@ -219,9 +225,11 @@ export class GapService {
         id: `gap-${skill.employeeId}-${skill.code}`,
         skillCode: skill.code,
         skillLabel: skill.label,
-        currentLevel: skill.level,
+        currentLevel: niveau,
         targetLevel: skill.target,
         gap: gapSize,
+        basis: 'VERIFIED',
+        evaluated: true,
         priority: gapSize >= 30 ? 'HIGH' : gapSize >= 15 ? 'MEDIUM' : 'LOW',
         confidence: skill.confidence,
         observedFacts: skill.evidence.slice(0, 3),
@@ -267,6 +275,8 @@ export class GapService {
       currentLevel: input.currentLevel,
       targetLevel: input.targetLevel,
       gap: gapSize,
+      basis: 'VERIFIED',
+      evaluated: true,
       priority: gapSize >= 30 ? 'HIGH' : gapSize >= 15 ? 'MEDIUM' : 'LOW',
       confidence: input.confidence,
       observedFacts: [input.evidence],
@@ -290,6 +300,7 @@ export class GapService {
       PARTIELLEMENT_RESOLU: 'Partiellement résolu',
       RESOLU: 'Résolu',
       TOUJOURS_OUVERT: 'Toujours ouvert',
+      SUSPENDU: 'Suspendu',
     };
     return labels[status];
   }

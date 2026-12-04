@@ -260,7 +260,12 @@ def test_ingestion_deduplique_un_rejeu(session) -> None:
     assert len(releves_postes(session, 1)) == 1
 
 
-def test_ingestion_refusee_sans_consentement_de_collecte(session) -> None:
+def test_le_retrait_du_consentement_revoque_le_jeton_du_poste(session) -> None:
+    """Le retrait du consentement arrête la collecte immédiatement.
+
+    Les jetons de synchronisation des postes sont révoqués : le poste ne
+    peut plus émettre, et aucune donnée n'est supprimée.
+    """
     seed(session, MOT_DE_PASSE)
     entetes = connexion_employe()
     jeton = enregistrer_poste(entetes)
@@ -271,6 +276,31 @@ def test_ingestion_refusee_sans_consentement_de_collecte(session) -> None:
         headers=entetes,
     )
     assert reponse.status_code == 200
+
+    ingestion = client.post(
+        "/api/v1/collecte/evenements",
+        json=lot(evenement_collecteur(1)),
+        headers={"Authorization": f"Bearer {jeton}"},
+    )
+
+    assert ingestion.status_code == 401
+    assert len(releves_postes(session, 1)) == 0
+
+
+def test_ingestion_refusee_sans_consentement_de_collecte(session) -> None:
+    """Un poste enregistré pendant une suspension est refusé à l'ingestion.
+
+    Le garde-fou du serveur reste actif même si un jeton valide existe : c'est
+    le consentement qui décide, jamais le jeton.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion_employe()
+    client.put(
+        "/api/v1/profil/consentements",
+        json={"collect": False, "reason": "Suspension en cours"},
+        headers=entetes,
+    )
+    jeton = enregistrer_poste(entetes)
 
     ingestion = client.post(
         "/api/v1/collecte/evenements",
@@ -534,6 +564,13 @@ def test_execution_et_source_sont_restituees(session) -> None:
 
 
 def test_consentement_suspend_puis_retablit_la_collecte(session) -> None:
+    """La suspension arrête l'émission, le rétablissement la réautorise.
+
+    Le retrait du consentement révoque le jeton du poste : l'émission s'arrête
+    immédiatement (`401`). Au rétablissement, le poste doit être réenregistré
+    pour obtenir un nouveau jeton : l'autorisation d'émettre reste toujours
+    explicite.
+    """
     seed(session, MOT_DE_PASSE)
     entetes = connexion_employe()
     jeton = enregistrer_poste(entetes)
@@ -548,17 +585,18 @@ def test_consentement_suspend_puis_retablit_la_collecte(session) -> None:
         json=lot(evenement_collecteur(1)),
         headers={"Authorization": f"Bearer {jeton}"},
     )
-    assert refus.status_code == 403
+    assert refus.status_code == 401
 
     client.put(
         "/api/v1/profil/consentements",
         json={"collect": True},
         headers=entetes,
     )
+    nouveau_jeton = enregistrer_poste(entetes)
     acceptation = client.post(
         "/api/v1/collecte/evenements",
         json=lot(evenement_collecteur(1)),
-        headers={"Authorization": f"Bearer {jeton}"},
+        headers={"Authorization": f"Bearer {nouveau_jeton}"},
     )
 
     assert acceptation.status_code == 200

@@ -188,6 +188,7 @@ provient du jeton, aucun paramètre d'URL ne peut désigner un autre collaborate
 | `PUT /api/v1/profil/consentements` | `EMPLOYEE` | Suspend ou rétablit la collecte et le partage superviseur |
 | `GET /api/v1/profil/competences` | `EMPLOYEE` | Compétences et écarts, avec l'écart calculé par PostgreSQL |
 | `GET /api/v1/profil/ecarts` | `EMPLOYEE` | Écarts actionnables |
+| `DELETE /api/v1/profil/collecte` | `EMPLOYEE` | Purge volontaire et auditée des données de collecte du collaborateur connecté |
 | `POST /api/v1/collecte/appareils` | `EMPLOYEE` | Rattache un poste et délivre son jeton de synchronisation |
 | `GET /api/v1/collecte/appareils` | `EMPLOYEE` | Postes autorisés du collaborateur |
 | `POST /api/v1/collecte/evenements` | jeton de poste | Ingestion d'un lot de relevés du collecteur |
@@ -250,6 +251,9 @@ python .\workadapt_agent.py --config .\data\config.local.json
 - un relevé qui déclare un autre poste que celui du jeton est rejeté et
   l'exécution est conservée avec le statut « Partielle » ;
 - **sans consentement de collecte, aucun relevé n'est enregistré** (403) ;
+- le **retrait** du consentement est immédiat : les jetons des postes sont
+  révoqués, l'émission cesse (`401` pour le jeton révoqué) et le garde-fou
+  reste actif pour un poste ré-enregistré pendant la suspension (`403`) ;
 - le relevé brut est conservé intégralement ; la lecture agrégée par outil et
   par jour est calculée à la demande, sur les trente derniers jours par
   défaut (`?jours=…` pour élargir) ;
@@ -265,6 +269,106 @@ supprimer cette copie locale après avoir révoqué le poste côté serveur,
 arrêter le collecteur puis effacer ces fichiers ; le fichier de configuration
 local reste, il ne contient aucune donnée personnelle. La rétention locale par
 défaut reste de 30 jours.
+
+## Analyse des compétences : exposition, déclaration, vérification
+
+Les faits collectés alimentent le référentiel des compétences, mais **une
+activité observée ne prouve jamais une maîtrise**. L'analyse (`app/services/
+analysis.py`) distingue strictement cinq origines, et une compétence porte
+exactement l'une d'elles :
+
+| Source | Ce qu'elle dit | Ce qu'elle ne dit pas |
+| --- | --- | --- |
+| `EXPOSITION` | Un outil a été observé sur le poste | Ni niveau, ni maîtrise : le niveau affiché est **absent** (`null`) et l'interface écrit « Niveau non évalué » |
+| `DECLARED` | Le collaborateur a déclaré la compétence dans son profil (outils, CV) | Ce n'est pas une vérification : le niveau retenu est prudent (30/100) et la confiance faible (0,5) |
+| `OBSERVED` | Une observation documentée existe | Elle ne vaut pas évaluation : `last_assessed_at` reste vide |
+| `ASSESSED` | Une évaluation a été passée | — |
+| `CERTIFIED` | Une évaluation a réussi et un certificat a été délivré | — |
+
+Règles appliquées **sans exception** :
+
+- une exposition **ne modifie jamais** une estimation existante : ni niveau, ni
+  confiance, ni source, ni date d'évaluation ;
+- une exposition **ne produit jamais** de déficit numérique : l'écart
+  correspondant porte la base `EXPOSITION`, et PostgreSQL lui attribue un
+  déficit nul ;
+- une exposition **n'écrit aucune ligne d'historique** : l'historique décrit une
+  évolution vérifiée, pas la présence d'un outil ;
+- si un écart **vérifié** existe déjà pour la compétence, l'exposition n'en
+  ajoute pas un second : le déficit réel reste le seul déficit ;
+- une exposition **ne justifie aucun parcours** : la demande de formation est
+  refusée sur un écart de base `EXPOSITION` ;
+- la fin d'une formation **ne dégrade jamais** un niveau atteint : le niveau
+  retenu est le maximum de l'existant et de celui du curriculum, et une
+  estimation `ASSESSED`/`CERTIFIED` n'est jamais reclassée ;
+- l'évaluation est **autoritaire** : elle fixe le niveau, même en l'absence
+  d'estimation préalable ;
+- les agrégats RH (`besoins_agreges`, pertinence et réduction des écarts)
+  ne retiennent que les écarts de base `VERIFIED` : une exposition n'entre
+  dans aucun indicateur de besoin.
+
+L'état « non évalué » est défini strictement : **aucune date d'évaluation**
+(`last_assessed_at IS NULL`) **et** une source qui n'est ni `ASSESSED` ni
+`CERTIFIED`. L'API renvoie alors `level: null` et `evaluated: false` — jamais
+`0`, jamais un déficit vérifié. Les moyennes (profil, équipe, tableau de bord)
+portent sur les seules compétences **évaluées** ; sans aucune compétence
+évaluée, la moyenne est absente et l'interface affiche « non évalué ».
+
+La fenêtre d'analyse est configurable (`ANALYSIS_WINDOW_DAYS`, 30 jours par
+défaut) : au-delà, l'observation est périmée et n'est pas réinjectée.
+
+Les compétences suivies et leurs cibles viennent des packs de connaissance
+(`app/data/knowledge.json`), source canonique du référentiel : le seed, l'analyse
+et l'interface lisent le même fichier.
+
+## Consentement, suspension et purge volontaire
+
+### Retrait du consentement : arrêt immédiat, pas de suppression
+
+`PUT /api/v1/profil/consentements` avec `collect: false` :
+
+- **arrête immédiatement** l'émission : les jetons des postes sont révoqués
+  (`sync_token_hash` remis à `NULL`), le poste émet donc `401` ;
+- **suspend** les écarts d'exposition (statut `SUSPENDU`) : l'analyse ne
+  produit plus rien, et rien n'est effacé ;
+- laisse le garde-fou actif : un poste ré-enregistré pendant la suspension est
+  refusé (`403`) ;
+- **trace** la décision dans le journal d'audit ;
+- conserve tout : consentements, événements de consentement, audit, niveaux
+  vérifiés, historique de formation et certificats.
+
+Le rétablissement du consentement réactive les écarts suspendus. L'autorisation
+d'émettre reste **explicite** : après un retrait puis un rétablissement, le
+poste doit être ré-enregistré pour obtenir un nouveau jeton.
+
+> Le retrait du consentement est traité comme une **suspension**, jamais comme
+> une suppression. L'effacement est une **décision séparée et volontaire**,
+> exposée ci-dessous.
+
+### Purge volontaire des données de collecte
+
+`DELETE /api/v1/profil/collecte` efface les données brutes de collecte du
+collaborateur connecté, et rend un compte rendu détaillé.
+
+**Effacé** : relevés bruts du collecteur (`collection_events` de source
+`COLLECTOR`), exécutions de collecte (`collection_runs`), preuves du collecteur,
+écarts d'exposition sans demande de formation, estimations d'exposition,
+historique de niveau qui n'est ni formation ni évaluation, notifications
+d'exposition.
+
+**Conservé, sans exception** : consentements et leur historique, journal
+d'audit, estimations `ASSESSED`/`CERTIFIED`, écarts vérifiés, historique de
+formation et d'évaluation, demandes de formation, programmes, progressions,
+preuves d'étape, évaluations, rapports d'évaluation, certificats et
+remédiations.
+
+Les lignes de poste **restent listées**, mais leur jeton de synchronisation est
+révoqué : l'émission cesse immédiatement, sans perdre la trace du poste.
+
+La purge est **irréversible** pour les données de collecte : elle est
+volontaire, demandée par le collaborateur connecté, confirmée dans
+l'interface, et **journalisée** dans l'audit (ce qui a été effacé, ce qui a
+été conservé).
 
 ## Formation côté serveur (B4)
 
@@ -579,17 +683,18 @@ le parcours réel sans recalculer ni deviner le contenu du curriculum.
 
 ## Recette d'intégration serveur (B8)
 
-La recette est versionnée dans le dépôt et rejouée à chaque push par
+Deux recettes sont versionnées dans le dépôt et rejouées à chaque push par
 `.github/workflows/integration-ci.yml`, sur une base PostgreSQL neuve.
 
 ```powershell
 cd backend
-python scripts/recette_api.py
+python scripts/recette_api.py        # 51 contrôles d'API
+python scripts/recette_collector.py  # 20 contrôles du collecteur vers l'API
 ```
 
-Le script n'utilise que la bibliothèque standard : aucune dépendance
-supplémentaire n'est nécessaire. Il exerce l'API telle que l'interface la
-consomme — **51 contrôles** :
+Les scripts n'utilisent que la bibliothèque standard : aucune dépendance
+supplémentaire n'est nécessaire. `recette_api.py` exerce l'API telle que
+l'interface la consomme — **51 contrôles** :
 
 | Famille | Contrôles |
 | --- | --- |
@@ -601,6 +706,27 @@ consomme — **51 contrôles** :
 | Pilotage | 13 KPI calculés avec définition et valeur, besoins agrégés sans identité |
 | Approbation | compte inscrit en attente sans accès métier, profil et rôle demandés lisibles, file d'attente comptée par le serveur, validation par l'administrateur, refus motivé avec motif présenté à la connexion |
 
+`recette_collector.py` exerce le **chemin réel du poste émetteur** — **20
+contrôles** :
+
+| Famille | Contrôles |
+| --- | --- |
+| Fixture | relevés réels du collecteur lisibles, même poste déclaré partout |
+| Poste | enregistrement du poste, délivrance du jeton de synchronisation, poste listé parmi les appareils autorisés |
+| Ingestion | lot de 8 relevés accepté, fil des observations alimenté, rejeu du même lot dédupliqué |
+| Jetons | jeton de session refusé (`401`), jeton de poste inconnu refusé (`401`), relevé déclarant un autre poste rejeté, poste déjà rattaché à un autre collaborateur refusé (`409`) |
+| Consentement | suspension possible, **retrait du consentement révoque le jeton du poste** (`401`), poste ré-enregistré pendant la suspension refusé (`403`), rétablissement puis ré-enregistrement du poste |
+
+Un contrôle en échec produit une annotation `::error::` lisible par l'API
+publique de GitHub : l'échec est donc visible dans la pull request, sans avoir
+accès aux journaux du job.
+
+> Les recettes écrivent dans la base qu'elles interrogent : elles créent des
+> comptes, une demande de formation et des relevés. Pour retrouver le jeu de
+> démonstration d'origine, relancez `python -m app.db.seed --force` — puis
+> rejouez la recette du collecteur, qui attend une base neuve (les relevés sont
+> dédupliqués par `event_id`).
+
 Configuration par variables d'environnement :
 
 | Variable | Défaut |
@@ -608,11 +734,8 @@ Configuration par variables d'environnement :
 | `WORKADAPT_API_URL` | `http://127.0.0.1:8010/api/v1` |
 | `WORKADAPT_DEMO_EMAIL` | `soufiane.mechta@workadapt.demo` |
 | `WORKADAPT_RH_EMAIL` | `kawtar.souiyah@workadapt.demo` |
+| `WORKADAPT_ADMIN_EMAIL` | `yassine.berrada@workadapt.demo` |
 | `WORKADAPT_SEED_PASSWORD` | `Demo2026!` |
-
-> La recette écrit dans la base qu'elle interroge : elle crée des comptes et
-> une demande de formation. Pour retrouver le jeu de démonstration d'origine,
-> relancez `python -m app.db.seed --force`.
 
 ## Commandes
 
@@ -622,7 +745,8 @@ ruff format --check .
 mypy app
 pytest
 alembic check
-python scripts/recette_api.py    # recette d'intégration contre une API démarrée
+python scripts/recette_api.py        # recette d'intégration contre une API démarrée
+python scripts/recette_collector.py  # recette du collecteur contre une API démarrée
 python -m app.db.admin --email admin@exemple.fr --password "MotDePasse2026!"
 ```
 
@@ -642,8 +766,14 @@ Invariants garantis par le schéma :
 
 - toute table métier porte `employee_id` et son index : le filtrage par
   propriétaire se fait en SQL ;
-- `skill_gaps.gap` est une **colonne calculée** par PostgreSQL
-  (`GREATEST(0, target_level - current_level)`), jamais saisie ;
+- `skill_gaps.gap` est une **colonne calculée** par PostgreSQL, jamais saisie :
+  `GREATEST(0, target_level - current_level)` pour un écart vérifié, et **0**
+  pour un écart d'exposition (`CASE WHEN basis = 'EXPOSITION' THEN 0 ELSE …`) ;
+- `skill_gaps.basis` distingue un écart **vérifié** (`VERIFIED`) d'une simple
+  **exposition** (`EXPOSITION`) : une exposition ne chiffre jamais de déficit ;
+- `skill_estimates.source` porte l'origine du niveau : `OBSERVED`, `DECLARED`,
+  `ASSESSED`, `CERTIFIED` ou `EXPOSITION` — l'exposition est un placeholder,
+  pas une valeur ;
 - `programs.pass_score` porte le **seuil par programme** (75/100 par défaut) ;
 - `training_requests.gap_id` porte un **index unique partiel** : un écart peut
   avoir plusieurs demandes successives, mais une seule demande active ;
@@ -716,6 +846,15 @@ file et son effectif sont comptés par le serveur, les deux niveaux
 d'approbation (racine plateforme, administrateur validé), l'auto-approbation
 refusée, le refus motivé et le provisionnement du premier administrateur sont
 garantis par le serveur et par ses tests.
+
+Depuis l'incrément C2, les événements du collecteur alimentent réellement
+l'analyse des compétences : exposition, déclaration et vérification sont
+distinguées, une exposition ne prouve jamais une maîtrise et ne produit
+jamais de déficit, l'interface affiche « Niveau non évalué » quand la
+compétence n'est pas évaluée, le retrait du consentement arrête et révoque
+l'émission sans rien effacer, et une purge volontaire et auditée permet au
+collaborateur d'effacer ses données brutes de collecte en conservant ses
+niveaux vérifiés, son historique de formation et ses certificats.
 
 Le backend ne dépend plus du frontend : il est utilisable avec n'importe quel
 client HTTP conforme au contrat documenté ci-dessus.

@@ -36,8 +36,9 @@ build et recette e2e sur chaque modification de `frontend/`.
 
 Une seconde CI (`.github/workflows/integration-ci.yml`) vérifie le **mode
 serveur** contre une API réelle, sur une base PostgreSQL neuve : migrations,
-jeu de démonstration, API démarrée, recette d'API (51 contrôles), build
-serveur et recette navigateur (33 contrôles).
+jeu de démonstration, API démarrée, recette d'API (51 contrôles), recette du
+collecteur vers l'API (20 contrôles), build serveur et recette navigateur
+(33 contrôles).
 
 Elle couvre la collecte permanente, la détection d'écarts, sept formats de
 formation, cinq méthodes d'évaluation après la formation, le score pondéré sur
@@ -78,12 +79,17 @@ Le mode serveur se vérifie par deux recettes versionnées :
 
 ```powershell
 cd backend
-python scripts/recette_api.py      # 51 contrôles d'API
+python scripts/recette_api.py        # 51 contrôles d'API
+python scripts/recette_collector.py  # 20 contrôles du collecteur vers l'API
 
 cd ..\frontend
 npm run build:server
 npm run e2e:server                  # 33 contrôles navigateur
 ```
+
+La recette du collecteur attend une base neuve : les relevés sont dédupliqués
+par `event_id`, un rejeu sur une base déjà peuplée est donc compté comme
+doublon. Pour repartir de zéro, relancez `python -m app.db.seed --force`.
 
 Le mode démonstration reste la référence par défaut : il fonctionne sans
 serveur et sans base de données.
@@ -290,12 +296,22 @@ python .\workadapt_agent.py --config .\data\config.local.json
 ### 3. Ce que garantit le raccordement
 
 - **Consentement** : sans consentement de collecte actif côté serveur,
-  l'ingestion est refusée (`403`). Le retrait du consentement révoque les
-  jetons de poste : le collecteur reçoit alors `401`.
+  l'ingestion est refusée (`403`). Le retrait du consentement est immédiat :
+  les jetons de poste sont révoqués, le collecteur reçoit alors `401`, et les
+  écarts d'exposition sont suspendus — rien n'est effacé.
+- **Analyse honnête** : une activité observée **ne prouve jamais** une
+  maîtrise. Elle crée au mieux une compétence « non évaluée » (affichée
+  « Niveau non évalué », jamais `0`) et un écart sans déficit. Seules la
+  formation et l'évaluation produisent un niveau vérifié.
 - **Dédoublonnage** : les doublons sont éliminés côté serveur par `event_id`.
 - **Reprise** : l'upload reprend après coupure via un curseur SQLite local.
 - **Cloisonnement** : le collaborateur et son poste sont déterminés par le
   jeton, jamais par un paramètre de la requête.
+- **Purge volontaire** : `DELETE /api/v1/profil/collecte` efface les données
+  brutes de collecte du collaborateur et rend un compte rendu. Les
+  consentements, l'audit, les niveaux vérifiés, l'historique de formation et
+  les certificats sont conservés ; le poste reste listé mais son jeton est
+  révoqué. L'opération est journalisée.
 
 ### Nettoyage local du poste
 

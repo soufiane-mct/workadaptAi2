@@ -11,6 +11,7 @@ import {
   EvaluationRecord,
   EvaluationReport,
   EvaluationStatus,
+  GapBasis,
   GapLifecycle,
   GapPriority,
   Kpi,
@@ -18,6 +19,7 @@ import {
   OnboardingProfile,
   PastTraining,
   PendingAccounts,
+  PurgeReport,
   ReportExport,
   Role,
   RoleSource,
@@ -50,6 +52,7 @@ import {
   ServerNotification,
   ServerPendingAccounts,
   ServerProfile,
+  ServerPurgeReport,
   ServerSkill,
   ServerSkillHistory,
   ServerSkillTrend,
@@ -85,7 +88,13 @@ const SOURCES: CollectionSource[] = [
   'TECH_WATCH',
 ];
 
-const SKILL_SOURCES: SkillSource[] = ['OBSERVED', 'DECLARED', 'ASSESSED', 'CERTIFIED'];
+const SKILL_SOURCES: SkillSource[] = [
+  'OBSERVED',
+  'DECLARED',
+  'ASSESSED',
+  'CERTIFIED',
+  'EXPOSITION',
+];
 
 const GAP_STATUSES: GapLifecycle[] = [
   'NOUVEAU',
@@ -95,7 +104,10 @@ const GAP_STATUSES: GapLifecycle[] = [
   'PARTIELLEMENT_RESOLU',
   'RESOLU',
   'TOUJOURS_OUVERT',
+  'SUSPENDU',
 ];
+
+const GAP_BASES: GapBasis[] = ['VERIFIED', 'EXPOSITION'];
 
 const PRIORITIES: GapPriority[] = ['HIGH', 'MEDIUM', 'LOW'];
 
@@ -243,6 +255,7 @@ export function toSkill(dto: ServerSkill, employeeId: string): SkillEstimate {
 }
 
 export function toGap(dto: ServerGap, employeeId: string): SkillGap {
+  const basis = oneOf(dto.basis, GAP_BASES, 'VERIFIED');
   return {
     employeeId,
     id: dto.id,
@@ -251,6 +264,8 @@ export function toGap(dto: ServerGap, employeeId: string): SkillGap {
     currentLevel: dto.current_level,
     targetLevel: dto.target_level,
     gap: dto.gap,
+    basis,
+    evaluated: basis === 'VERIFIED',
     priority: oneOf(dto.priority, PRIORITIES, 'LOW'),
     confidence: dto.confidence,
     observedFacts: [],
@@ -269,6 +284,26 @@ export function toGap(dto: ServerGap, employeeId: string): SkillGap {
 /* -------------------------------------------------------------------------- */
 /* Collecte                                                                    */
 /* -------------------------------------------------------------------------- */
+
+/**
+ * Compte rendu de purge : les champs du serveur sont nommés en français
+ * technique, ceux du domaine sont camelCase.
+ */
+export function toPurgeReport(dto: ServerPurgeReport): PurgeReport {
+  return {
+    employeeId: dto.employee_id,
+    totalSupprime: dto.total_supprime,
+    evenementsSupprimes: dto.evenements_supprimes,
+    executionsSupprimees: dto.executions_supprimees,
+    preuvesSupprimees: dto.preuves_supprimees,
+    ecartsSupprimes: dto.ecarts_supprimes,
+    estimationsSupprimees: dto.estimations_supprimees,
+    historiqueSupprime: dto.historique_supprime,
+    notificationsSupprimees: dto.notifications_supprimees,
+    jetonsRevoques: dto.jetons_revoques,
+    conservees: dto.conservees ?? {},
+  };
+}
 
 export function toCollectionEvent(dto: ServerCollectionEvent, employeeId: string): CollectionEvent {
   return {

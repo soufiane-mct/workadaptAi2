@@ -1,6 +1,12 @@
 import { Component, computed, input } from '@angular/core';
 
-/** Barre de niveau avec repère de la cible attendue pour le poste. */
+/**
+ * Barre de niveau avec repère de la cible attendue pour le poste.
+ *
+ * Un niveau absent (`null`) signifie « non évalué » : la barre reste vide et
+ * le libellé l'affiche explicitement. Le 0 technique d'une exposition n'est
+ * jamais présenté comme un niveau.
+ */
 @Component({
   selector: 'wa-skill-bar',
   template: `
@@ -8,13 +14,17 @@ import { Component, computed, input } from '@angular/core';
       <div class="bar__track">
         <div
           class="bar__fill"
-          [style.width.%]="level()"
+          [style.width.%]="fill()"
           [style.background]="color()"
         ></div>
         <div class="bar__target" [style.left.%]="target()" [title]="'Cible : ' + target()"></div>
       </div>
       <div class="bar__legend">
-        <span class="bar__value">{{ level() }}</span>
+        @if (level() === null) {
+          <span class="bar__value bar__value--unevaluated">Niveau non évalué</span>
+        } @else {
+          <span class="bar__value">{{ level() }}</span>
+        }
         <span class="bar__target-label">cible {{ target() }}</span>
       </div>
     </div>
@@ -56,6 +66,10 @@ import { Component, computed, input } from '@angular/core';
       .bar__value {
         font-weight: 600;
       }
+      .bar__value--unevaluated {
+        color: var(--wa-ink-soft);
+        font-weight: 500;
+      }
       .bar__target-label {
         color: var(--wa-ink-soft);
       }
@@ -63,12 +77,18 @@ import { Component, computed, input } from '@angular/core';
   ],
 })
 export class SkillBar {
-  readonly level = input.required<number>();
+  readonly level = input.required<number | null>();
   readonly target = input.required<number>();
+
+  /** Remplissage de la barre : une compétence non évaluée ne remplit rien. */
+  readonly fill = computed(() => this.level() ?? 0);
 
   readonly color = computed(() => {
     const value = this.level();
     const goal = this.target();
+    if (value === null) {
+      return 'var(--wa-ink-soft)';
+    }
     if (value >= goal) {
       return 'var(--wa-success)';
     }

@@ -41,6 +41,7 @@ from app.models.enums import (
     CollectionSource,
     DataSourceStatus,
     Domain,
+    GapBasis,
     GapLifecycle,
     SkillChangeCause,
     SkillSource,
@@ -293,6 +294,11 @@ def demander_formation(
     gap = gap_du_collaborateur(session, employee_id, gap_id)
     skill = session.get(Skill, gap.skill_id)
     if skill is None:
+        raise UnknownGap()
+    if gap.basis == GapBasis.EXPOSITION:
+        # Une exposition n'est pas un déficit : elle ne justifie aucun
+        # parcours. Seule une évaluation peut ouvrir une demande de
+        # formation, et donc un écart vérifié.
         raise UnknownGap()
 
     active = session.scalar(
@@ -964,7 +970,25 @@ def cloturer_formation(
                 SkillEstimate.skill_id == skill.id,
             )
         )
-        if estimation is not None:
+        if estimation is None:
+            # Le collaborateur n'avait aucune estimation : la fin de parcours
+            # en pose une, datée, sans effacer ce qui existe déjà.
+            estimation = SkillEstimate(
+                employee_id=employee_id,
+                skill_id=skill.id,
+                level=niveau,
+                target=gap.target_level,
+                confidence=0.8,
+                trend=1,
+                source=SkillSource.OBSERVED,
+                last_assessed_at=_now(),
+            )
+            session.add(estimation)
+        else:
+            # Non-régression : une fin de formation ne redescend jamais un
+            # niveau déjà atteint, et ne déclass jamais une compétence
+            # évaluée ou certifiée en simple observation.
+            niveau = max(niveau, estimation.level)
             session.add(
                 SkillEstimateHistory(
                     employee_id=employee_id,
@@ -977,8 +1001,9 @@ def cloturer_formation(
                 )
             )
             estimation.level = niveau
-            estimation.source = SkillSource.OBSERVED
-            estimation.confidence = 0.8
+            if estimation.source not in (SkillSource.ASSESSED, SkillSource.CERTIFIED):
+                estimation.source = SkillSource.OBSERVED
+                estimation.confidence = 0.8
             estimation.last_assessed_at = _now()
             estimation.trend = 1
         gap.current_level = niveau

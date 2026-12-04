@@ -40,7 +40,13 @@ import { FORMAT_LABELS } from '../../core/models';
     </section>
 
     <div class="wa-grid wa-grid--kpi">
-      <wa-kpi-card label="Niveau moyen" [value]="averageLevel()" unit="/100" icon="donut_large" hint="Moyenne des compétences suivies" />
+      <wa-kpi-card
+        label="Niveau moyen"
+        [value]="averageLevelLabel()"
+        unit="/100"
+        icon="donut_large"
+        hint="Moyenne des compétences évaluées"
+      />
       <wa-kpi-card label="Écarts à traiter" [value]="actionable().length" icon="task" tone="amber" [hint]="queued().length + ' en attente'" />
       <wa-kpi-card label="Formations en cours" [value]="inProgress().length" icon="cast_for_education" tone="violet" hint="La collecte continue pendant la formation" />
       <wa-kpi-card label="Écart cumulé" [value]="totalGapPoints()" unit="pts" icon="functions" tone="green" hint="Points à combler sur les compétences suivies" />
@@ -79,10 +85,14 @@ import { FORMAT_LABELS } from '../../core/models';
               <wa-chip [label]="priorityLabel(gap.priority)" [tone]="gap.priority === 'HIGH' ? 'danger' : gap.priority === 'MEDIUM' ? 'warning' : 'neutral'" />
             </div>
             <p class="wa-small wa-muted">
-              {{ gap.currentLevel }} → {{ gap.targetLevel }} · écart de {{ gap.gap }} points
+              @if (gap.basis === 'EXPOSITION') {
+                Niveau non évalué → {{ gap.targetLevel }} · exposition observée, aucun déficit
+              } @else {
+                {{ gap.currentLevel }} → {{ gap.targetLevel }} · écart de {{ gap.gap }} points
+              }
             </p>
             <div class="gap__bar">
-              <span [style.width.%]="gap.currentLevel"></span>
+              <span [style.width.%]="gap.basis === 'EXPOSITION' ? 0 : gap.currentLevel"></span>
             </div>
           </a>
         }
@@ -339,6 +349,11 @@ export class EmployeeDashboard {
   readonly queued = this.data.queuedGaps;
   readonly certificates = this.data.myCertificates;
   readonly averageLevel = this.data.averageLevel;
+  /** Niveau moyen affiché : « non évalué » quand aucune compétence ne l'est. */
+  readonly averageLevelLabel = computed(() => {
+    const value = this.averageLevel();
+    return value === null ? 'non évalué' : String(value);
+  });
   readonly totalGapPoints = this.data.totalGapPoints;
   readonly inProgress = this.data.myTrainingInProgress;
   readonly notifications = computed(() => this.data.notificationsForCurrentRole());

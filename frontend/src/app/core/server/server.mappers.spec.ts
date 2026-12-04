@@ -109,6 +109,7 @@ describe('Conversion des charges utiles serveur', () => {
       confidence: 0.8,
       trend: 4,
       source: 'OBSERVED',
+      evaluated: true,
       last_assessed_at: '2026-11-03T10:00:00Z',
     };
     expect(toSkill(skill, 'emp-1').level).toBe(62);
@@ -121,6 +122,8 @@ describe('Conversion des charges utiles serveur', () => {
       current_level: 62,
       target_level: 85,
       gap: 23,
+      basis: 'VERIFIED',
+      evaluated: true,
       priority: 'HIGH',
       confidence: 0.8,
       inference: 'Écart déduit d’une observation.',
@@ -135,6 +138,48 @@ describe('Conversion des charges utiles serveur', () => {
     expect(converti.priority).toBe('HIGH');
     // Un format inconnu ne doit jamais atteindre l'écran.
     expect(converti.recommendedFormats).toEqual(['PRACTICAL']);
+  });
+
+  it('présente une compétence non évaluée sans niveau ni déficit', () => {
+    const skill: ServerSkill = {
+      code: 'DOCKER',
+      label: 'Docker',
+      category: 'Infrastructure',
+      level: null,
+      target: 80,
+      confidence: 0,
+      trend: 0,
+      source: 'EXPOSITION',
+      evaluated: false,
+      last_assessed_at: null,
+    };
+    const converti = toSkill(skill, 'emp-1');
+
+    expect(converti.level).toBeNull();
+    expect(converti.source).toBe('EXPOSITION');
+
+    const gap: ServerGap = {
+      id: 'gap-2',
+      skill_code: 'DOCKER',
+      skill_label: 'Docker',
+      current_level: 0,
+      target_level: 80,
+      gap: 0,
+      basis: 'EXPOSITION',
+      evaluated: false,
+      priority: 'LOW',
+      confidence: 0,
+      inference: 'Activité observée : le niveau n’est pas évalué.',
+      sources: ['COLLECTOR'],
+      recommended_formats: [],
+      status: 'NOUVEAU',
+      detected_at: '2026-11-03T10:00:00Z',
+    };
+    const ecart = toGap(gap, 'emp-1');
+
+    expect(ecart.basis).toBe('EXPOSITION');
+    expect(ecart.evaluated).toBe(false);
+    expect(ecart.gap).toBe(0);
   });
 
   it('convertit une demande de formation avec les champs exposés par l’interface', () => {

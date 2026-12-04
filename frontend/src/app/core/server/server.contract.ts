@@ -70,11 +70,13 @@ export interface ServerSkill {
   code: string;
   label: string;
   category: string;
-  level: number;
+  /** `null` quand la compétence n'est pas évaluée. */
+  level: number | null;
   target: number;
   confidence: number;
   trend: number;
   source: string;
+  evaluated: boolean;
   last_assessed_at: string | null;
 }
 
@@ -85,6 +87,8 @@ export interface ServerGap {
   current_level: number;
   target_level: number;
   gap: number;
+  basis: string;
+  evaluated: boolean;
   priority: string;
   confidence: number;
   inference: string;
@@ -92,6 +96,21 @@ export interface ServerGap {
   recommended_formats: string[];
   status: string;
   detected_at: string;
+}
+
+/** Compte rendu d'une purge volontaire des données de collecte. */
+export interface ServerPurgeReport {
+  employee_id: string;
+  total_supprime: number;
+  evenements_supprimes: number;
+  executions_supprimees: number;
+  preuves_supprimees: number;
+  ecarts_supprimes: number;
+  estimations_supprimees: number;
+  historique_supprime: number;
+  notifications_supprimees: number;
+  jetons_revoques: number;
+  conservees: Record<string, number>;
 }
 
 export interface ServerSkillsOverview {
@@ -451,6 +470,9 @@ export abstract class ServerApi {
   abstract collectionRuns(): Promise<ServerCollectionRun[]>;
 
   abstract collectionSources(): Promise<ServerDataSource[]>;
+
+  /** Purge volontaire des données de collecte du collaborateur connecté. */
+  abstract purgeCollection(): Promise<ServerPurgeReport>;
 
   /* Formation */
   abstract trainingRequests(): Promise<ServerTrainingRequest[]>;

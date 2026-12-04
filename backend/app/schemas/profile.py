@@ -71,3 +71,19 @@ class ConsentUpdate(BaseModel):
     collect: bool | None = None
     share_with_supervisor: bool | None = None
     reason: str | None = Field(default=None, max_length=255)
+
+
+class PurgeReportOut(BaseModel):
+    """Compte rendu d'une purge volontaire des données de collecte."""
+
+    employee_id: str
+    total_supprime: int
+    evenements_supprimes: int
+    executions_supprimees: int
+    preuves_supprimees: int
+    ecarts_supprimes: int
+    estimations_supprimees: int
+    historique_supprime: int
+    notifications_supprimees: int
+    jetons_revoques: int
+    conservees: dict[str, int] = Field(default_factory=dict)

@@ -25,6 +25,7 @@ import {
   ServerPendingAccounts,
   ServerProfile,
   ServerProgram,
+  ServerPurgeReport,
   ServerRemediation,
   ServerSkillsOverview,
   ServerSkillHistory,
@@ -170,6 +171,17 @@ export class HttpServerApi extends ServerApi {
 
   collectionSources(): Promise<ServerDataSource[]> {
     return this.get('/collecte/sources');
+  }
+
+  /**
+   * Purge volontaire des données de collecte du collaborateur connecté.
+   *
+   * L'opération est irréversible pour les données brutes : elle est
+   * confirmée dans l'interface avant d'être appelée, et le serveur en rend
+   * un compte rendu détaillé.
+   */
+  purgeCollection(): Promise<ServerPurgeReport> {
+    return this.delete('/profil/collecte');
   }
 
   /* ------------------------------------------------------------------ *
@@ -372,6 +384,10 @@ export class HttpServerApi extends ServerApi {
     return this.request<T>('PATCH', path, body, true);
   }
 
+  private delete<T>(path: string): Promise<T> {
+    return this.request<T>('DELETE', path, undefined, true);
+  }
+
   /**
    * Exécute une requête, avec renewed-once sur refus d'accès.
    *
@@ -379,7 +395,7 @@ export class HttpServerApi extends ServerApi {
    * rafraîchissement) : leur échec ne doit pas déclencher de rotation.
    */
   private async request<T>(
-    method: 'GET' | 'POST' | 'PUT' | 'PATCH',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body: unknown,
     authenticated: boolean,
@@ -411,7 +427,7 @@ export class HttpServerApi extends ServerApi {
   }
 
   private send<T>(
-    method: 'GET' | 'POST' | 'PUT' | 'PATCH',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body: unknown,
     authenticated: boolean,
@@ -429,6 +445,8 @@ export class HttpServerApi extends ServerApi {
         return this.http.put<T>(url, body ?? {}, { headers });
       case 'PATCH':
         return this.http.patch<T>(url, body ?? {}, { headers });
+      case 'DELETE':
+        return this.http.delete<T>(url, { headers });
     }
   }
 

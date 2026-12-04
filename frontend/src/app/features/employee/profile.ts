@@ -247,13 +247,22 @@ import { SkillBar } from '../../shared/ui/skill-bar';
 
           <section class="panel">
             <h2>Compétences suivies</h2>
-            <p class="panel__sub">{{ skills().length }} compétences · niveau moyen {{ averageLevel() }}/100</p>
+            <p class="panel__sub">
+              {{ skills().length }} compétences · niveau moyen {{ averageLevelLabel()
+              }}{{ averageLevel() === null ? '' : '/100' }}
+            </p>
             <div class="skills">
               @for (skill of skills(); track skill.code) {
                 <div class="skill">
                   <div class="skill__head">
                     <strong>{{ skill.label }}</strong>
-                    <span class="wa-small wa-muted">{{ skill.level }} / {{ skill.target }}</span>
+                    <span class="wa-small wa-muted">
+                      @if (skill.level === null) {
+                        Niveau non évalué / {{ skill.target }}
+                      } @else {
+                        {{ skill.level }} / {{ skill.target }}
+                      }
+                    </span>
                   </div>
                   <wa-skill-bar [level]="skill.level" [target]="skill.target" />
                 </div>
@@ -381,6 +390,11 @@ export class ProfilePage {
   readonly profile = this.data.profile;
   readonly skills = this.data.skills;
   readonly averageLevel = this.data.averageLevel;
+  /** Niveau moyen affiché : « non évalué » quand aucune compétence ne l'est. */
+  readonly averageLevelLabel = computed(() => {
+    const value = this.averageLevel();
+    return value === null ? 'non évalué' : String(value);
+  });
 
   readonly domainLabels = DOMAIN_LABELS;
   readonly seniorityLabels = SENIORITY_LABELS;

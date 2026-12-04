@@ -41,10 +41,18 @@ class Domain(StrEnum):
 
 
 class SkillSource(StrEnum):
+    """Origine du niveau affiché pour une compétence.
+
+    `EXPOSITION` ne dit rien de la maîtrise : c'est le simple constat qu'un
+    outil a été observé sur le poste. Le niveau associé reste un placeholder
+    technique (`0`) et n'est jamais présenté comme un niveau évalué.
+    """
+
     OBSERVED = "OBSERVED"
     DECLARED = "DECLARED"
     ASSESSED = "ASSESSED"
     CERTIFIED = "CERTIFIED"
+    EXPOSITION = "EXPOSITION"
 
 
 class SkillChangeCause(StrEnum):
@@ -60,6 +68,19 @@ class GapPriority(StrEnum):
     LOW = "LOW"
 
 
+class GapBasis(StrEnum):
+    """Nature de l'écart : vérifié, ou simple exposition observée.
+
+    Un écart `VERIFIED` repose sur une évaluation ou une formation : il
+    chiffre un déficit réel. Un écart `EXPOSITION` ne dit que « un outil a été
+    observé » : son déficit est nul par construction, et il ne compte jamais
+    dans les besoins RH.
+    """
+
+    VERIFIED = "VERIFIED"
+    EXPOSITION = "EXPOSITION"
+
+
 class GapLifecycle(StrEnum):
     NOUVEAU = "NOUVEAU"
     EN_ATTENTE = "EN_ATTENTE"
@@ -68,6 +89,9 @@ class GapLifecycle(StrEnum):
     PARTIELLEMENT_RESOLU = "PARTIELLEMENT_RESOLU"
     RESOLU = "RESOLU"
     TOUJOURS_OUVERT = "TOUJOURS_OUVERT"
+    # Écart suspendu : le collaborateur a retiré son consentement de collecte.
+    # Les données ne sont pas supprimées, l'analyse est simplement arrêtée.
+    SUSPENDU = "SUSPENDU"
 
 
 class CollectionSource(StrEnum):
@@ -172,3 +196,6 @@ class AppNotificationType(StrEnum):
     REMEDIATION_CREATED = "REMEDIATION_CREATED"
     COLLECTION_FAILED = "COLLECTION_FAILED"
     PROFILE_UPDATED = "PROFILE_UPDATED"
+    # Exposition observée : l'activité a été relevée, la compétence reste non
+    # évaluée. La notification l'annonce comme telle, jamais comme un déficit.
+    SKILL_EXPOSED = "SKILL_EXPOSED"

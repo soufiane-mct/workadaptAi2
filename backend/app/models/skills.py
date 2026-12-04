@@ -27,6 +27,7 @@ from app.db.base import (
 )
 from app.models.enums import (
     CollectionSource,
+    GapBasis,
     GapLifecycle,
     GapPriority,
     SkillChangeCause,
@@ -95,7 +96,16 @@ class SkillEstimateHistory(Base, UUIDPrimaryKeyMixin):
 
 
 class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """Écart actionnable. `gap` est calculé par PostgreSQL, jamais saisi."""
+    """Écart actionnable. `gap` est calculé par PostgreSQL, jamais saisi.
+
+    `basis` distingue deux réalités :
+
+    - `VERIFIED` : l'écart repose sur une évaluation ou une formation. Il
+      chiffre un déficit réel et il alimente les besoins RH ;
+    - `EXPOSITION` : seule une activité a été observée sur le poste. Le
+      déficit est alors nul par construction : une exposition ne génère jamais
+      de déficit numérique, et l'écart n'est jamais présenté comme vérifié.
+    """
 
     __tablename__ = "skill_gaps"
     __table_args__ = (
@@ -109,9 +119,19 @@ class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     current_level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     target_level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    basis: Mapped[GapBasis] = mapped_column(
+        enum_type(GapBasis, "gap_basis"),
+        nullable=False,
+        server_default=GapBasis.VERIFIED.value,
+        default=GapBasis.VERIFIED,
+    )
     gap: Mapped[int] = mapped_column(
         SmallInteger,
-        Computed("GREATEST(0, target_level - current_level)", persisted=True),
+        Computed(
+            "CASE WHEN basis = 'EXPOSITION' THEN 0 "
+            "ELSE GREATEST(0, target_level - current_level) END",
+            persisted=True,
+        ),
     )
     priority: Mapped[GapPriority] = mapped_column(
         enum_type(GapPriority, "gap_priority"), nullable=False

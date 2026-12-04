@@ -31,22 +31,12 @@ from app.models.enums import (
     DataSourceStatus,
 )
 from app.schemas.collection import CollectorEvent, IngestionBatch
+from app.services import analysis
 
-# Outils du collecteur explicitement rattachés à une compétence suivie.
-# Toute correspondance implicite resterait une supposition : on ne conserve
-# que les outils certains.
-OUTILS_VERSES: dict[str, str] = {
-    "docker desktop": "docker",
-    "docker": "docker",
-    "git bash": "git",
-    "github": "git",
-    "gitlab": "git",
-    "bitbucket": "git",
-    "github actions": "cicd",
-    "gitlab ci": "cicd",
-    "jenkins": "cicd",
-    "circleci": "cicd",
-}
+# La correspondance entre un outil observé et une compétence suivie est
+# décidée dans le module d'analyse : c'est le seul endroit où elle vit, pour
+# que l'exposition et la déclaration soient interprétées de la même façon.
+OUTILS_VERSES = analysis.OUTILS_VERSES
 
 
 class DeviceAlreadyRegistered(Exception):
@@ -255,6 +245,7 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
     session.flush()
 
     report = IngestionReport(run_id=execution.id, received=len(batch.events))
+    codes_exposes: list[str] = []
 
     for evenement in batch.events:
         if evenement.device_id != device.device_id:
@@ -288,6 +279,7 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
         # déduplication qui fait foi, pas le compteur du pilote.
         if session.execute(statement).first() is not None:
             report.accepted += 1
+            codes_exposes.extend(competences_de(evenement))
         else:
             report.duplicates += 1
 
@@ -300,6 +292,13 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
     device.last_seen_at = finished
 
     _mettre_a_jour_source(session, employee_id, finished, report.accepted)
+
+    # Les relevés acceptés alimentent l'analyse des compétences. L'exposition
+    # ne prouve aucune maîtrise : elle ne modifie jamais un niveau et ne crée
+    # aucun déficit numérique.
+    if codes_exposes:
+        resultat = analysis.exposer(session, employee_id, codes_exposes, moment=finished)
+        execution.new_gaps = resultat.nouveaux_ecarts
 
     session.commit()
     return report

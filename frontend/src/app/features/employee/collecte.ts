@@ -1,5 +1,9 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { COLLECTION_SOURCE_LABELS, CollectionSource } from '../../core/models';
+import {
+  COLLECTION_SOURCE_LABELS,
+  CollectionSource,
+  PurgeReport,
+} from '../../core/models';
 import { DataService } from '../../core/data/data.service';
 import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
 
@@ -179,6 +183,49 @@ import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
           </div>
         </div>
       </section>
+
+      @if (serverMode) {
+        <section class="panel">
+          <h2>Purger les données de collecte</h2>
+          <p class="panel__sub">
+            Cette action est volontaire et irréversible pour les relevés bruts : ils sont
+            effacés de la plateforme. Vos consentements, votre historique d’audit, vos niveaux
+            vérifiés, votre historique de formation et vos certificats sont conservés. Le poste
+            émetteur cesse immédiatement de transmettre.
+          </p>
+          <div class="page-head__actions">
+            <button
+              class="btn btn--danger"
+              type="button"
+              [disabled]="busy()"
+              (click)="purge()"
+            >
+              <span class="material-symbols-outlined">delete_forever</span>
+              Purger mes données de collecte
+            </button>
+          </div>
+          @if (purgeReport(); as rapport) {
+            <div class="kv-grid" style="margin-top: 14px">
+              <div class="kv">
+                <span>Éléments effacés</span>
+                <strong>{{ rapport.totalSupprime }}</strong>
+              </div>
+              <div class="kv">
+                <span>Relevés effacés</span>
+                <strong>{{ rapport.evenementsSupprimes }}</strong>
+              </div>
+              <div class="kv">
+                <span>Postes arrêtés</span>
+                <strong>{{ rapport.jetonsRevoques }}</strong>
+              </div>
+              <div class="kv">
+                <span>Certificats conservés</span>
+                <strong>{{ rapport.conservees['certificats'] ?? 0 }}</strong>
+              </div>
+            </div>
+          }
+        </section>
+      }
     </div>
   `,
   styles: [
@@ -266,6 +313,8 @@ export class CollectePage {
   readonly message = signal('');
   readonly busy = signal(false);
   readonly apiError = signal(false);
+  /** Compte rendu de la dernière purge volontaire. */
+  readonly purgeReport = signal<PurgeReport | null>(null);
 
   /** Vrai quand le fil de collecte est alimenté par le serveur. */
   readonly serverMode = this.data.serverMode;
@@ -331,6 +380,48 @@ export class CollectePage {
       }
       const run = await this.api.retryCollection();
       this.message.set(`Reprise effectuée : ${run.eventsCount} événement(s) collecté(s).`);
+    } catch (error) {
+      this.apiError.set(true);
+      this.message.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /**
+   * Purge volontaire des données de collecte.
+   *
+   * L'action est irréversible : elle demande une confirmation explicite, et
+   * le message de retour indique ce qui a été effacé et ce qui a été
+   * conservé.
+   */
+  async purge(): Promise<void> {
+    if (this.busy()) {
+      return;
+    }
+    const confirme = window.confirm(
+      'Purger vos données de collecte ? Cette action est irréversible : les relevés bruts ' +
+        'seront effacés. Vos consentements, votre audit, vos niveaux vérifiés, votre ' +
+        'historique de formation et vos certificats sont conservés.',
+    );
+    if (!confirme) {
+      this.message.set('Purge annulée : aucune donnée n’a été effacée.');
+      return;
+    }
+    this.busy.set(true);
+    this.apiError.set(false);
+    try {
+      const rapport = await this.data.purgeCollection();
+      if (!rapport) {
+        this.message.set('Purge indisponible : la collecte affichée est une démonstration.');
+        return;
+      }
+      this.purgeReport.set(rapport);
+      this.message.set(
+        `Purge effectuée : ${rapport.totalSupprime} élément(s) effacé(s). ` +
+          `Vos consentements, votre audit, vos niveaux vérifiés, votre historique de ` +
+          `formation et vos certificats sont conservés.`,
+      );
     } catch (error) {
       this.apiError.set(true);
       this.message.set(apiErrorMessage(error));

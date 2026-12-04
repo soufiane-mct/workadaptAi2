@@ -41,6 +41,7 @@ from app.models import (
 )
 from app.models.enums import (
     CollectionRunStatus,
+    GapBasis,
     GapLifecycle,
     GapPriority,
     SkillChangeCause,
@@ -281,13 +282,25 @@ def _skill_precision(session: Session) -> float:
 
 
 def _gap_relevance(session: Session) -> float:
-    """Écarts repris ÷ écarts détectés."""
-    total = session.scalar(select(func.count()).select_from(SkillGap)) or 0
+    """Écarts repris ÷ écarts détectés.
+
+    Seuls les écarts **vérifiés** comptent : une exposition observée n'est
+    pas un déficit détecté, et ne peut donc pas être « repris ».
+    """
+    total = (
+        session.scalar(
+            select(func.count()).select_from(SkillGap).where(SkillGap.basis == GapBasis.VERIFIED)
+        )
+        or 0
+    )
     repris = (
         session.scalar(
             select(func.count())
             .select_from(SkillGap)
-            .where(SkillGap.status != GapLifecycle.NOUVEAU)
+            .where(
+                SkillGap.basis == GapBasis.VERIFIED,
+                SkillGap.status != GapLifecycle.NOUVEAU,
+            )
         )
         or 0
     )
@@ -439,14 +452,18 @@ def _niveaux_initiaux(session: Session) -> dict[tuple[str, str], int]:
 
 
 def _gap_reduction(session: Session) -> float:
-    """(Écart initial − écart final) ÷ écart initial, sur l'ensemble des écarts."""
+    """(Écart initial − écart final) ÷ écart initial, sur l'ensemble des écarts.
+
+    Seuls les écarts vérifiés sont pris en compte : une exposition n'a pas de
+    déficit, elle n'a donc rien à réduire.
+    """
     lignes = session.execute(
         select(
             SkillGap.employee_id,
             SkillGap.skill_id,
             SkillGap.current_level,
             SkillGap.target_level,
-        )
+        ).where(SkillGap.basis == GapBasis.VERIFIED)
     ).all()
     if not lignes:
         return 0.0
@@ -579,6 +596,7 @@ def besoins_agreges(session: Session) -> list[dict[str, Any]]:
         )
         .join(Skill, SkillGap.skill_id == Skill.id)
         .join(EmployeeProfile, EmployeeProfile.employee_id == SkillGap.employee_id)
+        .where(SkillGap.basis == GapBasis.VERIFIED)
     ).all()
 
     groupes: dict[tuple[str, str], dict[str, Any]] = {}

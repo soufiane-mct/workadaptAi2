@@ -35,8 +35,8 @@ import { SkillBar } from '../../shared/ui/skill-bar';
         </div>
         <div class="stat">
           <span>Niveau moyen</span>
-          <strong>{{ average() }}/100</strong>
-          <small>Compétences suivies</small>
+          <strong>{{ averageLabel() }}{{ average() === null ? '' : '/100' }}</strong>
+          <small>Compétences évaluées</small>
         </div>
         <div class="stat">
           <span>En formation</span>
@@ -72,8 +72,14 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                   </div>
                   <p>{{ member.jobTitle }} · {{ member.department }}</p>
                   <div class="member__bar">
-                    <div class="bar"><span [style.width.%]="member.averageLevel"></span></div>
-                    <small>{{ member.averageLevel }}/100</small>
+                    <div class="bar"><span [style.width.%]="member.averageLevel ?? 0"></span></div>
+                    <small>
+                      @if (member.averageLevel === null) {
+                        Niveau non évalué
+                      } @else {
+                        {{ member.averageLevel }}/100
+                      }
+                    </small>
                   </div>
                   @if (member.activeFormation) {
                     <small class="wa-muted">{{ member.activeFormation }} · {{ member.formationProgress }} %</small>
@@ -304,11 +310,25 @@ export class TeamPage {
 
   readonly selected = signal<TeamMember | undefined>(this.members()[0]);
 
-  readonly average = computed(() => {
-    const members = this.members();
-    return members.length === 0
-      ? 0
-      : Math.round(members.reduce((sum, member) => sum + member.averageLevel, 0) / members.length);
+  /**
+   * Niveau moyen de l'équipe.
+   *
+   * Seuls les niveaux évalués entrent dans la moyenne : un collaborateur
+   * dont aucun niveau n'est disponible ne fait pas baisser la moyenne.
+   */
+  readonly average = computed<number | null>(() => {
+    const niveaux = this.members()
+      .map((member) => member.averageLevel)
+      .filter((level): level is number => level !== null);
+    if (niveaux.length === 0) {
+      return null;
+    }
+    return Math.round(niveaux.reduce((sum, level) => sum + level, 0) / niveaux.length);
+  });
+
+  readonly averageLabel = computed(() => {
+    const value = this.average();
+    return value === null ? 'non évalué' : String(value);
   });
 
   readonly inTraining = computed(

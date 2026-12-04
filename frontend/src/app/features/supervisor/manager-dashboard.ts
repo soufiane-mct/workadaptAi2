@@ -31,7 +31,10 @@ import { KpiCard } from '../../shared/ui/kpi-card';
         <span class="material-symbols-outlined">groups</span>
         <div>
           <strong>{{ team().length }} membres suivis</strong>
-          <small>Niveau moyen {{ teamAverage() }}/100 · {{ inTraining() }} en formation</small>
+          <small>
+            Niveau moyen {{ teamAverageLabel() }}{{ teamAverage() === null ? '' : '/100' }} ·
+            {{ inTraining() }} en formation
+          </small>
         </div>
       </div>
     </section>
@@ -81,9 +84,15 @@ import { KpiCard } from '../../shared/ui/kpi-card';
             <div class="member__body">
               <div class="member__head">
                 <strong>{{ member.name }}</strong>
-                <small>{{ member.averageLevel }}/100</small>
+                <small>
+                  @if (member.averageLevel === null) {
+                    Niveau non évalué
+                  } @else {
+                    {{ member.averageLevel }}/100
+                  }
+                </small>
               </div>
-              <div class="bar"><span [style.width.%]="member.averageLevel"></span></div>
+              <div class="bar"><span [style.width.%]="member.averageLevel ?? 0"></span></div>
               <small class="wa-muted">
                 {{ member.activeFormation ? member.activeFormation + ' · ' + member.formationProgress + ' %' : 'Aucune formation active' }}
               </small>
@@ -351,11 +360,25 @@ export class ManagerDashboard {
   readonly team = computed(() => this.data.supervisorTeam());
   readonly formatLabels = FORMAT_LABELS;
 
-  readonly teamAverage = computed(() => {
-    const team = this.team();
-    return team.length === 0
-      ? 0
-      : Math.round(team.reduce((sum, member) => sum + member.averageLevel, 0) / team.length);
+  /**
+   * Niveau moyen de l'équipe.
+   *
+   * Seuls les niveaux évalués entrent dans la moyenne : un collaborateur
+   * dont aucun niveau n'est disponible ne fait pas baisser la moyenne.
+   */
+  readonly teamAverage = computed<number | null>(() => {
+    const niveaux = this.team()
+      .map((member) => member.averageLevel)
+      .filter((level): level is number => level !== null);
+    if (niveaux.length === 0) {
+      return null;
+    }
+    return Math.round(niveaux.reduce((sum, level) => sum + level, 0) / niveaux.length);
+  });
+
+  readonly teamAverageLabel = computed(() => {
+    const value = this.teamAverage();
+    return value === null ? 'non évalué' : String(value);
   });
 
   readonly inTraining = computed(() => this.team().filter((member) => !!member.activeFormation).length);

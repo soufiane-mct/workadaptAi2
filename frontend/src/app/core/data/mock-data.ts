@@ -296,6 +296,8 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
     currentLevel: 45,
     targetLevel: 80,
     gap: 35,
+    basis: 'VERIFIED',
+    evaluated: true,
     priority: 'HIGH',
     confidence: 0.72,
     observedFacts: [
@@ -317,6 +319,8 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
     currentLevel: 25,
     targetLevel: 70,
     gap: 45,
+    basis: 'VERIFIED',
+    evaluated: true,
     priority: 'HIGH',
     confidence: 0.66,
     observedFacts: [
@@ -337,6 +341,8 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
     currentLevel: 30,
     targetLevel: 65,
     gap: 35,
+    basis: 'VERIFIED',
+    evaluated: true,
     priority: 'MEDIUM',
     confidence: 0.58,
     observedFacts: [
@@ -358,6 +364,8 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
     currentLevel: 40,
     targetLevel: 70,
     gap: 30,
+    basis: 'VERIFIED',
+    evaluated: true,
     priority: 'MEDIUM',
     confidence: 0.69,
     observedFacts: [

@@ -109,12 +109,21 @@ import { DataService } from '../../core/data/data.service';
               </div>
 
               <div class="gap-card__levels">
-                <span>{{ gap.currentLevel }}</span>
-                <div class="bar bar--warning">
-                  <span [style.width.%]="gap.currentLevel"></span>
-                </div>
-                <span>{{ gap.targetLevel }}</span>
-                <span class="gap-card__delta">−{{ gap.gap }} pts</span>
+                @if (gap.basis === 'EXPOSITION') {
+                  <span>Non évalué</span>
+                  <div class="bar bar--warning">
+                    <span [style.width.%]="0"></span>
+                  </div>
+                  <span>{{ gap.targetLevel }}</span>
+                  <span class="gap-card__delta">Exposition observée</span>
+                } @else {
+                  <span>{{ gap.currentLevel }}</span>
+                  <div class="bar bar--warning">
+                    <span [style.width.%]="gap.currentLevel"></span>
+                  </div>
+                  <span>{{ gap.targetLevel }}</span>
+                  <span class="gap-card__delta">−{{ gap.gap }} pts</span>
+                }
               </div>
 
               <p class="gap-card__inference">{{ gap.inference }}</p>

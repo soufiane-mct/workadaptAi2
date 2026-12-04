@@ -937,14 +937,34 @@ def _progression_niveau(
     reussi: bool,
     event_id: str,
 ) -> None:
-    """Fait progresser le niveau estimé et trace la variation."""
+    """Fait progresser le niveau estimé et trace la variation.
+
+    L'évaluation est le seul mécanisme qui vérifie une maîtrise : elle fixe
+    donc le niveau, qu'il soit supérieur ou inférieur à l'estimation
+    précédente. L'historique conserve l'ancienne valeur, et l'écart suit le
+    niveau réellement atteint.
+    """
     estimation = session.scalar(
         select(SkillEstimate).where(
             SkillEstimate.employee_id == employee_id,
             SkillEstimate.skill_id == skill.id,
         )
     )
-    if estimation is not None:
+    if estimation is None:
+        # Aucune estimation préalable : l'évaluation en pose une, datée.
+        session.add(
+            SkillEstimate(
+                employee_id=employee_id,
+                skill_id=skill.id,
+                level=niveau,
+                target=gap.target_level,
+                confidence=0.95,
+                trend=1 if reussi else 0,
+                source=SkillSource.CERTIFIED if reussi else SkillSource.ASSESSED,
+                last_assessed_at=_now(),
+            )
+        )
+    else:
         session.add(
             SkillEstimateHistory(
                 employee_id=employee_id,

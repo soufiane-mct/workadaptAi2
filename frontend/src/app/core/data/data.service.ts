@@ -19,6 +19,7 @@ import {
   GAP_LIFECYCLE_LABELS,
   Kpi,
   OnboardingProfile,
+  PurgeReport,
   ReportExport,
   SKILL_SOURCE_LABELS,
   SkillEstimate,
@@ -193,17 +194,33 @@ export class DataService {
     const profile = this.profile();
     return profile ? `${profile.firstName} ${profile.lastName}`.trim() : '';
   });
-  readonly averageLevel = computed(() => {
-    const skills = this.skills();
-    return skills.length === 0
-      ? 0
-      : Math.round(skills.reduce((sum, skill) => sum + skill.level, 0) / skills.length);
+  /**
+   * Niveau moyen des compétences **évaluées**.
+   *
+   * Une compétence non évaluée n'a pas de niveau : elle n'entre donc ni dans
+   * la moyenne, ni dans le calcul des écarts. L'average est `null` quand
+   * aucune compétence n'est évaluée : l'interface affiche alors « non
+   * évalué » plutôt qu'un 0 trompeur.
+   */
+  readonly averageLevel = computed<number | null>(() => {
+    const niveaux = this.skills()
+      .map((skill) => skill.level)
+      .filter((level): level is number => level !== null);
+    if (niveaux.length === 0) {
+      return null;
+    }
+    return Math.round(niveaux.reduce((sum, level) => sum + level, 0) / niveaux.length);
   });
   readonly atRiskSkills = computed(() =>
-    this.skills().filter((skill) => skill.target - skill.level >= 20),
+    this.skills().filter(
+      (skill) => skill.level !== null && skill.target - skill.level >= 20,
+    ),
   );
   readonly totalGapPoints = computed(() =>
-    this.skills().reduce((sum, skill) => sum + Math.max(0, skill.target - skill.level), 0),
+    this.skills().reduce(
+      (sum, skill) => sum + (skill.level === null ? 0 : Math.max(0, skill.target - skill.level)),
+      0,
+    ),
   );
   readonly profileComplete = computed(() => {
     const profile = this.profile();
@@ -548,10 +565,16 @@ export class DataService {
           )
           .sort((a, b) => b.at.localeCompare(a.at));
         const lastReport = reports[0];
+        // En mode serveur, les compétences d'un autre collaborateur ne sont
+        // pas exposées : sans niveau disponible, la moyenne reste absente et
+        // l'interface affiche « non évalué » plutôt qu'un 0 trompeur.
+        const niveaux = skills
+          .map((skill) => skill.level)
+          .filter((level): level is number => level !== null);
         const averageLevel =
-          skills.length === 0
-            ? 0
-            : Math.round(skills.reduce((sum, skill) => sum + skill.level, 0) / skills.length);
+          niveaux.length === 0
+            ? null
+            : Math.round(niveaux.reduce((sum, level) => sum + level, 0) / niveaux.length);
 
         return {
           id: employeeId,
@@ -1107,6 +1130,21 @@ export class DataService {
       return this.runDailyCollection();
     }
     return this.collectionService.retryLastFailure();
+  }
+
+  /**
+   * Purge volontaire des données de collecte.
+   *
+   * L'opération est irréversible pour les données brutes : elle n'est
+   * proposée qu'en mode serveur, où la collecte est réelle, et après une
+   * confirmation explicite de l'utilisateur. Le serveur en rend un compte
+   * rendu détaillé : ce qui a disparu et ce qui a été conservé.
+   */
+  purgeCollection(): MaybePromise<PurgeReport | null> {
+    if (!this.server) {
+      return null;
+    }
+    return this.server.purgeCollection();
   }
 
   promoteSignal(signalId: string): { ok: boolean; message: string } {

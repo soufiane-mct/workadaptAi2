@@ -9,10 +9,16 @@ from sqlalchemy.orm import Session
 
 from app.models import Skill, SkillEstimate, SkillGap
 from app.schemas.skills import GapOut, SkillOut
+from app.services import analysis
 
 
 def competences_du_collaborateur(session: Session, employee_id: str) -> list[SkillOut]:
-    """Compétences suivies et niveau estimé du collaborateur."""
+    """Compétences suivies et niveau estimé du collaborateur.
+
+    Une compétence qui n'a pas été évaluée n'a pas de niveau : l'API renvoie
+    alors `level = None` et `evaluated = False`, pour que l'interface affiche
+    « Niveau non évalué » plutôt que le 0 technique.
+    """
     lignes = session.execute(
         select(Skill, SkillEstimate)
         .join(SkillEstimate, SkillEstimate.skill_id == Skill.id)
@@ -25,11 +31,12 @@ def competences_du_collaborateur(session: Session, employee_id: str) -> list[Ski
             code=skill.code,
             label=skill.label,
             category=skill.category,
-            level=estimation.level,
+            level=analysis.niveau_affiche(estimation),
             target=estimation.target,
             confidence=estimation.confidence,
             trend=estimation.trend,
             source=estimation.source,
+            evaluated=analysis.est_evalue(estimation),
             last_assessed_at=estimation.last_assessed_at,
         )
         for skill, estimation in lignes
@@ -53,6 +60,7 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
             current_level=ecart.current_level,
             target_level=ecart.target_level,
             gap=ecart.gap,
+            basis=ecart.basis,
             priority=ecart.priority,
             confidence=ecart.confidence,
             inference=ecart.inference,

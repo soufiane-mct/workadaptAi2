@@ -160,13 +160,21 @@ export interface OnboardingProfile {
  * Compétences, preuves, historique
  * ------------------------------------------------------------------ */
 
-export type SkillSource = 'OBSERVED' | 'DECLARED' | 'ASSESSED' | 'CERTIFIED';
+/**
+ * Origine du niveau affiché.
+ *
+ * `EXPOSITION` ne dit rien de la maîtrise : c'est le simple constat qu'un
+ * outil a été observé sur le poste. Le niveau associé reste absent et
+ * l'interface affiche « Niveau non évalué ».
+ */
+export type SkillSource = 'OBSERVED' | 'DECLARED' | 'ASSESSED' | 'CERTIFIED' | 'EXPOSITION';
 
 export const SKILL_SOURCE_LABELS: Record<SkillSource, string> = {
   OBSERVED: 'Observé',
   DECLARED: 'Déclaré',
   ASSESSED: 'Évalué',
   CERTIFIED: 'Certifié',
+  EXPOSITION: 'Exposition observée',
 };
 
 /**
@@ -189,7 +197,8 @@ export type GapLifecycle =
   | 'EN_FORMATION'
   | 'PARTIELLEMENT_RESOLU'
   | 'RESOLU'
-  | 'TOUJOURS_OUVERT';
+  | 'TOUJOURS_OUVERT'
+  | 'SUSPENDU';
 
 export const GAP_LIFECYCLE_LABELS: Record<GapLifecycle, string> = {
   NOUVEAU: 'Nouvel écart',
@@ -199,6 +208,21 @@ export const GAP_LIFECYCLE_LABELS: Record<GapLifecycle, string> = {
   PARTIELLEMENT_RESOLU: 'Partiellement résolu',
   RESOLU: 'Résolu',
   TOUJOURS_OUVERT: 'Toujours ouvert',
+  SUSPENDU: 'Suspendu',
+};
+
+/**
+ * Nature d'un écart.
+ *
+ * `VERIFIED` : l'écart repose sur une évaluation ou une formation, il
+ * chiffre un déficit réel. `EXPOSITION` : seule une activité a été observée,
+ * le déficit est nul et l'écart n'est jamais présenté comme vérifié.
+ */
+export type GapBasis = 'VERIFIED' | 'EXPOSITION';
+
+export const GAP_BASIS_LABELS: Record<GapBasis, string> = {
+  VERIFIED: 'Écart vérifié',
+  EXPOSITION: 'Exposition observée',
 };
 
 export interface SkillEstimate {
@@ -207,8 +231,11 @@ export interface SkillEstimate {
   code: string;
   label: string;
   category: string;
-  /** Niveau estimé, 0-100. */
-  level: number;
+  /**
+   * Niveau estimé, 0-100. `null` quand la compétence n'est pas évaluée :
+   * l'interface affiche alors « Niveau non évalué », jamais 0.
+   */
+  level: number | null;
   /** Niveau attendu pour le poste, 0-100. */
   target: number;
   /** Degré de confiance de l'estimation, 0-1. */
@@ -246,6 +273,10 @@ export interface SkillGap {
   currentLevel: number;
   targetLevel: number;
   gap: number;
+  /** Nature de l'écart : vérifié, ou simple exposition observée. */
+  basis: GapBasis;
+  /** Vrai si l'écart repose sur une vérification (formation, évaluation). */
+  evaluated: boolean;
   priority: GapPriority;
   confidence: number;
   /** Faits observés, horodatés et sourcés. */
@@ -1184,10 +1215,31 @@ export interface InterviewDiagnosticResult {
 export interface MemberSkill {
   code: string;
   label: string;
-  level: number;
+  /** `null` quand la compétence n'est pas évaluée. */
+  level: number | null;
   target: number;
   confidence: number;
   source: SkillSource;
+}
+
+/**
+ * Compte rendu d'une purge volontaire des données de collecte.
+ *
+ * `conservees` énumère ce que la purge a laissé en place : consentements,
+ * audit, niveaux vérifiés, historique de formation et certificats.
+ */
+export interface PurgeReport {
+  employeeId: string;
+  totalSupprime: number;
+  evenementsSupprimes: number;
+  executionsSupprimees: number;
+  preuvesSupprimees: number;
+  ecartsSupprimes: number;
+  estimationsSupprimees: number;
+  historiqueSupprime: number;
+  notificationsSupprimees: number;
+  jetonsRevoques: number;
+  conservees: Record<string, number>;
 }
 
 export interface TeamMember {
@@ -1199,7 +1251,8 @@ export interface TeamMember {
   department: string;
   status: 'ACTIVE' | 'INVITED' | 'DISABLED';
   skillsTracked: number;
-  averageLevel: number;
+  /** `null` quand aucun niveau évalué n'est disponible pour ce collaborateur. */
+  averageLevel: number | null;
   certifications: number;
   activeFormation?: string;
   formationProgress: number;

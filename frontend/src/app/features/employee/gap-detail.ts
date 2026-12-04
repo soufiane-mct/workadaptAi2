@@ -43,7 +43,11 @@ import { DataService } from '../../core/data/data.service';
         <div class="stat-grid">
           <div class="stat">
             <span>Niveau estimé</span>
-            <strong>{{ g.currentLevel }}<small>/100</small></strong>
+            @if (g.basis === 'EXPOSITION') {
+              <strong style="font-size: 15px">Non évalué</strong>
+            } @else {
+              <strong>{{ g.currentLevel }}<small>/100</small></strong>
+            }
             <small>{{ sourceLabel(g.sources[0]) }}</small>
           </div>
           <div class="stat">
@@ -52,9 +56,14 @@ import { DataService } from '../../core/data/data.service';
             <small>Référentiel du poste</small>
           </div>
           <div class="stat">
-            <span>Écart</span>
-            <strong>{{ g.gap }}<small> pts</small></strong>
-            <small>{{ priorityLabel(g.priority) }}</small>
+            <span>{{ g.basis === 'EXPOSITION' ? 'Nature' : 'Écart' }}</span>
+            @if (g.basis === 'EXPOSITION') {
+              <strong style="font-size: 15px">Exposition observée</strong>
+              <small>Aucune maîtrise déduite</small>
+            } @else {
+              <strong>{{ g.gap }}<small> pts</small></strong>
+              <small>{{ priorityLabel(g.priority) }}</small>
+            }
           </div>
           <div class="stat">
             <span>Statut</span>

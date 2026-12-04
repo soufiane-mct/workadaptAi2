@@ -12,6 +12,7 @@ from app.schemas.profile import (
     ConsentUpdate,
     ProfileOut,
     ProfileUpdate,
+    PurgeReportOut,
     SkillHistoryOut,
 )
 from app.schemas.skills import GapOut, SkillsOverview
@@ -22,6 +23,7 @@ from app.services.profile import (
     modifier_profil,
     profil_complet,
 )
+from app.services.purge import purger_collecte
 from app.services.skills import competences_du_collaborateur, ecarts_du_collaborateur
 
 router = APIRouter(prefix="/profil", tags=["profil"])
@@ -126,6 +128,37 @@ def lire_competences(
         employee_id=employee_id,
         skills=competences_du_collaborateur(session, employee_id),
         gaps=ecarts_du_collaborateur(session, employee_id),
+    )
+
+
+@router.delete("/collecte", response_model=PurgeReportOut)
+def purger_les_donnees_de_collecte(
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> PurgeReportOut:
+    """Purge volontaire des données de collecte du collaborateur connecté.
+
+    La purge est irréversible pour les données de collecte : elle n'efface
+    que les données brutes et ce qui n'en dérive pas (écarts d'exposition,
+    estimations placeholder, historique hors vérification, notifications
+    d'exposition). Les consentements, le journal d'audit, les niveaux
+    vérifiés, l'historique de formation et les certificats sont conservés.
+
+    L'opération est journalisée dans l'audit.
+    """
+    rapport = purger_collecte(session, employee_id)
+    return PurgeReportOut(
+        employee_id=rapport.employee_id,
+        total_supprime=rapport.total_supprime,
+        evenements_supprimes=rapport.evenements_supprimes,
+        executions_supprimees=rapport.executions_supprimees,
+        preuves_supprimees=rapport.preuves_supprimees,
+        ecarts_supprimes=rapport.ecarts_supprimes,
+        estimations_supprimees=rapport.estimations_supprimees,
+        historique_supprime=rapport.historique_supprime,
+        notifications_supprimees=rapport.notifications_supprimees,
+        jetons_revoques=rapport.jetons_revoques,
+        conservees=rapport.conservees,
     )
 
 

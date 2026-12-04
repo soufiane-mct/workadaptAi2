@@ -3,6 +3,8 @@
     "key": "docker",
     "label": "Docker",
     "subject": "Conteneurisation d’applications",
+    "category": "Infrastructure",
+    "target": 80,
     "concepts": [
       {
         "title": "Image, conteneur et registre",
@@ -807,6 +809,8 @@
     "key": "cicd",
     "label": "CI/CD",
     "subject": "Intégration et livraison continues",
+    "category": "Industrialisation",
+    "target": 70,
     "concepts": [
       {
         "title": "Chaîne d’intégration",
@@ -1355,6 +1359,8 @@
     "key": "angular",
     "label": "Angular",
     "subject": "Applications Angular maintenables",
+    "category": "Interfaces",
+    "target": 70,
     "concepts": [
       {
         "title": "Composants standalone et signaux",
@@ -1783,6 +1789,8 @@
     "key": "tests",
     "label": "Tests logiciels",
     "subject": "Stratégie de test et qualité",
+    "category": "Qualité",
+    "target": 75,
     "concepts": [
       {
         "title": "Pyramide des tests",
@@ -2086,6 +2094,8 @@
     "key": "kubernetes",
     "label": "Kubernetes",
     "subject": "Orchestration de conteneurs",
+    "category": "Infrastructure",
+    "target": 65,
     "concepts": [
       {
         "title": "Pod, deployment, service",
@@ -2337,6 +2347,8 @@
     "key": "git",
     "label": "Git",
     "subject": "Travail collaboratif avec Git",
+    "category": "Collaboration",
+    "target": 75,
     "concepts": [
       {
         "title": "Modèle de commits",

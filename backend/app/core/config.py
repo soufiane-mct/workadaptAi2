@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # Comptes de démonstration créés par le seed.
     seed_password: str = "Demo2026!"
 
+    # Fenêtre d'analyse, en jours : au-delà, une observation collectée n'est
+    # plus réexploitée par l'analyse des compétences.
+    analysis_window_days: int = 30
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

@@ -91,19 +91,33 @@ export class ProfileService {
     return !!profile.domain && profile.tools.length > 0 && profile.consent.collect;
   });
 
-  readonly averageLevel = computed(() => {
-    const skills = this.skills();
-    return skills.length === 0
-      ? 0
-      : Math.round(skills.reduce((sum, skill) => sum + skill.level, 0) / skills.length);
+  /**
+   * Niveau moyen des compétences **évaluées**.
+   *
+   * Une compétence non évaluée n'a pas de niveau : elle n'entre pas dans la
+   * moyenne. Sans aucune compétence évaluée, la moyenne est absente.
+   */
+  readonly averageLevel = computed<number | null>(() => {
+    const niveaux = this.skills()
+      .map((skill) => skill.level)
+      .filter((level): level is number => level !== null);
+    if (niveaux.length === 0) {
+      return null;
+    }
+    return Math.round(niveaux.reduce((sum, level) => sum + level, 0) / niveaux.length);
   });
 
   readonly atRiskSkills = computed(() =>
-    this.skills().filter((skill) => skill.target - skill.level >= 20),
+    this.skills().filter(
+      (skill) => skill.level !== null && skill.target - skill.level >= 20,
+    ),
   );
 
   readonly totalGapPoints = computed(() =>
-    this.skills().reduce((sum, skill) => sum + Math.max(0, skill.target - skill.level), 0),
+    this.skills().reduce(
+      (sum, skill) => sum + (skill.level === null ? 0 : Math.max(0, skill.target - skill.level)),
+      0,
+    ),
   );
 
   constructor() {
@@ -219,7 +233,12 @@ export class ProfileService {
     if (!existing) {
       return;
     }
+    // Une compétence non évaluée n'a pas de niveau : aucune évolution ne peut
+    // être historisée à partir d'un état « non évalué ».
     const previousLevel = existing.level;
+    if (previousLevel === null) {
+      return;
+    }
     const newLevel = Math.max(0, Math.min(100, Math.round(input.level)));
     if (newLevel === previousLevel) {
       return;
