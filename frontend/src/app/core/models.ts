@@ -230,11 +230,6 @@ export const GAP_LIFECYCLE_LABELS: Record<GapLifecycle, string> = {
  */
 export type GapBasis = 'VERIFIED' | 'EXPOSITION';
 
-export const GAP_BASIS_LABELS: Record<GapBasis, string> = {
-  VERIFIED: 'Écart vérifié',
-  EXPOSITION: 'Exposition observée',
-};
-
 export interface SkillEstimate {
   /** Employé propriétaire de cette estimation. */
   employeeId: string;
@@ -875,15 +870,6 @@ export type ExamQuestionType =
   | 'TECHNICAL'
   | 'SCENARIO'
   | 'OPEN';
-
-export const EXAM_TYPE_LABELS: Record<ExamQuestionType, string> = {
-  QCM: 'Choix unique',
-  MULTI: 'Choix multiples',
-  TRUE_FALSE: 'Vrai ou faux',
-  TECHNICAL: 'Question technique',
-  SCENARIO: 'Situation professionnelle',
-  OPEN: 'Réponse ouverte',
-};
 
 export interface ExamQuestion {
   id: string;

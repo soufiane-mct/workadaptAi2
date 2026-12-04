@@ -1,5 +1,4 @@
 import { computed, effect, inject, Injectable, signal } from '@angular/core';
-import { TrainingFormat } from '../models';
 import { DemoStateStore } from './demo-state.store';
 import { ProfileService } from './profile.service';
 
@@ -102,5 +101,3 @@ export class WorkflowStateService {
     this._collectionRunning.set(false);
   }
 }
-
-export type Placement = TrainingFormat;

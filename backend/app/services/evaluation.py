@@ -604,17 +604,6 @@ def evaluation_du_collaborateur(
     return item
 
 
-def evaluations_du_collaborateur(session: Session, employee_id: str) -> list[Evaluation]:
-    """Épreuves du collaborateur connecté."""
-    return list(
-        session.scalars(
-            select(Evaluation)
-            .where(Evaluation.employee_id == employee_id)
-            .order_by(Evaluation.created_at.desc())
-        ).all()
-    )
-
-
 def record_de_evaluation(session: Session, evaluation_id: uuid.UUID) -> EvaluationRecord | None:
     """Correction enregistrée pour une épreuve."""
     return session.scalar(

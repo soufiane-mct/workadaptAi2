@@ -426,41 +426,6 @@ def demander_formation(
     return request
 
 
-def regenerer(
-    session: Session,
-    *,
-    employee_id: str,
-    request_id: uuid.UUID,
-    format: TrainingFormat,
-    note: str | None = None,
-) -> TrainingRequest:
-    """Nouvelle tentative après un rejet : nouveau parcours, même écart."""
-    ancienne = demande_du_collaborateur(session, request_id, employee_id)
-    if ancienne.status not in (TrainingRequestStatus.REJECTED, TrainingRequestStatus.CANCELLED):
-        raise InvalidTransition()
-
-    nouvelle = demander_formation(
-        session,
-        employee_id=employee_id,
-        gap_id=ancienne.gap_id,
-        format=format,
-        justification=note or ancienne.justification,
-    )
-    ancienne.status = TrainingRequestStatus.CANCELLED
-    ancienne.decided_at = _now()
-    ancienne.supervisor_note = note or "Nouvelle demande submitted après rejet."
-    audit.journaliser(
-        session,
-        actor=employee_id,
-        action="Nouvelle tentative de parcours",
-        target=str(nouvelle.id),
-        detail=f"Reprise de la demande {request_id} après rejet.",
-        employee_id=employee_id,
-    )
-    session.commit()
-    return nouvelle
-
-
 # --- Décision du superviseur ------------------------------------------------
 
 

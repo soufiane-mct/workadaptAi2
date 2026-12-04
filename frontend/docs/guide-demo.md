@@ -325,5 +325,5 @@ réinitialisation destructive.
 | Persistance | État restauré après rechargement |
 | Impression | Dialogue natif du navigateur déclenché |
 | Mobile | Tiroir accessible, inertie, Échap et piège de focus |
-| Qualité | `npm run verify` passe : lint, 203 tests, build et 20 contrôles e2e |
+| Qualité | `npm run verify` passe : lint, 223 tests, build et 20 contrôles e2e |
 | Packaging | L'image nginx sert le build et replie les routes vers `index.html` |

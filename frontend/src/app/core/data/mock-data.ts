@@ -11,7 +11,6 @@ import {
   EvidenceRef,
   Kpi,
   OnboardingProfile,
-  PastTraining,
   ReportExport,
   SkillEstimate,
   SkillGap,
@@ -135,8 +134,6 @@ export const INITIAL_PROFILE: OnboardingProfile = {
   ],
   updatedAt: day(-12),
 };
-
-export const PAST_TRAININGS: PastTraining[] = INITIAL_PROFILE.pastTrainings;
 
 /* ------------------------------------------------------------------ *
  * Compétences et preuves

@@ -20,16 +20,13 @@ from fastapi import Request, Response
 FENETRE = 200
 
 _latences: deque[float] = deque(maxlen=FENETRE)
-_requetes = 0
 _verrou = Lock()
 
 
 def enregistrer(duree: float) -> None:
     """Conserve la durée d'une requête, exprimée en secondes."""
-    global _requetes
     with _verrou:
         _latences.append(duree)
-        _requetes += 1
 
 
 def latence_moyenne() -> float:
@@ -38,20 +35,6 @@ def latence_moyenne() -> float:
         if not _latences:
             return 0.0
         return sum(_latences) / len(_latences)
-
-
-def nombre_requetes() -> int:
-    """Nombre de requêtes observées depuis le démarrage du processus."""
-    with _verrou:
-        return _requetes
-
-
-def reinitialiser() -> None:
-    """Vide l'observation : réservé aux tests."""
-    global _requetes
-    with _verrou:
-        _latences.clear()
-        _requetes = 0
 
 
 async def middleware_latence(

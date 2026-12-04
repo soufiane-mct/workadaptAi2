@@ -94,6 +94,7 @@ utilisé.
 | `GET /api/v1/admin/comptes/en-attente` | `ADMIN` | File des comptes dont le rôle demandé attend une décision, et son effectif |
 | `POST /api/v1/admin/comptes/{id}/valider-role` | `ADMIN` | Valide le rôle du compte et journalise la décision |
 | `POST /api/v1/admin/comptes/{id}/refuser-role` | `ADMIN` | Refuse le rôle du compte, conserve le motif et journalise la décision |
+| `PUT /api/v1/admin/comptes/{id}/encadrant` | `ADMIN` | Affecte ou retire l'encadrant direct d'un collaborateur (voir « Encadrement direct ») |
 
 Règles appliquées côté serveur :
 
@@ -854,13 +855,13 @@ Deux recettes sont versionnées dans le dépôt et rejouées à chaque push par
 
 ```powershell
 cd backend
-python scripts/recette_api.py        # 51 contrôles d'API
+python scripts/recette_api.py        # 63 contrôles d'API
 python scripts/recette_collector.py  # 20 contrôles du collecteur vers l'API
 ```
 
 Les scripts n'utilisent que la bibliothèque standard : aucune dépendance
 supplémentaire n'est nécessaire. `recette_api.py` exerce l'API telle que
-l'interface la consomme — **51 contrôles** :
+l'interface la consomme — **63 contrôles** :
 
 | Famille | Contrôles |
 | --- | --- |
@@ -868,6 +869,8 @@ l'interface la consomme — **51 contrôles** :
 | Espace collaborateur | profil, compétences, écarts, historique, consentements, fil de collecte |
 | Cloisonnement | journal d'audit et agrégats RH refusés au collaborateur comme aux ressources humaines |
 | Formation | demande, curriculum complet et seuil 75, approbation par le superviseur, dépôt des preuves, fin des unités, temps crédité, preuve de fin, clôture |
+| Encadrement direct | affectation réservée à l'administrateur, refus d'un encadrant invalide, encadrant du jeu de démonstration restauré en fin de recette |
+| Non-fuite entre encadrants | file de validation, décision et lecture d'une demande refusées à l'encadrant d'une équipe voisine, notifications de l'équipe voisine invisibles |
 | Évaluation | aucune épreuve avant le choix de méthode, ouverture après la formation, passation, brouillon conservé |
 | Pilotage | 13 KPI calculés avec définition et valeur, besoins agrégés sans identité |
 | Approbation | compte inscrit en attente sans accès métier, profil et rôle demandés lisibles, file d'attente comptée par le serveur, validation par l'administrateur, refus motivé avec motif présenté à la connexion |
@@ -899,6 +902,7 @@ Configuration par variables d'environnement :
 | --- | --- |
 | `WORKADAPT_API_URL` | `http://127.0.0.1:8010/api/v1` |
 | `WORKADAPT_DEMO_EMAIL` | `soufiane.mechta@workadapt.demo` |
+| `WORKADAPT_MANAGER_EMAIL` | `ahmed.elfellah@workadapt.demo` |
 | `WORKADAPT_RH_EMAIL` | `kawtar.souiyah@workadapt.demo` |
 | `WORKADAPT_ADMIN_EMAIL` | `yassine.berrada@workadapt.demo` |
 | `WORKADAPT_SEED_PASSWORD` | `Demo2026!` |
@@ -915,6 +919,30 @@ python scripts/recette_api.py        # recette d'intégration contre une API dé
 python scripts/recette_collector.py  # recette du collecteur contre une API démarrée
 python -m app.db.admin --email admin@exemple.fr --password "MotDePasse2026!"
 ```
+
+## Migrations
+
+La chaîne est linéaire : une seule tête, aucun embranchement.
+
+| Révision | `down_revision` | Effet |
+| --- | --- | --- |
+| `a7207b9b7b7e` | — | Schéma initial : 26 tables, contraintes et colonnes calculées |
+| `5d656a672c43` | `a7207b9b7b7e` | Origine du rôle (`role_source`) et validation administrative |
+| `b4c1d2e3f405` | `5d656a672c43` | Index unique partiel : une seule demande de formation active par écart |
+| `b5a2c3d4e506` | `b4c1d2e3f405` | Suivi d'évaluation, certificats et remédiations |
+| `c6d7e8f90112` | `b5a2c3d4e506` | Motif de refus de rôle (`users.role_rejection_reason`) |
+| `b7d3e1f9a204` | `c6d7e8f90112` | Base d'écart (`VERIFIED` / `EXPOSITION`), source `EXPOSITION`, notification `SKILL_EXPOSED` — additive, données intactes |
+| `d9a4c6e8f012` | `b7d3e1f9a204` | Encadrant direct (`users.manager_id`) — additive, données intactes |
+
+```powershell
+alembic upgrade head    # applique la chaîne
+alembic current         # révision appliquée
+alembic check           # doit rester « No new upgrade operations detected »
+```
+
+Les deux dernières révisions sont **additives** : elles étendent des
+contraintes CHECK et ajoutent des colonnes ou des index, sans réécrire ni
+supprimer aucune ligne existante.
 
 ## Schéma (26 tables)
 

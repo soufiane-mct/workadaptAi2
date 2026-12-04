@@ -41,7 +41,6 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models import (
     Evidence,
-    Notification,
     Skill,
     SkillEstimate,
     SkillGap,
@@ -566,15 +565,3 @@ def retablir_expositions(session: Session, employee_id: str) -> int:
         ecart.status = GapLifecycle.NOUVEAU
         retablis += 1
     return retablis
-
-
-def notifications_exposition(session: Session, employee_id: str) -> list[Notification]:
-    """Notifications d'exposition d'un collaborateur."""
-    return list(
-        session.scalars(
-            select(Notification).where(
-                Notification.employee_id == employee_id,
-                Notification.type == AppNotificationType.SKILL_EXPOSED,
-            )
-        ).all()
-    )

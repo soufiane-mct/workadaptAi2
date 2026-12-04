@@ -23,25 +23,3 @@ export function formatsForSkill(code: string): TrainingFormat[] {
   }
   return ['MULTIMEDIA', 'INTERACTIVE', 'PRACTICAL', 'PROJECT', 'SIMULATION', 'AI_TUTORED', 'COLLABORATIVE'];
 }
-
-/** Justification lisible d’une recommandation de format. */
-export function formatRationale(format: TrainingFormat, skillLabel: string): string {
-  switch (format) {
-    case 'MULTIMEDIA':
-      return `Installer une vision d’ensemble de ${skillLabel} avant de pratiquer.`;
-    case 'INTERACTIVE':
-      return `Ancrer durablement les notions de ${skillLabel} par répétition espacée.`;
-    case 'PRACTICAL':
-      return `Transformer la connaissance de ${skillLabel} en gestes fiables.`;
-    case 'PROJECT':
-      return `Mobiliser ${skillLabel} dans un livrable proche de votre poste.`;
-    case 'SIMULATION':
-      return `Apprendre à décider sur ${skillLabel} en situation dégradée.`;
-    case 'AI_TUTORED':
-      return `Débloquer les points incompris de ${skillLabel} par le dialogue.`;
-    case 'COLLABORATIVE':
-      return `Développer ${skillLabel} au contact des autres et par la revue.`;
-    default:
-      return `Développer ${skillLabel}.`;
-  }
-}

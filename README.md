@@ -36,7 +36,7 @@ build et recette e2e sur chaque modification de `frontend/`.
 
 Une seconde CI (`.github/workflows/integration-ci.yml`) vérifie le **mode
 serveur** contre une API réelle, sur une base PostgreSQL neuve : migrations,
-jeu de démonstration, API démarrée, recette d'API (51 contrôles), recette du
+jeu de démonstration, API démarrée, recette d'API (63 contrôles), recette du
 collecteur vers l'API (20 contrôles), build serveur et recette navigateur
 (33 contrôles).
 
@@ -79,7 +79,7 @@ Le mode serveur se vérifie par deux recettes versionnées :
 
 ```powershell
 cd backend
-python scripts/recette_api.py        # 51 contrôles d'API
+python scripts/recette_api.py        # 63 contrôles d'API
 python scripts/recette_collector.py  # 20 contrôles du collecteur vers l'API
 
 cd ..\frontend
@@ -178,6 +178,15 @@ les 13 KPI calculés (B6) ; le raccordement des écrans au serveur
 raccordement — recettes versionnées et CI d'intégration — l'incrément B8, et
 l'approbation administrative des inscriptions l'incrément B9.
 
+Les incréments de la phase critique s'appuient sur cette base :
+
+| Incrément | Contenu |
+| --- | --- |
+| C1 | Collecteur permanent raccordé à l'API réelle : CLI de provisionnement de poste, jeton de synchronisation opaque, déduplication des relevés |
+| C2 | Événements du collecteur branchés sur l'analyse des compétences : exposition, déclaration et vérification distinguées ; purge volontaire auditée |
+| C3 | Derniers maillons du parcours branchés, et état des fonctions « IA » documenté sans complaisance |
+| C4 | Encadrant direct (`users.manager_id`) et cloisonnement des espaces d'encadrement par équipe |
+
 ### Approbation administrative des inscriptions (B9)
 
 Une inscription ouvre une session, mais le rôle demandé reste **en attente** :
@@ -259,8 +268,6 @@ Tout est dans `config.json` :
 - `hash_paths` : hache le nom de fichier (SHA-256 tronqué) ; sinon nom brut
 - `rotate_daily` : un fichier JSONL par jour (`workadapt_events_v3-YYYY-MM-DD`)
 - `retention_days` : purge auto des lignes SQLite et des fichiers anciens
-
-Aucune frappe, aucun texte, aucune capture d'écran, aucun presse-papiers.
 
 Aucune frappe, aucun texte, aucune capture d'écran, aucun presse-papiers.
 
@@ -417,10 +424,42 @@ Les données et logs sont écrits dans `data/` à côté de l'exécutable.
 
 ## Tests
 
+Le dépôt embarque trois suites indépendantes.
+
 ```powershell
+# Backend (API, schéma, analyse, formation, évaluation, encadrement)
+cd backend
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m ruff format --check .
+.\.venv\Scripts\python.exe -m mypy app
+.\.venv\Scripts\python.exe -m alembic check
+
+# Frontend (interface Angular)
+cd frontend
+npm run test:ci
+npm run lint
+npm run build
+npm run build:server
+
+# Collecteur (hors produit, racine du dépôt)
 python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
+
+Deux **recettes d'intégration** exercent l'API réelle, après
+`python -m app.db.seed --force` et le démarrage de l'API sur le port 8010 :
+
+```powershell
+cd backend
+python scripts/recette_api.py        # 63 contrôles d'API
+python scripts/recette_collector.py  # 20 contrôles du collecteur vers l'API
+```
+
+Les deux scripts n'utilisent que la bibliothèque standard. Ils annotent
+chaque échec par `::error::`, lisible par l'API publique du dépôt : un
+échec d'intégration continue reste donc explicite sans droit
+d'administration sur les journaux du job.
 
 ## Structure
 
@@ -446,7 +485,61 @@ tests/                       suite pytest
 data/                        sorties (ignorées par Git)
 ```
 
-## Confidentialité & conformité
+## Confidentialité, sécurité et conformité
 
-Conçu pour ne pas capturer le contenu. À déployer avec information et
-consentement de l'employé (RGPD) ; la rétention est configurable et appliquée.
+Le produit est conçu pour ne pas capturer le contenu : aucune frappe, aucun
+texte, aucune capture d'écran, aucun presse-papiers. Seuls le nom de
+l'application, l'outil déduit, la durée et le contexte de travail sont
+enregistrés. Le backend n'appelle **aucun modèle de langue** et ne fait
+**aucun appel réseau sortant** : les données des collaborateurs ne quittent
+jamais le serveur de la plateforme.
+
+### Consentement
+
+Deux consentements sont distincts, tous deux explicites et révocables :
+
+| Consentement | Effet du retrait |
+| --- | --- |
+| **Collecte permanente** | Arrêt immédiat : plus aucun événement accepté, jetons de poste révoqués, écarts d'exposition suspendus, parcours en cours suspendu. **Rien n'est effacé.** |
+| **Partage avec l'encadrant** | Les projections nominatives (suivi, résultats, certificats, notifications de l'équipe) cessent d'être visibles. L'encadrant peut encore statuer sur une demande déjà transmise. |
+
+### Suppression des données
+
+- **Volontaire et auditée** : `DELETE /api/v1/profil/collecte` efface les
+  données brutes de collecte du collaborateur et rend un compte rendu. Sont
+  **conservés** : consentements et leur historique, journal d'audit, niveaux
+  vérifiés, historique de formation et d'évaluation, certificats, remédiations,
+  et les lignes de poste dont le jeton est révoqué. L'opération est journalisée.
+- **Locale** : la copie brute d'activité reste sur le poste ; elle s'efface
+  avec les commandes de « Nettoyage local du poste » ci-dessus, après révocation
+  du poste côté serveur.
+- **Rétention** : `privacy.retention_days` (30 jours par défaut) purge
+  localement les lignes SQLite et les fichiers anciens.
+
+### Sécurité
+
+- Mots de passe **hachés** (Argon2), jamais stockés ni journalisés.
+- Jetons d'accès et de rafraîchissement : le rafraîchissement est **révoqué**
+  à la déconnexion et à chaque rotation ; le retrait du consentement révoque
+  les jetons de poste.
+- Le serveur est l'**autorité** : rôle, scores, seuils, certificats,
+  consentements et périmètres sont calculés côté serveur. Le navigateur ne
+  décide rien et ne reçoit aucun secret.
+- **Cloisonnement** : un collaborateur ne voit que ses données ; un encadrant
+  ne voit que son équipe (rattachement administratif explicite) ; les vues RH
+  sont agrégées et non nominatives ; le journal d'audit nominatif est réservé
+  à l'administrateur.
+- Aucune donnée personnelle, aucun jeton et aucun mot de passe ne figure dans
+  les journaux applicatifs.
+- CORS : seule l'origine `http://localhost:4200` est acceptée.
+
+### Limites assumées
+
+- L'interface de démonstration reste la référence par défaut : elle est
+  autonome, locale au navigateur, et ses données sont fictives.
+- Le backend ne comprend pas de modèle de langage : les analyses sont
+  déterministes, et `backend/README.md` distingue explicitement ce qui est
+  branché, simulé ou non branché.
+- Les certificats sont des documents **internes**, sans valeur réglementaire.
+- La mise en production suppose l'information des employés, le recueil des
+  consentements et une configuration de rétention adaptée (RGPD).

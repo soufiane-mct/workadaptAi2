@@ -234,6 +234,12 @@ l'impression du navigateur ; aucun PDF natif n'est fabriqué.
   leurs notifications.
 - L'équipe du superviseur est dérivée du flux de travail réel. Chaque collaborateur
   n'y apparaît que si le partage avec le superviseur est consenti.
+- Un collaborateur a **au plus un encadrant direct**, décidé par
+  l'administrateur (`manager_id`) : un superviseur ne voit que les
+  collaborateurs qui lui sont rattachés, jamais ceux d'un autre superviseur.
+  Un collaborateur sans encadrant affecté n'apparaît chez aucun superviseur.
+  Le rôle canonique reste `MANAGER` : il n'existe aucun rôle `SUPERVISOR`, le
+  libellé « Superviseur » est un libellé d'affichage.
 - Les vues RH sont agrégées et non nominatives : aucun nom, e-mail, niveau
   individuel, écart individuel ou résultat individuel n'y est exposé.
 - Le journal d'audit et l'annuaire nominatif sont réservés à
@@ -577,7 +583,7 @@ le **mode serveur** contre une API réelle, sur une base PostgreSQL neuve.
 
 1. PostgreSQL 16 (service éphémère), migrations et jeu de démonstration ;
 2. démarrage de l'API sur le port 8010, attente de sa santé ;
-3. `python scripts/recette_api.py` — 51 contrôles d'API ;
+3. `python scripts/recette_api.py` — 63 contrôles d'API ;
 4. `npm run build:server` ;
 5. installation de Chrome puis `npm run e2e:server` — 33 contrôles navigateur ;
 6. journal de l'API publié en cas d'échec.
@@ -629,8 +635,11 @@ les données, les scores, les certificats et les agrégats sont calculés.
   requis pour développer) ; le `Dockerfile` et `nginx.conf` sont versionnés
   pour le déploiement.
 
-Le collecteur Python, les tests du collecteur, ses données et son archive ne
-font pas partie de ce frontend et ne doivent pas être modifiés pour ce projet.
+Le collecteur Python, ses tests et ses données ne font pas partie de ce
+frontend. Il a été **raccordé à l'API sans être modifié** : le poste émetteur
+s'enregistre auprès du backend, qui lui délivre un jeton de synchronisation, et
+le collecteur envoie ensuite ses relevés à `POST /api/v1/collecte/evenements`.
+La configuration locale du collecteur n'est pas versionnée.
 
 ---
 

@@ -114,7 +114,23 @@ Il ne peut pas :
 - valider une demande pour lui-même ;
 - modifier les preuves ou résultats d'un collaborateur ;
 - consulter les vues nominatives RH ;
-- administrer les comptes, l'audit ou la plateforme.
+- administrer les comptes, l'audit ou la plateforme ;
+- voir un collaborateur qui n'est **pas** rattaché à lui.
+
+### Encadrant direct
+
+Un collaborateur a **au plus un encadrant direct**. Ce rattachement n'est jamais
+déduit : c'est une décision administrative, prise par l'administrateur.
+
+| Situation | Effet |
+| --- | --- |
+| Collaborateur rattaché à un encadrant | Il n'apparaît que dans l'espace de cet encadrant |
+| Collaborateur sans encadrant | Il n'apparaît dans aucune équipe d'encadrement |
+| Affectation retirée | L'espace d'encadrement du collaborateur se referme immédiatement |
+| Encadrant sans équipe | Son équipe est vide : jamais l'organisation entière |
+
+Le rôle canonique de l'encadrement est `MANAGER` : il n'existe aucun rôle
+`SUPERVISOR`, « Superviseur » est un libellé d'affichage.
 
 ### Ressources humaines
 
@@ -139,6 +155,7 @@ L'administrateur peut :
 - consulter la configuration de démonstration et les agents ;
 - consulter le journal d'audit ;
 - consulter l'annuaire des comptes ;
+- affecter ou retirer l'encadrant direct d'un collaborateur ;
 - rétablir le jeu global de données.
 
 Il ne peut pas :
