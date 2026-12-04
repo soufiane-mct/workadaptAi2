@@ -63,6 +63,15 @@ class UnknownAccount(Exception):
     """Le compte visé n'existe pas ou n'est plus actif."""
 
 
+class AccountAlreadyDecided(Exception):
+    """Le rôle du compte a déjà été décidé : il ne figure plus dans la file.
+
+    Le message est en français : il est présenté à l'administrateur, qui doit
+    comprendre *pourquoi* la décision est sans effet, au lieu de lire un
+    « compte introuvable » trompeur.
+    """
+
+
 def next_employee_id(session: Session) -> str:
     """Attribue le prochain identifiant métier aux collaborateurs."""
     numbers: list[int] = []
@@ -242,11 +251,22 @@ def _approver_can_decide(approver: User, target: User) -> None:
 
 
 def validate_role(session: Session, user_id: uuid.UUID, approver: User) -> User:
-    """Un administrateur valide le rôle d'un compte : le serveur tranche."""
+    """Un administrateur valide le rôle d'un compte : le serveur tranche.
+
+    Seuls les comptes **actifs** peuvent être validés : un rôle déjà refusé
+    n'est pas rejouable, et l'administrateur en est informé explicitement
+    plutôt que de lire un « compte introuvable » trompeur.
+    """
     user = session.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None:
         raise UnknownAccount()
+    # L'autorisation passe avant l'état : un compte ne peut jamais décider de
+    # son propre rôle, même si sa propre demande est déjà tranchée.
     _approver_can_decide(approver, user)
+    if not user.is_active:
+        raise AccountAlreadyDecided(
+            "Le rôle demandé a été refusé : ce compte ne peut plus être validé."
+        )
     now = datetime.now(UTC)
     user.role_source = RoleSource.ADMIN
     user.role_validated_at = now
@@ -271,11 +291,16 @@ def refuse_role(session: Session, user_id: uuid.UUID, reason: str, approver: Use
 
     Le motif est conservé : il est présenté à la personne concernée au moment
     de sa connexion, et retiré si le rôle est validé plus tard.
+
+    Un rôle déjà refusé n'est pas rejouable : le motif présenté reste le
+    premier motif, et le compte ne peut pas être refusé deux fois.
     """
     user = session.get(User, user_id)
     if user is None:
         raise UnknownAccount()
     _approver_can_decide(approver, user)
+    if not user.is_active:
+        raise AccountAlreadyDecided("Le rôle demandé a déjà été refusé.")
     now = datetime.now(UTC)
     user.is_active = False
     user.role_rejection_reason = reason

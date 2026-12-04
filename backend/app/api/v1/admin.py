@@ -17,6 +17,7 @@ from app.models.enums import Role
 from app.schemas.auth import ManagerAssignmentIn, PendingAccountsOut, RefuseRoleIn, UserOut
 from app.services import equipe as equipe_service
 from app.services.accounts import (
+    AccountAlreadyDecided,
     ApprovalNotAllowed,
     UnknownAccount,
     pending_accounts,
@@ -73,6 +74,13 @@ def valider_role(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Compte introuvable.",
         ) from error
+    except AccountAlreadyDecided as error:
+        # Le compte existe et la demande a déjà été tranchée : le dire
+        # clairement évite de faire croire à un compte disparu.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
     except ApprovalNotAllowed as error:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -95,6 +103,11 @@ def refuser_role(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Compte introuvable.",
+        ) from error
+    except AccountAlreadyDecided as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
         ) from error
     except ApprovalNotAllowed as error:
         raise HTTPException(

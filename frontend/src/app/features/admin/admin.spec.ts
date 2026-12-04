@@ -96,6 +96,119 @@ describe('Espace administrateur : approbation des inscriptions', () => {
 });
 
 /**
+ * Le panneau d'approbation est le point d'entrée de la décision.
+ *
+ * Les actions doivent être là où l'administrateur regarde : le bandeau des
+ * inscriptions en attente. Un compte refusé ne doit jamais ressembler à un
+ * compte en attente, et ne doit plus proposer de décision.
+ */
+describe('Espace administrateur : panneau d’approbation', () => {
+  let auth: AuthService;
+  let fixture: ComponentFixture<AdminPage>;
+  let component: AdminPage;
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    auth = TestBed.inject(AuthService);
+
+    fixture = TestBed.createComponent(AdminPage);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+  });
+
+  afterEach(() => localStorage.clear());
+
+  function inscrire(email: string): void {
+    auth.register({
+      firstName: 'Nora',
+      lastName: 'Martin',
+      email,
+      jobTitle: 'Analyste',
+      department: 'Opérations',
+      role: 'EMPLOYEE',
+    });
+    fixture.detectChanges();
+  }
+
+  it('présente les détails de chaque inscription en attente', () => {
+    inscrire('nora.martin@exemple.test');
+
+    const element = fixture.nativeElement as HTMLElement;
+    const texte = element.textContent ?? '';
+
+    expect(texte).toContain('inscription(s) attendent une validation');
+    expect(texte).toContain('nora.martin@exemple.test');
+    expect(texte).toContain('Analyste');
+    expect(texte).toContain('Opérations');
+    expect(texte).toContain('Rôle demandé');
+    expect(texte).toContain('Statut');
+  });
+
+  it('propose les actions de décision dans le panneau', () => {
+    inscrire('nora.martin@exemple.test');
+
+    const element = fixture.nativeElement as HTMLElement;
+    const boutons = Array.from(element.querySelectorAll('button')).map(
+      (bouton) => bouton.textContent?.trim(),
+    );
+
+    expect(boutons).toContain('Valider');
+    expect(boutons).toContain('Refuser');
+  });
+
+  it('valide un compte depuis le panneau et met la file à jour', async () => {
+    inscrire('nora.martin@exemple.test');
+    const compte = component.pending().accounts[0];
+
+    await component.validate(compte);
+    fixture.detectChanges();
+
+    expect(component.pending().total).toBe(0);
+    expect(component.message()).toContain('est validé');
+    expect(auth.registeredAccounts()[0].roleValidated).toBe(true);
+  });
+
+  it('affiche un compte refusé comme refusé, avec son motif', () => {
+    inscrire('nora.martin@exemple.test');
+    const compte = component.pending().accounts[0];
+    component.openRefusal(compte);
+    component.refusalReason.set('Le service demandé n’existe pas dans cette équipe.');
+    fixture.detectChanges();
+
+    return component.refuse(compte).then(() => {
+      fixture.detectChanges();
+      const refuse = component
+        .accounts()
+        .find((account) => account.email === 'nora.martin@exemple.test')!;
+      const element = fixture.nativeElement as HTMLElement;
+      expect(element.textContent).toContain('Refusé');
+      expect(element.textContent).toContain('Le service demandé n’existe pas dans cette équipe.');
+      expect(component.statusOf(refuse)).toBe('REFUSED');
+    });
+  });
+
+  it('ne propose plus de décision sur un compte refusé', () => {
+    inscrire('nora.martin@exemple.test');
+    const compte = component.pending().accounts[0];
+    component.openRefusal(compte);
+    component.refusalReason.set('Le service demandé n’existe pas dans cette équipe.');
+
+    return component.refuse(compte).then(() => {
+      fixture.detectChanges();
+      // Le compte refusé est hors de la file : le panneau ne peut plus le
+      // valider, et l'annuaire affiche son statut « Refusé ».
+      expect(component.pending().total).toBe(0);
+      const refuse = component
+        .accounts()
+        .find((account) => account.email === 'nora.martin@exemple.test')!;
+      expect(component.statusOf(refuse)).toBe('REFUSED');
+      expect(component.statusLabel('REFUSED')).toBe('Refusé');
+    });
+  });
+});
+
+/**
  * Affectation de l'encadrant direct.
  *
  * Un collaborateur a au plus un encadrant direct, et ce rattachement est une

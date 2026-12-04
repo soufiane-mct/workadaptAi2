@@ -93,10 +93,13 @@ export class AuthService {
    * File des comptes en attente de validation.
    *
    * En mode serveur, l'effectif est celui du serveur ; en démonstration, il
-   * est établi sur les comptes de ce navigateur.
+   * est établi sur les comptes de ce navigateur. Un compte **refusé** quitte
+   * la file : sa décision est prise, il ne peut plus être validé.
    */
   readonly pendingAccounts = computed<PendingAccounts>(() => {
-    const accounts = this.accounts().filter((account) => account.roleValidated === false);
+    const accounts = this.accounts().filter(
+      (account) => account.roleValidated === false && !account.roleRejectionReason,
+    );
     return { total: accounts.length, accounts };
   });
 

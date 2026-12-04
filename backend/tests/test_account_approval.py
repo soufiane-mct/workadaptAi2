@@ -349,6 +349,131 @@ def test_le_refus_requiert_le_droit_administratif(session) -> None:
     assert reponse.status_code == 403
 
 
+# --- Statut de décision exposé par l'API ------------------------------------
+
+
+def test_le_compte_refuse_est_expose_comme_refuse_avec_son_motif(session) -> None:
+    """Un compte refusé ne doit jamais ressembler à un compte en attente."""
+    seed(session, MOT_DE_PASSE)
+    creer_compte()
+    cible = session.scalar(select(User).where(User.email == "camille.durand@workadapt.demo"))
+    assert cible is not None
+    motif = "Le service demandé n'existe pas dans cette équipe."
+    client.post(
+        f"/api/v1/admin/comptes/{cible.id}/refuser-role",
+        json={"reason": motif},
+        headers=connexion_administrateur(),
+    )
+
+    reponse = client.get("/api/v1/admin/comptes", headers=connexion_administrateur())
+
+    assert reponse.status_code == 200
+    compte = next(
+        item for item in reponse.json() if item["email"] == "camille.durand@workadapt.demo"
+    )
+    assert compte["is_active"] is False
+    assert compte["role_rejection_reason"] == motif
+    assert compte["role_validated"] is False
+
+
+def test_le_compte_valide_est_expose_comme_actif_sans_motif(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    creer_compte()
+    cible = session.scalar(select(User).where(User.email == "camille.durand@workadapt.demo"))
+    assert cible is not None
+    client.post(
+        f"/api/v1/admin/comptes/{cible.id}/valider-role",
+        headers=connexion_administrateur(),
+    )
+
+    reponse = client.get("/api/v1/admin/comptes", headers=connexion_administrateur())
+
+    assert reponse.status_code == 200
+    compte = next(
+        item for item in reponse.json() if item["email"] == "camille.durand@workadapt.demo"
+    )
+    assert compte["is_active"] is True
+    assert compte["role_rejection_reason"] is None
+    assert compte["role_validated"] is True
+
+
+def test_valider_un_compte_refuse_repond_une_erreur_explicite(session) -> None:
+    """Le message doit dire « refusé », pas « compte introuvable »."""
+    seed(session, MOT_DE_PASSE)
+    creer_compte()
+    cible = session.scalar(select(User).where(User.email == "camille.durand@workadapt.demo"))
+    assert cible is not None
+    client.post(
+        f"/api/v1/admin/comptes/{cible.id}/refuser-role",
+        json={"reason": "Le service demandé n'existe pas dans cette équipe."},
+        headers=connexion_administrateur(),
+    )
+
+    reponse = client.post(
+        f"/api/v1/admin/comptes/{cible.id}/valider-role",
+        headers=connexion_administrateur(),
+    )
+
+    assert reponse.status_code == 409
+    detail = reponse.json()["detail"].lower()
+    assert "refusé" in detail
+    assert "introuvable" not in detail
+
+
+def test_refuser_un_compte_deja_refuse_respond_une_erreur_explicite(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    creer_compte()
+    cible = session.scalar(select(User).where(User.email == "camille.durand@workadapt.demo"))
+    assert cible is not None
+    client.post(
+        f"/api/v1/admin/comptes/{cible.id}/refuser-role",
+        json={"reason": "Le service demandé n'existe pas dans cette équipe."},
+        headers=connexion_administrateur(),
+    )
+
+    reponse = client.post(
+        f"/api/v1/admin/comptes/{cible.id}/refuser-role",
+        json={"reason": "Un second motif, lui aussi explicite."},
+        headers=connexion_administrateur(),
+    )
+
+    assert reponse.status_code == 409
+    assert "déjà été refusé" in reponse.json()["detail"].lower()
+
+
+def test_l_erreur_de_decision_privilegie_l_autorisation(session) -> None:
+    """Un compte ne peut jamais décider de son propre rôle : 403, pas 409."""
+    seed(session, MOT_DE_PASSE)
+    administrateur = session.scalar(select(User).where(User.email == ADMIN_PLATEFORME))
+    assert administrateur is not None
+
+    reponse = client.post(
+        f"/api/v1/admin/comptes/{administrateur.id}/valider-role",
+        headers=connexion_administrateur(),
+    )
+
+    assert reponse.status_code == 403
+    assert "propre" in reponse.json()["detail"].lower()
+
+
+def test_le_compte_refuse_ne_rejoint_pas_la_file_des_comptes_en_attente(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    creer_compte()
+    cible = session.scalar(select(User).where(User.email == "camille.durand@workadapt.demo"))
+    assert cible is not None
+    client.post(
+        f"/api/v1/admin/comptes/{cible.id}/refuser-role",
+        json={"reason": "Le service demandé n'existe pas dans cette équipe."},
+        headers=connexion_administrateur(),
+    )
+
+    reponse = client.get("/api/v1/admin/comptes/en-attente", headers=connexion_administrateur())
+
+    assert reponse.status_code == 200
+    assert reponse.json()["total"] == 0
+    assert reponse.json()["accounts"] == []
+
+
 # --- Provisionnement du premier administrateur ------------------------------
 
 

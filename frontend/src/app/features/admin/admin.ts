@@ -36,23 +36,107 @@ import { apiErrorMessage } from '../../core/api/api.contract';
       </header>
 
       @if (pending().total > 0) {
-        <div class="note note--warning approval">
-          <strong>{{ pending().total }} inscription(s) attendent une validation.</strong>
-          <p>
+        <section class="panel approval" aria-labelledby="approbation-titre">
+          <h2 id="approbation-titre">
+            {{ pending().total }} inscription(s) attendent une validation
+          </h2>
+          <p class="panel__sub">
             Le rôle demandé reste inutilisable tant qu’il n’est pas validé. L’administrateur
             racine de la plateforme valide tous les rôles ; un administrateur validé valide
             les rôles collaborateur, encadrant et RH, mais jamais un compte administrateur.
           </p>
           <ul class="approval__list">
             @for (account of pending().accounts; track account.id) {
-              <li>
-                <strong>{{ account.name }}</strong>
-                <span class="wa-small wa-muted">
-                  {{ account.email }} · {{ roleLabels[account.role] }}
-                </span>
+              <li class="approval__item">
+                <div class="approval__identity">
+                  <span class="account__initials">{{ account.initials }}</span>
+                  <div>
+                    <strong>{{ account.name }}</strong>
+                    <span class="wa-small wa-muted">{{ account.email }}</span>
+                  </div>
+                </div>
+
+                <dl class="approval__details">
+                  <div>
+                    <dt>Rôle demandé</dt>
+                    <dd>
+                      <span class="wa-chip wa-chip--neutral">{{ roleLabels[account.role] }}</span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Département</dt>
+                    <dd>{{ account.department || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Poste</dt>
+                    <dd>{{ account.jobTitle || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Statut</dt>
+                    <dd><span class="wa-chip wa-chip--warning">En attente</span></dd>
+                  </div>
+                </dl>
+
+                <div class="actions">
+                  <button
+                    class="btn btn--small"
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="validate(account)"
+                  >
+                    Valider
+                  </button>
+                  <button
+                    class="btn btn--small btn--danger"
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="openRefusal(account)"
+                  >
+                    Refuser
+                  </button>
+                </div>
+
+                @if (refusalFor() === account.id) {
+                  <div class="approval__refusal">
+                    <label class="wa-field">
+                      <span class="wa-field__label">
+                        Motif du refus (5 caractères minimum) *
+                      </span>
+                      <input
+                        class="wa-input"
+                        type="text"
+                        [value]="refusalReason()"
+                        (input)="refusalReason.set($any($event.target).value)"
+                        placeholder="Ex. Le service demandé n’existe pas dans cette équipe."
+                      />
+                    </label>
+                    <div class="actions">
+                      <button
+                        class="btn btn--small btn--danger"
+                        type="button"
+                        [disabled]="busy()"
+                        (click)="refuse(account)"
+                      >
+                        Confirmer le refus
+                      </button>
+                      <button
+                        class="btn btn--small"
+                        type="button"
+                        [disabled]="busy()"
+                        (click)="cancelRefusal()"
+                      >
+                        Annuler
+                      </button>
+                    </div>
+                  </div>
+                }
               </li>
             }
           </ul>
+        </section>
+      } @else {
+        <div class="note note--ok" role="status">
+          Aucune inscription n’attend de validation : la file administrative est vide.
         </div>
       }
 
@@ -151,151 +235,86 @@ import { apiErrorMessage } from '../../core/api/api.contract';
             <h2>Comptes et rôles</h2>
             <p class="panel__sub">
               L’annuaire administratif ne contient ni niveau de compétence, ni écart, ni
-              résultat d’évaluation. Ces données restent dans leurs domaines respectifs. La
-              colonne « Statut » indique si le rôle demandé a été validé. La colonne
-              « Encadrant direct » porte le rattachement décidé par l’administrateur : un
-              collaborateur a au plus un encadrant, et un encadrant ne voit que son équipe.
+              résultat d’évaluation. Ces données restent dans leurs domaines respectifs. Le
+              statut indique si le rôle demandé a été validé, s’il attend une décision, ou
+              s’il a été refusé — le motif du refus est alors indiqué. Les décisions
+              d’approbation et de refus se prennent dans le panneau d’approbation, ci-dessus.
             </p>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Nom</th>
-                    <th>E-mail</th>
-                    <th>Rôle</th>
-                    <th>Statut</th>
-                    <th>Poste</th>
-                    <th>Département</th>
-                    <th>Encadrant direct</th>
-                    <th>Décision</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (account of accounts(); track account.id) {
-                    <tr>
-                      <td>
-                        <span class="account">
-                          <span class="account__initials">{{ account.initials }}</span>
+
+            @if (accounts().length === 0) {
+              <p class="wa-empty">Aucun compte enregistré pour l’instant.</p>
+            } @else {
+              <ul class="account-list">
+                @for (account of accounts(); track account.id) {
+                  <li class="account-card">
+                    <div class="account-card__head">
+                      <span class="account">
+                        <span class="account__initials">{{ account.initials }}</span>
+                        <span class="account__identity">
                           <strong>{{ account.name }}</strong>
+                          <small class="wa-small wa-muted">{{ account.email }}</small>
                         </span>
-                      </td>
-                      <td class="wa-small">{{ account.email }}</td>
-                      <td>
+                      </span>
+                      <div class="account-card__tags">
                         <span class="wa-chip wa-chip--neutral">{{ roleLabels[account.role] }}</span>
-                      </td>
-                      <td>
-                        @if (account.roleValidated === false) {
-                          <span class="wa-chip wa-chip--warning">En attente</span>
-                        } @else {
-                          <span class="wa-chip wa-chip--success">Validé</span>
-                        }
-                      </td>
-                      <td class="wa-small">{{ account.jobTitle }}</td>
-                      <td class="wa-small">{{ account.department }}</td>
-                      <td>
-                        @if (account.role === 'EMPLOYEE') {
-                          <div class="manager-picker">
-                            <select
-                              class="wa-select"
-                              [value]="managerChoiceFor(account)"
-                              [disabled]="busy()"
-                              (change)="chooseManager(account, $any($event.target).value)"
-                            >
-                              <option value="">— Aucun encadrant —</option>
-                              @for (manager of managers(); track manager.id) {
-                                <option [value]="manager.id">{{ manager.name }}</option>
-                              }
-                            </select>
-                            <div class="actions">
-                              <button
-                                class="btn btn--small"
-                                type="button"
-                                [disabled]="busy()"
-                                (click)="assignManager(account)"
-                              >
-                                Affecter
-                              </button>
-                              @if (account.managerId) {
-                                <button
-                                  class="btn btn--small btn--danger"
-                                  type="button"
-                                  [disabled]="busy()"
-                                  (click)="removeManager(account)"
-                                >
-                                  Retirer
-                                </button>
-                              }
-                            </div>
-                          </div>
-                        } @else {
-                          <span class="wa-small wa-muted">—</span>
-                        }
-                      </td>
-                      <td>
-                        @if (account.roleValidated === false) {
-                          <div class="actions">
-                            <button
-                              class="btn btn--small"
-                              type="button"
-                              [disabled]="busy()"
-                              (click)="validate(account)"
-                            >
-                              Valider
-                            </button>
-                            <button
-                              class="btn btn--small btn--danger"
-                              type="button"
-                              [disabled]="busy()"
-                              (click)="openRefusal(account)"
-                            >
-                              Refuser
-                            </button>
-                          </div>
-                        } @else {
-                          <span class="wa-small wa-muted">—</span>
-                        }
-                      </td>
-                    </tr>
-                    @if (refusalFor() === account.id) {
-                      <tr class="refusal">
-                        <td colspan="8">
-                          <label class="wa-field">
-                            <span class="wa-field__label">
-                              Motif du refus (5 caractères minimum) *
-                            </span>
-                            <input
-                              class="wa-input"
-                              type="text"
-                              [value]="refusalReason()"
-                              (input)="refusalReason.set($any($event.target).value)"
-                              placeholder="Ex. Le service demandé n’existe pas dans cette équipe."
-                            />
-                          </label>
-                          <div class="actions">
-                            <button
-                              class="btn btn--small btn--danger"
-                              type="button"
-                              [disabled]="busy()"
-                              (click)="refuse(account)"
-                            >
-                              Confirmer le refus
-                            </button>
-                            <button
-                              class="btn btn--small"
-                              type="button"
-                              [disabled]="busy()"
-                              (click)="cancelRefusal()"
-                            >
-                              Annuler
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                        <span class="wa-chip" [class]="statusClass(statusOf(account))">
+                          {{ statusLabel(statusOf(account)) }}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div class="account-card__meta">
+                      <span><small>Poste</small>{{ account.jobTitle || '—' }}</span>
+                      <span><small>Département</small>{{ account.department || '—' }}</span>
+                    </div>
+
+                    @if (statusOf(account) === 'REFUSED' && account.roleRejectionReason) {
+                      <p class="account-card__reason">
+                        <span class="material-symbols-outlined">block</span>
+                        Motif du refus : {{ account.roleRejectionReason }}
+                      </p>
                     }
-                  }
-                </tbody>
-              </table>
-            </div>
+
+                    @if (account.role === 'EMPLOYEE') {
+                      <div class="manager-picker">
+                        <small class="wa-small wa-muted">Encadrant direct</small>
+                        <select
+                          class="wa-select"
+                          [value]="managerChoiceFor(account)"
+                          [disabled]="busy()"
+                          (change)="chooseManager(account, $any($event.target).value)"
+                        >
+                          <option value="">— Aucun encadrant —</option>
+                          @for (manager of managers(); track manager.id) {
+                            <option [value]="manager.id">{{ manager.name }}</option>
+                          }
+                        </select>
+                        <div class="actions">
+                          <button
+                            class="btn btn--small"
+                            type="button"
+                            [disabled]="busy()"
+                            (click)="assignManager(account)"
+                          >
+                            Affecter
+                          </button>
+                          @if (account.managerId) {
+                            <button
+                              class="btn btn--small btn--danger"
+                              type="button"
+                              [disabled]="busy()"
+                              (click)="removeManager(account)"
+                            >
+                              Retirer
+                            </button>
+                          }
+                        </div>
+                      </div>
+                    }
+                  </li>
+                }
+              </ul>
+            }
           </section>
         </div>
 
@@ -454,20 +473,131 @@ import { apiErrorMessage } from '../../core/api/api.contract';
         align-items: center;
         gap: 7px;
       }
+      .approval {
+        border-color: var(--wa-warning);
+      }
       .approval__list {
         list-style: none;
-        margin: 8px 0 0;
+        margin: 12px 0 0;
         padding: 0;
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 10px;
       }
-      .approval__list li {
+      .approval__item {
         display: flex;
         flex-direction: column;
+        gap: 10px;
+        padding: 12px;
+        border: 1px solid var(--wa-border);
+        border-radius: 12px;
+        background: var(--wa-surface-2);
       }
-      .approval__list strong {
+      .approval__identity {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .approval__identity > div {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .approval__identity strong {
+        font-size: 13px;
+      }
+      .approval__details {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 8px 14px;
+        margin: 0;
+      }
+      .approval__details dt {
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        font-weight: 700;
+        color: var(--wa-ink-faint);
+      }
+      .approval__details dd {
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: var(--wa-ink);
+        overflow-wrap: anywhere;
+      }
+      .approval__refusal {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px;
+        border-radius: 10px;
+        background: var(--wa-surface);
+        border: 1px dashed var(--wa-border);
+      }
+      .approval__refusal .wa-field {
+        display: block;
+      }
+      .account-list {
+        list-style: none;
+        margin: 12px 0 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .account-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 11px 12px;
+        border: 1px solid var(--wa-border);
+        border-radius: 11px;
+        background: var(--wa-surface-2);
+      }
+      .account-card__head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .account__identity {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .account__identity strong {
         font-size: 12.5px;
+      }
+      .account-card__tags {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .account-card__meta {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+        gap: 8px 14px;
+        font-size: 12px;
+      }
+      .account-card__meta small {
+        display: block;
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        font-weight: 700;
+        color: var(--wa-ink-faint);
+      }
+      .account-card__reason {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+        font-size: 11.5px;
+        color: #a21c12;
+      }
+      .account-card__reason .material-symbols-outlined {
+        font-size: 15px;
       }
       .actions {
         display: flex;
@@ -487,13 +617,6 @@ import { apiErrorMessage } from '../../core/api/api.contract';
       .btn--small {
         padding: 5px 10px;
         font-size: 11.5px;
-      }
-      .refusal td {
-        background: var(--wa-surface-2);
-      }
-      .refusal .wa-field {
-        display: block;
-        margin-bottom: 8px;
       }
       .account__initials {
         width: 24px;
@@ -684,6 +807,47 @@ export class AdminPage {
     this.message.set(
       'Les données de démonstration ont été rétablies. Les comptes et la session restent disponibles.',
     );
+  }
+
+  /**
+   * Statut de validation d'un compte, tel que le serveur l'a décidé.
+   *
+   * Trois états, jamais deux : un rôle en attente de décision, un rôle
+   * validé, un rôle refusé. Un compte refusé est désactivé par le serveur :
+   * l'interface ne lui propose plus de décision et affiche le motif.
+   */
+  statusOf(account: User): 'PENDING' | 'VALIDATED' | 'REFUSED' {
+    if (account.isActive === false || account.roleRejectionReason) {
+      return 'REFUSED';
+    }
+    if (account.roleValidated === false) {
+      return 'PENDING';
+    }
+    return 'VALIDATED';
+  }
+
+  /** Libellé du statut de validation. */
+  statusLabel(status: 'PENDING' | 'VALIDATED' | 'REFUSED'): string {
+    switch (status) {
+      case 'PENDING':
+        return 'En attente';
+      case 'REFUSED':
+        return 'Refusé';
+      default:
+        return 'Validé';
+    }
+  }
+
+  /** Classe du badge de statut. */
+  statusClass(status: 'PENDING' | 'VALIDATED' | 'REFUSED'): string {
+    switch (status) {
+      case 'PENDING':
+        return 'wa-chip wa-chip--warning';
+      case 'REFUSED':
+        return 'wa-chip wa-chip--danger';
+      default:
+        return 'wa-chip wa-chip--success';
+    }
   }
 
   /**

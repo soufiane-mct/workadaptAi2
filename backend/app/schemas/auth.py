@@ -119,6 +119,10 @@ class UserOut(BaseModel):
     role_source: str
     role_validated: bool
     manager_id: UUID | None = None
+    #: Le compte est-il encore actif ? Un rôle refusé désactive le compte.
+    is_active: bool = True
+    #: Motif du refus du rôle : il est présenté à la personne concernée.
+    role_rejection_reason: str | None = None
 
     @classmethod
     def from_user(cls, user: "User") -> "UserOut":
@@ -134,6 +138,8 @@ class UserOut(BaseModel):
             role_source=user.role_source.value,
             role_validated=user.role_validated_at is not None,
             manager_id=user.manager_id,
+            is_active=user.is_active,
+            role_rejection_reason=user.role_rejection_reason,
         )
 
 

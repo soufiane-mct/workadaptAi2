@@ -47,6 +47,8 @@ describe('Conversion des charges utiles serveur', () => {
       role_source: 'SELF_REGISTRATION',
       role_validated: false,
       manager_id: null,
+      is_active: true,
+      role_rejection_reason: null,
     };
 
     const user = toUser(dto);
@@ -79,6 +81,26 @@ describe('Conversion des charges utiles serveur', () => {
     expect(en_attente.roleSource).toBe('SELF');
     expect(valide.roleValidated).toBe(true);
     expect(valide.roleSource).toBe('ADMIN');
+  });
+
+  it('conserve l’état d’activation et le motif du refus', () => {
+    const en_attente = toUser({ ...compteDeBase(), role_validated: false });
+    const refuse = toUser({
+      ...compteDeBase(),
+      role_validated: false,
+      is_active: false,
+      role_rejection_reason: 'Le service demandé n’existe pas dans cette équipe.',
+    });
+    const valide = toUser({ ...compteDeBase(), role_validated: true, role_source: 'ADMIN' });
+
+    expect(en_attente.isActive).toBe(true);
+    expect(en_attente.roleRejectionReason).toBeUndefined();
+    expect(refuse.isActive).toBe(false);
+    expect(refuse.roleRejectionReason).toBe(
+      'Le service demandé n’existe pas dans cette équipe.',
+    );
+    expect(valide.isActive).toBe(true);
+    expect(valide.roleRejectionReason).toBeUndefined();
   });
 
   it('retombe sur la plateforme si le serveur en envoie une origine inconnue', () => {
@@ -418,6 +440,8 @@ function compteDeBase(): ServerUser {
     role_source: 'SELF_REGISTRATION',
     role_validated: false,
     manager_id: null,
+    is_active: true,
+    role_rejection_reason: null,
   };
 }
 

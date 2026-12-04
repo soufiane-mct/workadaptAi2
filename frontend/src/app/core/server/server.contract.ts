@@ -34,6 +34,10 @@ export interface ServerUser {
   role_validated: boolean;
   /** Encadrant direct : au plus un, décidé par l'administrateur. */
   manager_id: string | null;
+  /** Le compte est-il encore actif ? Un rôle refusé le désactive. */
+  is_active: boolean;
+  /** Motif du refus du rôle : absent si le rôle a été validé. */
+  role_rejection_reason: string | null;
 }
 
 /** File des comptes en attente de validation : l'effectif est calculé par le serveur. */

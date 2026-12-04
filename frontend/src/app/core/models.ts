@@ -62,6 +62,13 @@ export interface User {
   roleValidated?: boolean;
   /** Origine du rôle, décidée par le serveur. */
   roleSource?: RoleSource;
+  /**
+   * Compte actif ?
+   *
+   * Un rôle refusé désactive le compte : l'interface ne propose alors plus
+   * de décision, mais affiche le motif du refus.
+   */
+  isActive?: boolean;
   /** Motif du refus du rôle : il est présenté à la personne à sa connexion. */
   roleRejectionReason?: string;
   /**

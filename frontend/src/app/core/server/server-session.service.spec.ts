@@ -172,5 +172,7 @@ function compteDeBase(): ServerUser {
     role_source: 'SELF_REGISTRATION',
     role_validated: false,
     manager_id: null,
+    is_active: true,
+    role_rejection_reason: null,
   };
 }
