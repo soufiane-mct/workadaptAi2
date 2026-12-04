@@ -186,6 +186,17 @@ export interface ServerDataSource {
   records: number;
 }
 
+/**
+ * Source de collecte à l'échelle de la plateforme.
+ *
+ * Vue technique d'administration : l'état agrégé de l'infrastructure de
+ * collecte, sans l'activité nominative d'un collaborateur.
+ */
+export interface ServerPlatformDataSource extends ServerDataSource {
+  /** Nombre de collaborateurs équipés de cette source. */
+  owners: number;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Formation                                                                   */
 /* -------------------------------------------------------------------------- */
@@ -452,6 +463,9 @@ export abstract class ServerApi {
   /* Administration des comptes */
   /** Annuaire des comptes : réservé à l'administrateur validé. */
   abstract adminAccounts(): Promise<ServerUser[]>;
+
+  /** Sources de collecte de la plateforme : état agrégé, sans activité nominative. */
+  abstract adminCollectionSources(): Promise<ServerPlatformDataSource[]>;
 
   /** Comptes dont le rôle demande encore une décision. */
   abstract pendingAccounts(): Promise<ServerPendingAccounts>;

@@ -29,6 +29,7 @@ describe('État serveur', () => {
     exports: ReturnType<typeof vi.fn>;
     auditEntries: ReturnType<typeof vi.fn>;
     adminAccounts: ReturnType<typeof vi.fn>;
+    adminCollectionSources: ReturnType<typeof vi.fn>;
     pendingAccounts: ReturnType<typeof vi.fn>;
   };
 
@@ -57,6 +58,7 @@ describe('État serveur', () => {
       exports: vi.fn().mockResolvedValue([]),
       auditEntries: vi.fn().mockResolvedValue([]),
       adminAccounts: vi.fn().mockResolvedValue([]),
+      adminCollectionSources: vi.fn().mockResolvedValue([]),
       pendingAccounts: vi.fn().mockResolvedValue({ total: 0, accounts: [] }),
     };
     TestBed.configureTestingModule({
@@ -138,6 +140,64 @@ describe('État serveur', () => {
     expect(api.pendingAccounts).toHaveBeenCalled();
     expect(data().pendingAccounts().total).toBe(1);
     expect(data().accounts()).toHaveLength(1);
+  });
+
+  it('charge les sources de collecte de la plateforme pour l’administrateur', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('ADMIN') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+    api.adminCollectionSources.mockResolvedValue([
+      {
+        code: 'COLLECTOR',
+        label: 'Collecteur poste',
+        description: 'Activité du poste',
+        status: 'CONNECTED',
+        last_sync: '2026-12-04T10:00:00Z',
+        records: 42,
+        owners: 3,
+      },
+    ]);
+
+    await data().load();
+
+    expect(api.adminCollectionSources).toHaveBeenCalled();
+    expect(data().dataSources()).toHaveLength(1);
+    expect(data().dataSources()[0].status).toBe('CONNECTED');
+    expect(data().dataSources()[0].records).toBe(42);
+  });
+
+  it('n’interroge pas les sources de plateforme pour le collaborateur', async () => {
+    await data().load();
+
+    // La vue plateforme est réservée à l'administrateur : le collaborateur
+    // interroge ses propres sources, jamais l'infrastructure entière.
+    expect(api.adminCollectionSources).not.toHaveBeenCalled();
+  });
+
+  it('recharge l’annuaire, la file et les sources à la demande', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('ADMIN') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+    api.adminAccounts.mockResolvedValue([compteDeBase()]);
+    api.pendingAccounts.mockResolvedValue({ total: 1, accounts: [compteDeBase()] });
+    api.adminCollectionSources.mockResolvedValue([]);
+
+    await data().refreshAdmin();
+
+    expect(api.adminAccounts).toHaveBeenCalled();
+    expect(api.pendingAccounts).toHaveBeenCalled();
+    expect(api.adminCollectionSources).toHaveBeenCalled();
+    expect(data().pendingAccounts().total).toBe(1);
   });
 
   it('n’interroge pas la file de validation du superviseur pour l’administrateur', async () => {

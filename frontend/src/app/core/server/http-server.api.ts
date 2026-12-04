@@ -23,6 +23,7 @@ import {
   ServerNotification,
   ServerNotificationSummary,
   ServerPendingAccounts,
+  ServerPlatformDataSource,
   ServerProfile,
   ServerProgram,
   ServerPurgeReport,
@@ -107,6 +108,10 @@ export class HttpServerApi extends ServerApi {
 
   adminAccounts(): Promise<ServerUser[]> {
     return this.get('/admin/comptes');
+  }
+
+  adminCollectionSources(): Promise<ServerPlatformDataSource[]> {
+    return this.get('/admin/sources');
   }
 
   pendingAccounts(): Promise<ServerPendingAccounts> {

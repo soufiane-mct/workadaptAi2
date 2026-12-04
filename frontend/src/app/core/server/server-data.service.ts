@@ -39,6 +39,7 @@ import {
   toKpi,
   toNotification,
   toPendingAccounts,
+  toPlatformDataSource,
   toProfile,
   toProgress,
   toProgram,
@@ -169,6 +170,7 @@ export class ServerDataService {
         // les priver de leur contenu.
         await this.loadAudit();
         await this.loadAccounts();
+        await this.loadPlatformSources();
       }
       if (role === 'RH' || role === 'ADMIN') {
         await this.loadPilotage();
@@ -347,6 +349,17 @@ export class ServerDataService {
   }
 
   /**
+   * Sources de collecte de la plateforme, pour l'espace administrateur.
+   *
+   * L'administrateur surveille l'infrastructure de collecte : l'API renvoie
+   * un état agrégé par source, sans l'activité nominative d'un collaborateur.
+   */
+  async loadPlatformSources(): Promise<void> {
+    const sources = await this.api.adminCollectionSources();
+    this._dataSources.set(sources.map(toPlatformDataSource));
+  }
+
+  /**
    * Annuaire administratif et file des comptes en attente.
    *
    * Les deux viennent du serveur : l'effectif de la file n'est pas recalculé
@@ -359,6 +372,16 @@ export class ServerDataService {
     ]);
     this._accounts.set(comptes.map(toUser));
     this._pendingAccounts.set(toPendingAccounts(en_attente));
+  }
+
+  /**
+   * Recharge l'espace d'administration : comptes, file d'attente et sources.
+   *
+   * C'est le geste « Actualiser » de l'administrateur : l'inscription qui
+   * vient d'arriver devient visible sans recharger le navigateur.
+   */
+  async refreshAdmin(): Promise<void> {
+    await Promise.all([this.loadAccounts(), this.loadPlatformSources()]);
   }
 
   /**

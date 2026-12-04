@@ -24,6 +24,15 @@ import { apiErrorMessage } from '../../core/api/api.contract';
             <span class="wa-chip wa-chip--warning">{{ pending().total }} en attente</span>
           }
           <span class="wa-chip wa-chip--info">{{ kpisOnTarget() }} / {{ kpis().length }} KPI dans la cible</span>
+          <button
+            class="btn"
+            type="button"
+            [disabled]="busy()"
+            (click)="refresh()"
+          >
+            <span class="material-symbols-outlined">refresh</span>
+            {{ busy() ? 'Actualisation…' : 'Actualiser' }}
+          </button>
           <a class="btn" routerLink="/app/agents">
             <span class="material-symbols-outlined">smart_toy</span>
             Agents IA
@@ -807,6 +816,26 @@ export class AdminPage {
     this.message.set(
       'Les données de démonstration ont été rétablies. Les comptes et la session restent disponibles.',
     );
+  }
+
+  /**
+   * Recharge l'espace d'administration.
+   *
+   * L'annuaire, la file d'attente et les sources de collecte sont relus sur
+   * le serveur : une inscription qui vient d'arriver devient visible sans
+   * recharger le navigateur.
+   */
+  async refresh(): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await this.data.refreshAdmin();
+      this.message.set('Administration actualisée : comptes, file d’attente et sources relus.');
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   /**

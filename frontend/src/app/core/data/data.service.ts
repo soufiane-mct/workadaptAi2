@@ -1296,6 +1296,16 @@ export class DataService {
   }
 
   /**
+   * Recharge l'espace d'administration : comptes, file d'attente et sources.
+   *
+   * C'est le geste « Actualiser » : l'inscription qui vient d'arriver
+   * devient visible sans recharger le navigateur.
+   */
+  async refreshAdmin(): Promise<void> {
+    await this.server?.refreshAdmin();
+  }
+
+  /**
    * Valide le rôle demandé d'un compte.
    *
    * En mode serveur, la décision appartient à l'API ; en démonstration, elle

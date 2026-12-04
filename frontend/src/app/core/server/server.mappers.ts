@@ -51,6 +51,7 @@ import {
   ServerKpi,
   ServerNotification,
   ServerPendingAccounts,
+  ServerPlatformDataSource,
   ServerProfile,
   ServerPurgeReport,
   ServerSkill,
@@ -354,6 +355,24 @@ export function toCollectionRun(dto: ServerCollectionRun, employeeId: string): C
 export function toDataSource(dto: ServerDataSource, employeeId: string): DataSource {
   return {
     employeeId,
+    code: oneOf(dto.code, SOURCES, 'COLLECTOR'),
+    label: dto.label,
+    description: dto.description ?? '',
+    status: oneOf(dto.status, ['CONNECTED', 'PARTIAL', 'NOT_CONNECTED'], 'NOT_CONNECTED'),
+    lastSync: dto.last_sync ?? undefined,
+    records: dto.records,
+  };
+}
+
+/**
+ * Source de collecte à l'échelle de la plateforme.
+ *
+ * La vue d'administration décrit l'infrastructure, pas un collaborateur :
+ * `employeeId` vaut « plateforme » et aucun nom n'est exposé.
+ */
+export function toPlatformDataSource(dto: ServerPlatformDataSource): DataSource {
+  return {
+    employeeId: 'plateforme',
     code: oneOf(dto.code, SOURCES, 'COLLECTOR'),
     label: dto.label,
     description: dto.description ?? '',

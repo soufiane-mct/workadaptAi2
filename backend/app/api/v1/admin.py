@@ -12,9 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_role
 from app.core.db import get_db
-from app.models import User
-from app.models.enums import Role
+from app.models import DataSource, User
+from app.models.enums import DataSourceStatus, Role
 from app.schemas.auth import ManagerAssignmentIn, PendingAccountsOut, RefuseRoleIn, UserOut
+from app.schemas.collection import PlatformDataSourceOut
 from app.services import equipe as equipe_service
 from app.services.accounts import (
     AccountAlreadyDecided,
@@ -58,6 +59,59 @@ def comptes_en_attente(
         total=len(en_attente),
         accounts=[user_payload(utilisateur) for utilisateur in en_attente],
     )
+
+
+@router.get("/sources", response_model=list[PlatformDataSourceOut])
+def sources_de_collecte(
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> list[PlatformDataSourceOut]:
+    """Sources de collecte de la plateforme : état agrégé, sans activité nominative.
+
+    L'administrateur surveille l'infrastructure de collecte, pas la vie
+    professionnelle des collaborateurs : la réponse agrège les sources par
+    code, sans nom ni trace d'évènement.
+    """
+    del current_user
+    lignes = session.execute(
+        select(
+            DataSource.code,
+            DataSource.label,
+            DataSource.description,
+            DataSource.status,
+            DataSource.last_sync,
+            DataSource.records,
+            DataSource.employee_id,
+        )
+    ).all()
+
+    agrege: dict[str, PlatformDataSourceOut] = {}
+    for code, label, description, etat, last_sync, records, _ in lignes:
+        source = agrege.get(code.value)
+        if source is None:
+            agrege[code.value] = PlatformDataSourceOut(
+                code=code,
+                label=label,
+                description=description,
+                status=etat.value,
+                last_sync=last_sync,
+                records=records,
+                owners=1,
+            )
+            continue
+        source.owners += 1
+        source.records += records
+        if last_sync is not None and (source.last_sync is None or last_sync > source.last_sync):
+            source.last_sync = last_sync
+        # Une source est connectée quand tous les équipements le sont ;
+        # elle est partielle dès qu'un seul l'est.
+        if etat == DataSourceStatus.CONNECTED:
+            if source.status == DataSourceStatus.NOT_CONNECTED.value:
+                source.status = DataSourceStatus.PARTIAL.value
+        elif source.status == DataSourceStatus.CONNECTED.value:
+            source.status = DataSourceStatus.PARTIAL.value
+
+    return sorted(agrege.values(), key=lambda source: source.label)
 
 
 @router.post("/comptes/{user_id}/valider-role", response_model=UserOut)

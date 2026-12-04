@@ -121,3 +121,21 @@ class DataSourceOut(BaseModel):
     status: str
     last_sync: datetime | None
     records: int
+
+
+class PlatformDataSourceOut(BaseModel):
+    """État agrégé d'une source de collecte à l'échelle de la plateforme.
+
+    La vue d'administration est **technique** : elle décrit l'infrastructure
+    de collecte sans livrer l'activité d'un collaborateur. Aucun nom, aucune
+    trace nominative : seulement l'état, le nombre d'équipements et le volume
+    agrégé.
+    """
+
+    code: CollectionSource
+    label: str
+    description: str | None
+    status: str
+    last_sync: datetime | None
+    records: int
+    owners: int
