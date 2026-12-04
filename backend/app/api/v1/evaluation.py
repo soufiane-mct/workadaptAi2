@@ -30,6 +30,7 @@ from app.schemas.evaluation import (
     FinalizationOut,
     RemediationOut,
 )
+from app.services import equipe as equipe_service
 from app.services import evaluation, training
 
 router = APIRouter(prefix="/evaluations", tags=["evaluation"])
@@ -361,10 +362,22 @@ def lister_certificats(
 ) -> list[CertificateOut]:
     """Certificats du collaborateur connecté.
 
-    Le superviseur et l'administrateur peuvent consulter les certificats de
-    leur équipe : un certificat atteste d'un parcours, pas d'un secret.
+    Un encadrant ne consulte que les certificats de **son équipe** : un
+    certificat atteste d'un parcours, pas d'un secret, mais il ne franchit
+    jamais la frontière d'un autre encadrant. L'administrateur de la
+    plateforme conserve l'autorité globale.
     """
-    if current_user.role in (Role.MANAGER, Role.ADMIN):
+    if current_user.role == Role.MANAGER:
+        equipe = equipe_service.collaborateurs_de(session, current_user)
+        certificats = list(
+            session.scalars(
+                select(Certificate)
+                .where(Certificate.employee_id.in_(equipe))
+                .order_by(Certificate.issued_at.desc())
+            ).all()
+        )
+        return [_certificat(certificate) for certificate in certificats]
+    if current_user.role == Role.ADMIN:
         certificats = list(
             session.scalars(select(Certificate).order_by(Certificate.issued_at.desc())).all()
         )

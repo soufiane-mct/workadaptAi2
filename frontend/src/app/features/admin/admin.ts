@@ -152,7 +152,9 @@ import { apiErrorMessage } from '../../core/api/api.contract';
             <p class="panel__sub">
               L’annuaire administratif ne contient ni niveau de compétence, ni écart, ni
               résultat d’évaluation. Ces données restent dans leurs domaines respectifs. La
-              colonne « Statut » indique si le rôle demandé a été validé.
+              colonne « Statut » indique si le rôle demandé a été validé. La colonne
+              « Encadrant direct » porte le rattachement décidé par l’administrateur : un
+              collaborateur a au plus un encadrant, et un encadrant ne voit que son équipe.
             </p>
             <div class="table-wrap">
               <table>
@@ -164,6 +166,7 @@ import { apiErrorMessage } from '../../core/api/api.contract';
                     <th>Statut</th>
                     <th>Poste</th>
                     <th>Département</th>
+                    <th>Encadrant direct</th>
                     <th>Décision</th>
                   </tr>
                 </thead>
@@ -189,6 +192,45 @@ import { apiErrorMessage } from '../../core/api/api.contract';
                       </td>
                       <td class="wa-small">{{ account.jobTitle }}</td>
                       <td class="wa-small">{{ account.department }}</td>
+                      <td>
+                        @if (account.role === 'EMPLOYEE') {
+                          <div class="manager-picker">
+                            <select
+                              class="wa-select"
+                              [value]="managerChoiceFor(account)"
+                              [disabled]="busy()"
+                              (change)="chooseManager(account, $any($event.target).value)"
+                            >
+                              <option value="">— Aucun encadrant —</option>
+                              @for (manager of managers(); track manager.id) {
+                                <option [value]="manager.id">{{ manager.name }}</option>
+                              }
+                            </select>
+                            <div class="actions">
+                              <button
+                                class="btn btn--small"
+                                type="button"
+                                [disabled]="busy()"
+                                (click)="assignManager(account)"
+                              >
+                                Affecter
+                              </button>
+                              @if (account.managerId) {
+                                <button
+                                  class="btn btn--small btn--danger"
+                                  type="button"
+                                  [disabled]="busy()"
+                                  (click)="removeManager(account)"
+                                >
+                                  Retirer
+                                </button>
+                              }
+                            </div>
+                          </div>
+                        } @else {
+                          <span class="wa-small wa-muted">—</span>
+                        }
+                      </td>
                       <td>
                         @if (account.roleValidated === false) {
                           <div class="actions">
@@ -216,7 +258,7 @@ import { apiErrorMessage } from '../../core/api/api.contract';
                     </tr>
                     @if (refusalFor() === account.id) {
                       <tr class="refusal">
-                        <td colspan="7">
+                        <td colspan="8">
                           <label class="wa-field">
                             <span class="wa-field__label">
                               Motif du refus (5 caractères minimum) *
@@ -432,6 +474,16 @@ import { apiErrorMessage } from '../../core/api/api.contract';
         gap: 6px;
         flex-wrap: wrap;
       }
+      .manager-picker {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 170px;
+      }
+      .manager-picker .wa-select {
+        font-size: 11.5px;
+        padding: 4px 6px;
+      }
       .btn--small {
         padding: 5px 10px;
         font-size: 11.5px;
@@ -581,6 +633,21 @@ export class AdminPage {
   readonly refusalFor = signal<string | null>(null);
   readonly refusalReason = signal('');
 
+  /**
+   * Encadrants proposés pour chaque collaborateur.
+   *
+   * Seuls les comptes `MANAGER` validés peuvent recevoir une équipe : la
+   * règle est celle du serveur, l'interface ne fait que la représenter.
+   */
+  readonly managers = computed(() =>
+    this.accounts().filter(
+      (account) => account.role === 'MANAGER' && account.roleValidated !== false,
+    ),
+  );
+
+  /** Choix en cours de saisie, par compte collaborateur. */
+  private readonly managerChoice = signal<Record<string, string>>({});
+
   readonly connectedSources = computed(
     () => this.sources().filter((source) => source.status === 'CONNECTED').length,
   );
@@ -637,6 +704,60 @@ export class AdminPage {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /**
+   * Encadrant retenu pour un collaborateur.
+   *
+   * Le choix en cours de saisie prime ; sinon c'est l'affectation déjà
+   * décidée qui fait foi.
+   */
+  managerChoiceFor(account: User): string {
+    return this.managerChoice()[account.id] ?? account.managerId ?? '';
+  }
+
+  /** Mémorise l'encadrant choisi pour un collaborateur. */
+  chooseManager(account: User, managerId: string): void {
+    this.error.set('');
+    this.message.set('');
+    this.managerChoice.update((choices) => ({ ...choices, [account.id]: managerId }));
+  }
+
+  /**
+   * Affecte l'encadrant choisi à un collaborateur.
+   *
+   * Le serveur est l'autorité : il refuse une affectation invalide et
+   * l'annuaire affiché est celui qu'il renvoie.
+   */
+  async assignManager(account: User): Promise<void> {
+    const managerId = this.managerChoiceFor(account) || null;
+    this.busy.set(true);
+    this.error.set('');
+    this.message.set('');
+    try {
+      await this.data.assignManager(account.id, managerId);
+      this.managerChoice.update((choices) => {
+        const suivant = { ...choices };
+        delete suivant[account.id];
+        return suivant;
+      });
+      const encadrant = this.managers().find((manager) => manager.id === managerId);
+      this.message.set(
+        encadrant
+          ? `${account.name} est désormais rattaché à ${encadrant.name}.`
+          : `${account.name} n’a plus d’encadrant direct : il n’apparaît dans aucune équipe.`,
+      );
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Retire l'encadrant direct d'un collaborateur. */
+  async removeManager(account: User): Promise<void> {
+    this.managerChoice.set({ ...this.managerChoice(), [account.id]: '' });
+    await this.assignManager(account);
   }
 
   /** Ouvre la saisie du motif de refus. */

@@ -48,6 +48,7 @@ export const DEMO_ACCOUNTS: User[] = [
     department: 'Ingénierie',
     initials: 'SM',
     employeeId: 'emp-0001',
+    managerId: 'usr-0002',
   },
   {
     id: 'usr-0002',
@@ -75,6 +76,15 @@ export const DEMO_ACCOUNTS: User[] = [
     jobTitle: 'Administrateur plateforme',
     department: 'Systèmes d’information',
     initials: 'YB',
+  },
+  {
+    id: 'usr-0005',
+    name: 'Bruno Lacombe',
+    email: 'bruno.lacombe@workadapt.demo',
+    role: 'MANAGER',
+    jobTitle: 'Responsable data',
+    department: 'Data',
+    initials: 'BL',
   },
 ];
 
@@ -670,6 +680,7 @@ export const INITIAL_TEAM: TeamMember[] = [
     averageLevel: 55,
     certifications: 1,
     formationProgress: 0,
+    managerId: 'usr-0002',
     skills: INITIAL_SKILLS.map((skill) => ({
       code: skill.code,
       label: skill.label,
@@ -691,6 +702,7 @@ export const INITIAL_TEAM: TeamMember[] = [
     skillsTracked: 5,
     averageLevel: 68,
     certifications: 2,
+    managerId: 'usr-0002',
     activeFormation: 'SQL analytique — parcours pratique',
     formationProgress: 72,
     lastEvaluation: { method: 'TECHNICAL_CHALLENGE', score: 81, decision: 'REUSSI', at: dateOnly(-4) },
@@ -707,6 +719,7 @@ export const INITIAL_TEAM: TeamMember[] = [
     skillsTracked: 4,
     averageLevel: 61,
     certifications: 1,
+    managerId: 'usr-0002',
     activeFormation: 'Audit interne — parcours projet',
     formationProgress: 35,
     lastEvaluation: { method: 'CASE_ANALYSIS', score: 68, decision: 'ECHOUE', at: dateOnly(-9) },
@@ -724,6 +737,7 @@ export const INITIAL_TEAM: TeamMember[] = [
     averageLevel: 59,
     certifications: 0,
     formationProgress: 0,
+    managerId: 'usr-0005',
     lastActivityAt: day(-6),
   },
 ];

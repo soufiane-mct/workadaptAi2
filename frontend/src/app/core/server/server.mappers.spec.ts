@@ -46,6 +46,7 @@ describe('Conversion des charges utiles serveur', () => {
       job_title: 'Responsable de mission',
       role_source: 'SELF_REGISTRATION',
       role_validated: false,
+      manager_id: null,
     };
 
     const user = toUser(dto);
@@ -55,6 +56,14 @@ describe('Conversion des charges utiles serveur', () => {
     expect(user.role).toBe('MANAGER');
     expect(user.employeeId).toBe('emp-1');
     expect(user.department).toBe('Opérations');
+  });
+
+  it('porte l’encadrant direct décidé par le serveur', () => {
+    const dto = { ...compteDeBase(), manager_id: 'usr-encadrant' };
+
+    expect(toUser(dto).managerId).toBe('usr-encadrant');
+    // Sans encadrant affecté, le compte n'appartient à aucune équipe.
+    expect(toUser({ ...dto, manager_id: null }).managerId).toBeUndefined();
   });
 
   it('retombe sur le rôle le plus prudent si le serveur en envoie un inconnu', () => {
@@ -408,6 +417,7 @@ function compteDeBase(): ServerUser {
     job_title: 'Analyste',
     role_source: 'SELF_REGISTRATION',
     role_validated: false,
+    manager_id: null,
   };
 }
 

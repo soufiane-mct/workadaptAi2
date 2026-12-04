@@ -49,6 +49,7 @@ from app.models.enums import (
     TrainingRequestStatus,
 )
 from app.services import audit, notifications
+from app.services import equipe as equipe_service
 from app.services.knowledge import knowledge_for
 from app.services.training_content import (
     BuildContext,
@@ -92,6 +93,10 @@ class UnknownRequest(Exception):
 
 class NotRequestOwner(Exception):
     """La demande appartient à un autre collaborateur."""
+
+
+class NotInTeam(Exception):
+    """La demande ne relève pas de l'équipe de l'encadrant qui la vise."""
 
 
 class DuplicateRequest(Exception):
@@ -202,30 +207,44 @@ def demandes_du_collaborateur(session: Session, employee_id: str) -> list[Traini
     )
 
 
-def demandes_a_valider(session: Session) -> list[TrainingRequest]:
-    """Demandes en attente de décision du superviseur."""
-    return list(
-        session.scalars(
-            select(TrainingRequest)
-            .where(TrainingRequest.status == TrainingRequestStatus.PENDING)
-            .order_by(TrainingRequest.requested_at)
-        ).all()
-    )
+def demandes_a_valider(
+    session: Session, employee_ids: list[str] | None = None
+) -> list[TrainingRequest]:
+    """Demandes en attente de décision de l'encadrant.
+
+    `employee_ids` restreint la file à l'équipe de l'encadrant : c'est le
+    serveur qui filtre, jamais l'interface. Sans équipe fournie, la file est
+    complète (usage interne).
+    """
+    requete = select(TrainingRequest).where(TrainingRequest.status == TrainingRequestStatus.PENDING)
+    if employee_ids is not None:
+        requete = requete.where(TrainingRequest.employee_id.in_(employee_ids))
+    return list(session.scalars(requete.order_by(TrainingRequest.requested_at)).all())
 
 
-def demandes_de_l_equipe(session: Session) -> list[TrainingRequest]:
-    """Toutes les demandes de formation, pour le suivi d'équipe du superviseur."""
-    return list(
-        session.scalars(select(TrainingRequest).order_by(TrainingRequest.requested_at.desc())).all()
-    )
+def demandes_de_l_equipe(
+    session: Session, employee_ids: list[str] | None = None
+) -> list[TrainingRequest]:
+    """Demandes de formation de l'équipe, pour le suivi.
+
+    `employee_ids` restreint la projection à l'équipe de l'encadrant.
+    """
+    requete = select(TrainingRequest)
+    if employee_ids is not None:
+        requete = requete.where(TrainingRequest.employee_id.in_(employee_ids))
+    return list(session.scalars(requete.order_by(TrainingRequest.requested_at.desc())).all())
 
 
-def demandes_partagees(session: Session) -> list[TrainingRequest]:
-    """Demandes visibles par le superviseur, consentement de partage respecté.
+def demandes_partagees(
+    session: Session, employee_ids: list[str] | None = None
+) -> list[TrainingRequest]:
+    """Demandes visibles par l'encadrant, consentement de partage respecté.
 
-    Le retrait du consentement suspend les projections nominatives vers
-    l'encadrement. La file de validation, elle, reste complète : le
-    superviseur doit pouvoir statuer sur la demande qu'il a reçue.
+    Deux filtres se cumulent : l'appartenance à l'équipe de l'encadrant, et
+    le consentement de partage. Le retrait du consentement suspend les
+    projections nominatives vers l'encadrement. La file de validation, elle,
+    reste complète **au sein de l'équipe** : l'encadrant doit pouvoir statuer
+    sur la demande qu'il a reçue.
     """
     partages = {
         consentement.employee_id
@@ -233,7 +252,11 @@ def demandes_partagees(session: Session) -> list[TrainingRequest]:
             select(Consent).where(Consent.share_with_supervisor.is_(True))
         ).all()
     }
-    return [demande for demande in demandes_de_l_equipe(session) if demande.employee_id in partages]
+    return [
+        demande
+        for demande in demandes_de_l_equipe(session, employee_ids)
+        if demande.employee_id in partages
+    ]
 
 
 def preuves_de_unite(session: Session, request_id: uuid.UUID, unit_id: str) -> list[StepEvidence]:
@@ -448,16 +471,25 @@ def decider_demande(
     decision: str,
     actor: str,
     actor_id: uuid.UUID | None = None,
+    encadrant_id: uuid.UUID | None = None,
     note: str = "",
     removed_unit_ids: list[str] | None = None,
     adjusted_hours: float | None = None,
 ) -> TrainingRequest:
-    """Décision du superviseur sur une demande de formation.
+    """Décision de l'encadrant sur une demande de formation.
 
     `decision` vaut `APPROVE`, `REJECT` ou `CHANGES`. La modification est
     réelle : des unités peuvent être retirées et la durée ajustée.
+
+    `encadrant_id` identifie l'encadrant qui décide : la demande doit
+    relever de son équipe directe. Sans cet identifiant, aucun contrôle
+    d'appartenance n'est appliqué (usage interne du service).
     """
     request = demande(session, request_id)
+    if encadrant_id is not None and not equipe_service.est_collaborateur(
+        session, encadrant_id, request.employee_id
+    ):
+        raise NotInTeam()
     if request.status != TrainingRequestStatus.PENDING:
         raise InvalidTransition()
 

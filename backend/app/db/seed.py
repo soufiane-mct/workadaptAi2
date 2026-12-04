@@ -567,6 +567,12 @@ def seed(session: Session, password: str) -> None:
 
     session.flush()
 
+    # Encadrant direct du collaborateur de démonstration : c'est lui qui
+    # valide ses parcours. Un collaborateur sans encadrant affecté n'est
+    # visible d'aucun encadrant — le cloisonnement est appliqué par le
+    # serveur, jamais déduit du rôle.
+    users[Role.EMPLOYEE.value].manager_id = users[Role.MANAGER.value].id
+
     employee = users[Role.EMPLOYEE.value]
     session.add(
         EmployeeProfile(

@@ -427,7 +427,11 @@ export class DataService {
     if (this.server) {
       return this.server.notifications().filter((notification) => !notification.read).length;
     }
-    return this.notificationService.unreadFor(role, this.profileService.employeeId());
+    return this.notificationService.unreadFor(
+      role,
+      this.profileService.employeeId(),
+      this.demoTeamIds() ?? undefined,
+    );
   });
 
   /* ---------------------------------------------------------------- *
@@ -485,7 +489,13 @@ export class DataService {
     if (this.server) {
       return this.server.notifications();
     }
-    return role ? this.notificationService.forRole(role, this.profileService.employeeId()) : [];
+    return role
+      ? this.notificationService.forRole(
+          role,
+          this.profileService.employeeId(),
+          this.demoTeamIds() ?? undefined,
+        )
+      : [];
   }
 
   sourcesByStatus(status: DataSource['status']): DataSource[] {
@@ -502,6 +512,26 @@ export class DataService {
     }
     return this.auditService.forTarget(target);
   }
+
+  /**
+   * Collaborateurs directs de l'encadrant connecté (démonstration hors ligne).
+   *
+   * Le cloisonnement est une règle du **serveur** : en mode serveur, l'API
+   * filtre déjà, et l'interface ne retranche rien. Ici, la démonstration le
+   * reflète à partir des données de démonstration. `null` signifie « aucun
+   * encadrant connecté » : aucune restriction n'est alors appliquée.
+   */
+  private readonly demoTeamIds = computed<Set<string> | null>(() => {
+    const user = this.auth.user();
+    if (!user || user.role !== 'MANAGER') {
+      return null;
+    }
+    return new Set(
+      this.directoryTeam
+        .filter((member) => member.managerId === user.id)
+        .map((member) => member.id),
+    );
+  });
 
   /**
    * Politique de consentement : partage au superviseur.
@@ -522,8 +552,13 @@ export class DataService {
       ...Object.keys(this.profileService.profiles()),
       ...this.requests().map((request) => request.employeeId),
     ]);
+    const equipe = this.demoTeamIds();
     return new Set(
-      Array.from(employeeIds).filter((employeeId) => !this.profileService.consentFor(employeeId)),
+      Array.from(employeeIds).filter(
+        (employeeId) =>
+          !this.profileService.consentFor(employeeId) ||
+          (equipe !== null && !equipe.has(employeeId)),
+      ),
     );
   });
 
@@ -1168,7 +1203,11 @@ export class DataService {
     }
     const role = this.auth.role();
     if (role) {
-      this.notificationService.markAllRead(role, this.profileService.employeeId());
+      this.notificationService.markAllRead(
+        role,
+        this.profileService.employeeId(),
+        this.demoTeamIds() ?? undefined,
+      );
     }
   }
 
@@ -1278,6 +1317,24 @@ export class DataService {
       return;
     }
     this.auth.refuseAccount(accountId, reason);
+  }
+
+  /**
+   * Affecte (ou retire) l'encadrant direct d'un collaborateur.
+   *
+   * En mode serveur, la décision appartient à l'API : elle refuse une
+   * affectation invalide et l'annuaire est relu. En démonstration, elle est
+   * prise sur ce navigateur, comme les autres décisions d'administration.
+   *
+   * `managerId` à `null` retire l'affectation : le collaborateur
+   * n'appartient alors à aucune équipe d'encadrement.
+   */
+  async assignManager(accountId: string, managerId: string | null): Promise<void> {
+    if (this.server) {
+      await this.server.assignManager(accountId, managerId);
+      return;
+    }
+    this.auth.assignManager(accountId, managerId);
   }
 
   /**

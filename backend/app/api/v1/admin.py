@@ -14,7 +14,8 @@ from app.api.deps import require_role
 from app.core.db import get_db
 from app.models import User
 from app.models.enums import Role
-from app.schemas.auth import PendingAccountsOut, RefuseRoleIn, UserOut
+from app.schemas.auth import ManagerAssignmentIn, PendingAccountsOut, RefuseRoleIn, UserOut
+from app.services import equipe as equipe_service
 from app.services.accounts import (
     ApprovalNotAllowed,
     UnknownAccount,
@@ -101,3 +102,47 @@ def refuser_role(
             detail=str(error),
         ) from error
     return user_payload(utilisateur)
+
+
+@router.put("/comptes/{user_id}/encadrant", response_model=UserOut)
+def affecter_l_encadrant(
+    user_id: uuid.UUID,
+    donnees: ManagerAssignmentIn,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> UserOut:
+    """Affecte (ou retire) l'encadrant direct d'un collaborateur.
+
+    Un collaborateur a **au plus un** encadrant direct. L'encadrant doit
+    porter le rôle `MANAGER` validé : c'est une règle du serveur, appliquée
+    ici et non dans le navigateur. L'affectation est journalisée.
+    """
+    collaborateur = session.get(User, user_id)
+    if collaborateur is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Compte introuvable.",
+        )
+    encadrant = None
+    if donnees.manager_id is not None:
+        encadrant = session.get(User, donnees.manager_id)
+        if encadrant is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Compte encadrant introuvable.",
+            )
+    try:
+        equipe_service.affecter_encadrant(
+            session,
+            collaborateur=collaborateur,
+            encadrant=encadrant,
+            auteur=current_user,
+        )
+    except equipe_service.InvalidAssignment as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    session.commit()
+    session.refresh(collaborateur)
+    return user_payload(collaborateur)

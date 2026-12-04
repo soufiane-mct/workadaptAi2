@@ -94,3 +94,55 @@ describe('Espace administrateur : approbation des inscriptions', () => {
     expect(element.textContent).toContain('Validé');
   });
 });
+
+/**
+ * Affectation de l'encadrant direct.
+ *
+ * Un collaborateur a au plus un encadrant direct, et ce rattachement est une
+ * décision administrative : l'administrateur la prend, le serveur l'applique.
+ */
+describe('Espace administrateur : encadrant direct', () => {
+  let fixture: ComponentFixture<AdminPage>;
+  let component: AdminPage;
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+
+    fixture = TestBed.createComponent(AdminPage);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+  });
+
+  afterEach(() => localStorage.clear());
+
+  function collaborateur(id = 'usr-0001') {
+    return component.accounts().find((account) => account.id === id)!;
+  }
+
+  it('propose les comptes encadrants validés', () => {
+    const encadrants = component.managers();
+
+    expect(encadrants.map((manager) => manager.id)).toEqual(['usr-0002', 'usr-0005']);
+  });
+
+  it('rattache le collaborateur à l’encadrant choisi', async () => {
+    const compte = collaborateur();
+    component.chooseManager(compte, 'usr-0005');
+
+    await component.assignManager(compte);
+
+    expect(collaborateur().managerId).toBe('usr-0005');
+    expect(component.message()).toContain('Bruno Lacombe');
+  });
+
+  it('retire l’encadrant : le collaborateur n’appartient plus à aucune équipe', async () => {
+    const compte = collaborateur();
+    expect(compte.managerId).toBe('usr-0002');
+
+    await component.removeManager(compte);
+
+    expect(collaborateur().managerId).toBeUndefined();
+    expect(component.message()).toContain('n’a plus d’encadrant direct');
+  });
+});

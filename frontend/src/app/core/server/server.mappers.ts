@@ -177,6 +177,7 @@ export function toUser(dto: ServerUser): User {
     employeeId: dto.employee_id ?? undefined,
     roleValidated: dto.role_validated,
     roleSource: oneOf(dto.role_source, SOURCES_ROLE, 'DEMO'),
+    managerId: dto.manager_id ?? undefined,
   };
 }
 

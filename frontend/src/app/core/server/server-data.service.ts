@@ -378,6 +378,17 @@ export class ServerDataService {
     await this.loadAccounts();
   }
 
+  /**
+   * Affecte (ou retire) l'encadrant direct d'un collaborateur.
+   *
+   * Le serveur est l'autorité : il refuse une affectation invalide et
+   * l'annuaire est relu après la décision.
+   */
+  async assignManager(userId: string, managerId: string | null): Promise<void> {
+    await this.api.assignManager(userId, managerId);
+    await this.loadAccounts();
+  }
+
   /** Notifications visibles par le rôle connecté. */
   async loadNotifications(): Promise<void> {
     this._notifications.set((await this.api.notifications()).map(toNotification));

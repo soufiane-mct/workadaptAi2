@@ -171,5 +171,6 @@ function compteDeBase(): ServerUser {
     job_title: 'Responsable de mission',
     role_source: 'SELF_REGISTRATION',
     role_validated: false,
+    manager_id: null,
   };
 }

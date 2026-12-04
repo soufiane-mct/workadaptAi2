@@ -85,6 +85,18 @@ class PendingAccountsOut(BaseModel):
     accounts: list["UserOut"]
 
 
+class ManagerAssignmentIn(BaseModel):
+    """Affectation de l'encadrant direct d'un collaborateur.
+
+    `manager_id` à `null` retire l'affectation : le collaborateur redevient
+    invisible de tout espace d'encadrement.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    manager_id: UUID | None = None
+
+
 class TokenPair(BaseModel):
     """Jetons d'accès et de rafraîchissement."""
 
@@ -106,6 +118,7 @@ class UserOut(BaseModel):
     job_title: str | None
     role_source: str
     role_validated: bool
+    manager_id: UUID | None = None
 
     @classmethod
     def from_user(cls, user: "User") -> "UserOut":
@@ -120,6 +133,7 @@ class UserOut(BaseModel):
             job_title=user.job_title,
             role_source=user.role_source.value,
             role_validated=user.role_validated_at is not None,
+            manager_id=user.manager_id,
         )
 
 

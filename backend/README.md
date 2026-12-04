@@ -643,6 +643,9 @@ et `/rh/exports` sont réservées à `RH` et `ADMIN` ; `/audit` à `ADMIN` seul.
   quitte jamais le périmètre de son destinataire ;
 - une notification d'encadrement porte une **audience de rôles** :
   `MANAGER`, `RH` ou `ADMIN` la voit si son rôle y figure ;
+- pour le rôle `MANAGER`, l'audience ne suffit pas : la notification doit
+  porter un collaborateur de **son équipe** (ou aucun collaborateur, pour une
+  information globale). Voir « Encadrement direct et cloisonnement des espaces » ;
 - le collaborateur ne voit **que** ses notifications personnelles, jamais
   celles d'un autre collaborateur ni celles adressées aux rôles ;
 - marquer comme lue une notification invisible renvoie `404` : le rôle est
@@ -707,6 +710,81 @@ Quatre exports sont proposés, tous au format CSV, tous **anonymisés** :
 > L'export `AUDIT` est la seule porte de sortie du journal vers l'encadrement :
 > il est **anonymisé** (chaque compte devient « Compte MANAGER », « Compte RH »,
 > etc.). Le journal **nominatif** reste accessible au seul administrateur.
+
+## Encadrement direct et cloisonnement des espaces (C4)
+
+Un collaborateur a **au plus un encadrant direct**. Ce rattachement n'est jamais
+déduit : c'est une **décision administrative**, prise par l'administrateur, et
+appliquée par le serveur.
+
+Le rôle canonique de l'encadrement reste `MANAGER` : il n'existe **aucun** rôle
+`SUPERVISOR`, et le libellé « Superviseur » du frontend est un simple libellé
+d'affichage.
+
+### Modèle de données
+
+| Élément | Valeur |
+| --- | --- |
+| Colonne | `users.manager_id` (`UUID`, **nullable**) |
+| Référence | `users.id` — auto-référence |
+| Suppression | `ON DELETE SET NULL` : retirer un compte encadrant ne supprime aucun collaborateur, il le laisse sans encadrant |
+| Index | `ix_users_manager_id` |
+| Contrainte | `fk_users_manager_id_users` |
+| Migration | `d9a4c6e8f012` (`down_revision = b7d3e1f9a204`) — additive, aucune donnée existante n'est modifiée |
+
+La colonne est unique par construction : une nouvelle affectation **remplace**
+l'ancienne. L'équipe d'un encadrant est l'ensemble des comptes `EMPLOYEE`
+actifs dont `manager_id` vaut l'identifiant de cet encadrant
+(`app/services/equipe.py`).
+
+### Affectation
+
+| Route | Accès | Effet |
+| --- | --- | --- |
+| `PUT /api/v1/admin/comptes/{user_id}/encadrant` | `ADMIN` | Affecte ou retire l'encadrant direct d'un collaborateur |
+
+Charge utile : `{ "manager_id": "<uuid>" }`, ou `{ "manager_id": null }` pour
+**retirer** l'affectation.
+
+| Situation | Réponse |
+| --- | --- |
+| Affectation valide | `200` et le compte renvoyé (`manager_id` renseigné) |
+| Compte ou encadrant introuvable | `404` |
+| Encadrant dont le rôle n'est pas `MANAGER`, n'est pas validé, est désactivé, ou est le collaborateur lui-même | `409` |
+| Cible qui n'est pas un compte collaborateur | `409` |
+| Appelant non administrateur | `403` |
+
+L'affectation est **journalisée** (« Affectation d'un encadrant »), comme
+toute autre décision sensible.
+
+### Surfaces cloisonnées par équipe
+
+L'encadrant ne voit que **son équipe**. Le filtrage est appliqué par le
+serveur, en SQL ou en garde de service : l'interface ne retranche rien.
+
+| Surface | Règle appliquée |
+| --- | --- |
+| `GET /api/v1/formations/validations` | File de décision restreinte aux collaborateurs **directs** de l'encadrant |
+| `GET /api/v1/formations/equipe` | Suivi d'équipe restreint à l'équipe, consentement de partage compris |
+| `POST /api/v1/formations/demandes/{id}/decision` | Refus `403` si la demande ne relève pas de l'équipe (« ne relève pas de votre équipe ») |
+| `GET /api/v1/formations/demandes/{id}` et `/programme`, `/progression`, `/preuves` | Refus `403` hors équipe |
+| `GET /api/v1/evaluations/certificats` | Certificats de l'équipe uniquement (`ADMIN` conserve la vue globale) |
+| `GET /api/v1/notifications`, `/non-lues`, `POST /{id}/lue`, `POST /tout-lire` | Notification d'un collaborateur d'un autre encadrant : invisible et non marquable (`404`) |
+
+Une notification **globale** (sans collaborateur) reste visible par tous les
+encadrants : elle ne relève d'aucune équipe.
+
+Cas limites, traités par le serveur :
+
+- un collaborateur **sans encadrant affecté** n'apparaît dans aucune équipe et
+  aucune décision ne peut être prise sur sa behalf ;
+- **retirer** l'affectation referme immédiatement l'espace d'encadrement du
+  collaborateur ;
+- l'**administrateur** conserve l'autorité plateforme globale : il n'est pas
+  cloisonné par équipe ;
+- les rôles `RH` et `ADMIN` gardent leurs vues **agrégées** inchangées.
+
+La non-fuite entre encadrants est vérifiée par `tests/test_encadrement.py`.
 
 ## Raccordement du frontend (B7)
 
@@ -875,6 +953,9 @@ Invariants garantis par le schéma :
   `ADMIN`) ;
 - `users.role_rejection_reason` porte le motif d'un refus (400 caractères
   maximum) : il est vérifié avant la désactivation du compte ;
+- `users.manager_id` est une auto-référence **nullable** (`ON DELETE SET
+  NULL`) : un collaborateur a au plus un encadrant direct, et `NULL` signifie
+  « pas d'encadrant affecté » ;
 - scores et niveaux sont contraints entre 0 et 100.
 
 ## Comptes de démonstration (seed)
@@ -892,6 +973,7 @@ valeurs de KPI recopiées, mais des données réelles dont les KPI sont dérivé
 | Élément | Contenu |
 | --- | --- |
 | Comptes | Les quatre rôles (collaborateur, superviseur, RH, administrateur) |
+| Encadrement | Le collaborateur de démonstration est rattaché à son encadrant (`users.manager_id`) |
 | Compétences | Six compétences suivies, six écarts, preuves associées |
 | Collecte | Trente exécutions quotidiennes (dont une échouée) et 29 relevés |
 | Historique | Six mois de niveaux horodatés, gains attribués à des formations |
@@ -956,6 +1038,16 @@ vérifié de bout en bout par `tests/test_parcours_complet.py`. La section
 « Fonctions d'analyse : ce qui est réel, ce qui est simulé » distingue
 explicitement ce qui est branché, ce qui est déterministe, ce qui est simulé
 et ce qui reste non branché.
+
+Depuis l'incrément C4, l'**encadrant direct** est branché : un collaborateur a
+au plus un encadrant (`users.manager_id`, migration `d9a4c6e8f012`, nullable
+et `ON DELETE SET NULL`), le rattachement est une décision administrative
+(`PUT /api/v1/admin/comptes/{user_id}/encadrant`, administrateur seul, refus
+`409` sur une affectation invalide), et les espaces d'encadrement — file de
+validation, suivi d'équipe, lecture d'une demande, certificats, notifications —
+sont **cloisonnés par équipe**, appliqués par le serveur. Le rôle canonique
+reste `MANAGER` : aucun rôle `SUPERVISOR` n'a été introduit. La non-fuite
+entre encadrants est couverte par `tests/test_encadrement.py`.
 
 Le backend ne dépend plus du frontend : il est utilisable avec n'importe quel
 client HTTP conforme au contrat documenté ci-dessus.

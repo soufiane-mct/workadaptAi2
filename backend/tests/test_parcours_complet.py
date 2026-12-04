@@ -91,10 +91,33 @@ def valider_le_role_du_collaborateur() -> str:
     return str(decision.json()["employee_id"])
 
 
+def affecter_un_encadrant() -> None:
+    """L'administrateur rattache la collaboratrice à son encadrant direct.
+
+    L'affectation est une décision administrative : sans elle, la
+    collaboratrice n'appartient à aucune équipe et son parcours ne peut être
+    validé par personne.
+    """
+    admin = entetes_admin()
+    comptes = client.get("/api/v1/admin/comptes", headers=admin)
+    assert comptes.status_code == 200, comptes.text
+    annuaire = comptes.json()
+    encadrant = next(item for item in annuaire if item["email"] == EMAIL_MANAGER)
+    collaboratrice = next(item for item in annuaire if item["email"] == EMAIL_COLLABORATEUR)
+    reponse = client.put(
+        f"/api/v1/admin/comptes/{collaboratrice['id']}/encadrant",
+        json={"manager_id": encadrant["id"]},
+        headers=admin,
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["manager_id"] == encadrant["id"]
+
+
 def collaboratrice_validee() -> tuple[dict[str, str], str]:
-    """Inscription puis validation : renvoie la session et l'identifiant métier."""
+    """Inscription, validation, puis rattachement à l'encadrant."""
     inscription()
     employee_id = valider_le_role_du_collaborateur()
+    affecter_un_encadrant()
     return connexion(EMAIL_COLLABORATEUR, MOT_DE_PASSE_INSCRIPTION), employee_id
 
 
@@ -286,7 +309,12 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
     entetes = connexion(EMAIL_COLLABORATEUR, MOT_DE_PASSE_INSCRIPTION)
     assert client.get("/api/v1/profil/competences", headers=entetes).status_code == 200
 
-    # 3. Déclaration du profil : Docker est déclaré, pas vérifié.
+    # 3. Rattachement à l'encadrant : l'administrateur décide de l'équipe.
+    affecter_un_encadrant()
+    file_encadrant = client.get("/api/v1/formations/equipe", headers=entetes_manager())
+    assert file_encadrant.status_code == 200
+
+    # 4. Déclaration du profil : Docker est déclaré, pas vérifié.
     maj = client.patch("/api/v1/profil", json={"tools": ["Docker"]}, headers=entetes)
     assert maj.status_code == 200, maj.text
     docker = competence(entetes, "docker")
@@ -301,18 +329,18 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
     assert ecart_docker["gap"] == 50
     assert ecart_docker["recommended_formats"], "la recommandation de format est requise"
 
-    # 4. Consentement : la collecte est autorisée explicitement.
+    # 5. Consentement : la collecte est autorisée explicitement.
     autoriser_la_collecte(entetes)
 
-    # 5. Poste émetteur : il reçoit son jeton de synchronisation.
+    # 6. Poste émetteur : il reçoit son jeton de synchronisation.
     jeton_poste = enregistrer_le_poste(entetes)
 
-    # 6. Synchronisation réelle du collecteur : un relevé d'activité Angular.
+    # 7. Synchronisation réelle du collecteur : un relevé d'activité Angular.
     rapport = synchroniser(jeton_poste, [evenement_collecteur("Angular", "a" * 64)])
     assert rapport["accepted"] == 1
     assert rapport["rejected"] == 0
 
-    # 7. Analyse : l'exposition ne prouve aucune maîtrise.
+    # 8. Analyse : l'exposition ne prouve aucune maîtrise.
     angular = competence(entetes, "angular")
     assert angular["source"] == "EXPOSITION"
     assert angular["level"] is None
@@ -334,7 +362,7 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
     assert docker["source"] == "DECLARED"
     assert docker["level"] == 30
 
-    # 8. Demande de formation : elle porte sur l'écart vérifié.
+    # 9. Demande de formation : elle porte sur l'écart vérifié.
     demande = client.post(
         "/api/v1/formations/demandes",
         json={
@@ -349,7 +377,7 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
     assert request["status"] == "PENDING"
     assert request["skill_code"] == "docker"
 
-    # 9. Validation de l'encadrant : il décide, et le serveur applique.
+    # 10. Validation de l'encadrant : il décide, et le serveur applique.
     decision = client.post(
         f"/api/v1/formations/demandes/{request['id']}/decision",
         json={"decision": "APPROVE", "note": "Parcours validé."},
@@ -358,10 +386,10 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
     assert decision.status_code == 200, decision.text
     assert decision.json()["status"] == "APPROVED"
 
-    # 10. Formation : le collaborateur produit et fait valider chaque unité.
+    # 11. Formation : le collaborateur produit et fait valider chaque unité.
     parcours_de_formation(entetes, request)
 
-    # 11. Évaluation : l'épreuve s'ouvre après la formation, le serveur corrige.
+    # 12. Évaluation : l'épreuve s'ouvre après la formation, le serveur corrige.
     epreuve = client.post(
         f"/api/v1/evaluations/demandes/{request['id']}/epreuves",
         json={"method": "KNOWLEDGE_TEST"},
@@ -388,7 +416,7 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
     assert issue["outcome"] == "CERTIFIED"
     assert issue["certificate_id"]
 
-    # 12. Certificat : il n'existe qu'après une réussite.
+    # 13. Certificat : il n'existe qu'après une réussite.
     certificats = client.get("/api/v1/evaluations/certificats", headers=entetes)
     assert certificats.status_code == 200, certificats.text
     liste = certificats.json()
@@ -398,7 +426,7 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
     assert certificat["skill_label"]
     assert certificat["level_after"] > certificat["level_before"]
 
-    # 13. Le niveau est maintenant certifié et daté : il est affichable.
+    # 14. Le niveau est maintenant certifié et daté : il est affichable.
     docker = competence(entetes, "docker")
     assert docker["source"] == "CERTIFIED"
     assert docker["evaluated"] is True
@@ -411,7 +439,7 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
     assert angular["source"] == "EXPOSITION"
     assert angular["level"] is None
 
-    # 14. La trace est bien celle du serveur : aucun fait injecté à la main.
+    # 15. La trace est bien celle du serveur : aucun fait injecté à la main.
     evenements = session.scalars(
         select(CollectionEvent).where(CollectionEvent.employee_id == employee_id)
     ).all()

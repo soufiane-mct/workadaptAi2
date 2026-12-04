@@ -36,6 +36,16 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     role_rejection_reason: Mapped[str | None] = mapped_column(String(400), nullable=True)
     # Identifiant métier, renseigné uniquement pour les comptes EMPLOYEE.
     employee_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Encadrant direct : au plus un par collaborateur.
+    #
+    # L'auto-référence porte `ON DELETE SET NULL` : retirer un compte
+    # encadrant ne supprime aucun collaborateur, il le laisse simplement sans
+    # encadrant. La règle « un seul encadrant direct » tient dans la colonne
+    # elle-même ; le contrôle du rôle de la cible (`MANAGER` validé) est une
+    # règle applicative, décidée par le serveur.
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     department: Mapped[str | None] = mapped_column(String(120), nullable=True)
     job_title: Mapped[str | None] = mapped_column(String(160), nullable=True)

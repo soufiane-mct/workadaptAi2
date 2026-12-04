@@ -1,8 +1,9 @@
 """Notifications : chaque étape de la boucle reste lisible.
 
-Un collaborateur ne voit que ses propres notifications. Les rôles
-d'encadrement et RH voient les notifications dont l'audience contient leur
-rôle. La règle est appliquée en SQL, pas dans le navigateur.
+Un collaborateur ne voit que ses propres notifications. Les ressources
+humaines voient les notifications dont l'audience contient leur rôle. Un
+encadrant ne voit que les notifications **de son équipe** : la règle est
+appliquée par le serveur, pas dans le navigateur.
 """
 
 import uuid
@@ -13,10 +14,23 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_validated_account
 from app.core.db import get_db
 from app.models import Notification, User
+from app.models.enums import Role
 from app.schemas.pilotage import NotificationOut, NotificationSummary
+from app.services import equipe as equipe_service
 from app.services import notifications
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
+
+
+def _equipe(session: Session, current_user: User) -> list[str] | None:
+    """Collaborateurs visibles par l'encadrant connecté.
+
+    `None` signifie « pas de restriction d'équipe » : c'est le cas des rôles
+    qui n'ont pas d'équipe (ressources humaines, administrateur).
+    """
+    if current_user.role == Role.MANAGER:
+        return equipe_service.collaborateurs_de(session, current_user)
+    return None
 
 
 @router.get("", response_model=list[NotificationOut])
@@ -30,6 +44,7 @@ def lister(
         session,
         role=current_user.role,
         employee_id=current_user.employee_id,
+        collaborateur_ids=_equipe(session, current_user),
         maximum=max(1, min(maximum, 500)),
     )
     return [NotificationOut(**notifications.vue_publique(item)) for item in items]
@@ -42,7 +57,10 @@ def non_lues(
 ) -> NotificationSummary:
     """Nombre de notifications non lues pour le rôle connecté."""
     items = notifications.visibles(
-        session, role=current_user.role, employee_id=current_user.employee_id
+        session,
+        role=current_user.role,
+        employee_id=current_user.employee_id,
+        collaborateur_ids=_equipe(session, current_user),
     )
     return NotificationSummary(
         unread=sum(1 for item in items if item.read_at is None),
@@ -62,6 +80,7 @@ def marquer_lue(
         str(notification_id),
         role=current_user.role,
         employee_id=current_user.employee_id,
+        collaborateur_ids=_equipe(session, current_user),
     ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -85,11 +104,17 @@ def tout_lire(
 ) -> NotificationSummary:
     """Marque comme lues toutes les notifications visibles par le rôle."""
     notifications.marquer_toutes_lues(
-        session, role=current_user.role, employee_id=current_user.employee_id
+        session,
+        role=current_user.role,
+        employee_id=current_user.employee_id,
+        collaborateur_ids=_equipe(session, current_user),
     )
     session.commit()
     items = notifications.visibles(
-        session, role=current_user.role, employee_id=current_user.employee_id
+        session,
+        role=current_user.role,
+        employee_id=current_user.employee_id,
+        collaborateur_ids=_equipe(session, current_user),
     )
     return NotificationSummary(
         unread=sum(1 for item in items if item.read_at is None),

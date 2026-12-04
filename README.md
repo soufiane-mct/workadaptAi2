@@ -112,6 +112,15 @@ attendues, pondérée par les critères du programme), la preuve d'étape, la
 certification, les KPI et les agrégats RH — et le retrait de consentement avec
 révocation immédiate des jetons.
 
+**Encadrant direct et cloisonnement** : un collaborateur a au plus un encadrant
+direct (`users.manager_id`, nullable, `ON DELETE SET NULL`). Le rattachement est
+une décision d'administration (`PUT /api/v1/admin/comptes/{user_id}/encadrant`),
+jamais une déduction. Les espaces d'encadrement — file de validation, suivi
+d'équipe, lecture d'une demande, certificats, notifications — sont filtrés par
+équipe **par le serveur**. Le rôle canonique reste `MANAGER` : il n'existe aucun
+rôle `SUPERVISOR`. Détail :
+[README du backend, section C4](backend/README.md#encadrement-direct-et-cloisonnement-des-espaces-c4).
+
 **Simulé, statique ou non branché** (démonstration hors ligne) : le « CV
 analysé » (l'extraction est une étiquette, pas une analyse de document), la
 « transmission à l'IA » (texte fixe), l'entretien IA (script figé, conversation

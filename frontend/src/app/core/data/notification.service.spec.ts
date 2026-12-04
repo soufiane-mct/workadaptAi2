@@ -1,11 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { AppNotification } from '../models';
+import { AppNotification, Role } from '../models';
 import { NotificationService } from './notification.service';
 
 /**
  * Non-régression : une notification adressée à un employé ne doit jamais
- * apparaître chez un autre collaborateur. Les rôles d'encadrement et les
- * RH, eux, suivent la boucle complète.
+ * apparaître chez un autre collaborateur. Les ressources humaines suivent
+ * la boucle complète ; un **encadrant** ne suit que la boucle de son équipe.
  */
 describe('NotificationService — périmètre employé', () => {
   let service: NotificationService;
@@ -15,12 +15,12 @@ describe('NotificationService — périmètre employé', () => {
     service = TestBed.inject(NotificationService);
   });
 
-  function notify(employeeId: string): AppNotification {
+  function notify(employeeId: string, audience: Role[] = ['EMPLOYEE', 'MANAGER']): AppNotification {
     return service.notify({
       type: 'TRAINING_COMPLETED',
       title: `Formation terminée ${employeeId}`,
       message: 'Parcours clôturé.',
-      audience: ['EMPLOYEE', 'MANAGER'],
+      audience,
       employeeId,
     });
   }
@@ -39,14 +39,31 @@ describe('NotificationService — périmètre employé', () => {
     expect(forOwner).toHaveLength(1);
   });
 
-  it('laisse le superviseur suivre la boucle de tous les employés', () => {
+  it("n'expose à l'encadrant que les notifications de son équipe", () => {
+    notify('emp-0002');
+    notify('emp-0004');
+
+    const equipe = new Set(['emp-0001', 'emp-0002']);
+    const pourEncadrant = service.forRole('MANAGER', 'emp-0001', equipe);
+
+    expect(pourEncadrant.filter((item) => item.title === 'Formation terminée emp-0002')).toHaveLength(1);
+    expect(pourEncadrant.filter((item) => item.title === 'Formation terminée emp-0004')).toHaveLength(0);
+  });
+
+  it("ne montre à l'encadrant aucune notification quand son équipe est inconnue", () => {
     notify('emp-0002');
 
-    const forManager = service
-      .forRole('MANAGER', 'emp-0001')
+    expect(service.forRole('MANAGER', 'emp-0001').filter((item) => item.employeeId === 'emp-0002')).toHaveLength(0);
+  });
+
+  it('laisse les ressources humaines suivre la boucle complète', () => {
+    notify('emp-0002', ['EMPLOYEE', 'MANAGER', 'RH']);
+
+    const pourRh = service
+      .forRole('RH', 'emp-0001')
       .filter((item) => item.title === 'Formation terminée emp-0002');
 
-    expect(forManager).toHaveLength(1);
+    expect(pourRh).toHaveLength(1);
   });
 
   it("ne marque comme lu que les notifications visibles par l'employé", () => {

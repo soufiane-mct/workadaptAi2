@@ -34,12 +34,14 @@ from app.schemas.training import (
     TrainingRequestIn,
     TrainingRequestOut,
 )
+from app.services import equipe as equipe_service
 from app.services import training
 from app.services.training import (
     ConsentSuspended,
     DuplicateRequest,
     InvalidTransition,
     MissingUnits,
+    NotInTeam,
     NotRequestOwner,
     StepNotValidated,
     UnknownGap,
@@ -133,7 +135,12 @@ def _preuve(evidence: StepEvidence) -> StepEvidenceOut:
 
 
 def _lire_demande(session: Session, request_id: uuid.UUID, current_user: User) -> TrainingRequest:
-    """Lit une demande : le propriétaire, ou un rôle de supervision."""
+    """Lit une demande : le propriétaire, ou un rôle de supervision.
+
+    Un encadrant ne lit que les demandes de **son équipe** : une demande
+    d'un collaborateur d'un autre encadrant lui est refusée, même si son
+    identifiant est connu.
+    """
     try:
         request = training.demande(session, request_id)
     except UnknownRequest as error:
@@ -141,10 +148,16 @@ def _lire_demande(session: Session, request_id: uuid.UUID, current_user: User) -
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Demande de formation introuvable.",
         ) from error
-    if request.employee_id != current_user.employee_id and current_user.role not in (
-        Role.MANAGER,
-        Role.ADMIN,
-    ):
+    if request.employee_id == current_user.employee_id:
+        return request
+    if current_user.role == Role.MANAGER:
+        if not equipe_service.est_collaborateur(session, current_user.id, request.employee_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cette demande de formation ne relève pas de votre équipe.",
+            )
+        return request
+    if current_user.role != Role.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Cette demande de formation ne vous appartient pas.",
@@ -201,9 +214,15 @@ def lister_a_valider(
     session: Session = Depends(get_db),
     current_user: User = Depends(_manager),
 ) -> list[TrainingRequestOut]:
-    """Demandes en attente de décision : réservé au superviseur."""
-    del current_user
-    return [_vers_schema(session, request) for request in training.demandes_a_valider(session)]
+    """Demandes en attente de décision : réservé à l'encadrant.
+
+    La file ne contient que les demandes de **son équipe** : un encadrant
+    ne statue jamais sur la demande d'un collaborateur d'un autre encadrant.
+    """
+    equipe = equipe_service.collaborateurs_de(session, current_user)
+    return [
+        _vers_schema(session, request) for request in training.demandes_a_valider(session, equipe)
+    ]
 
 
 @router.get("/equipe", response_model=list[TrainingRequestOut])
@@ -213,12 +232,16 @@ def lister_equipe(
 ) -> list[TrainingRequestOut]:
     """Demandes de l'équipe, pour le suivi.
 
-    Réservé au superviseur : la garde est appliquée côté serveur. Les
-    collaborateurs qui n'ont pas consenti au partage ne figurent pas dans
-    cette projection ; la file de validation, elle, reste complète.
+    Réservé à l'encadrant : la garde est appliquée côté serveur. Deux filtres
+    se cumulent — l'appartenance à l'équipe de l'encadrant, et le
+    consentement de partage. La file de validation, elle, reste complète au
+    sein de l'équipe : l'encadrant doit pouvoir statuer sur la demande qu'il
+    a reçue.
     """
-    del current_user
-    return [_vers_schema(session, request) for request in training.demandes_partagees(session)]
+    equipe = equipe_service.collaborateurs_de(session, current_user)
+    return [
+        _vers_schema(session, request) for request in training.demandes_partagees(session, equipe)
+    ]
 
 
 @router.get("/demandes/{request_id}", response_model=TrainingRequestOut)
@@ -289,9 +312,11 @@ def decider(
     session: Session = Depends(get_db),
     current_user: User = Depends(_manager),
 ) -> TrainingRequestOut:
-    """Décision du superviseur : approbation, rejet ou modification réelle.
+    """Décision de l'encadrant : approbation, rejet ou modification réelle.
 
-    Réservé au superviseur : la garde est appliquée côté serveur.
+    Réservé à l'encadrant : la garde est appliquée côté serveur. La demande
+    doit relever de son équipe directe, sinon le serveur refuse — l'interface
+    n'est jamais consultée pour décider.
     """
     try:
         request = training.decider_demande(
@@ -300,6 +325,7 @@ def decider(
             decision=donnees.decision,
             actor=current_user.email,
             actor_id=current_user.id,
+            encadrant_id=current_user.id,
             note=donnees.note,
             removed_unit_ids=donnees.removed_unit_ids,
             adjusted_hours=donnees.adjusted_hours,
@@ -308,6 +334,11 @@ def decider(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Demande de formation introuvable.",
+        ) from error
+    except NotInTeam as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne relève pas de votre équipe.",
         ) from error
     except InvalidTransition as error:
         raise HTTPException(

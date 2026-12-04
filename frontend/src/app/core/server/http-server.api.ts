@@ -121,6 +121,16 @@ export class HttpServerApi extends ServerApi {
     return this.post(`/admin/comptes/${userId}/refuser-role`, { reason });
   }
 
+  /**
+   * Affecte (ou retire) l'encadrant direct d'un collaborateur.
+   *
+   * `managerId` à `null` retire l'affectation. Le serveur tranche : un
+   * encadrant qui ne porte pas le rôle validé est refusé.
+   */
+  assignManager(userId: string, managerId: string | null): Promise<ServerUser> {
+    return this.put(`/admin/comptes/${userId}/encadrant`, { manager_id: managerId });
+  }
+
   /* ------------------------------------------------------------------ *
    * Profil et compétences
    * ------------------------------------------------------------------ */

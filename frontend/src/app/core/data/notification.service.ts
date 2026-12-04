@@ -51,18 +51,25 @@ export class NotificationService {
   /**
    * Notifications visibles pour un rôle donné.
    *
-   * Un employé ne voit que ses propres notifications ; les rôles
-   * d'encadrement et les RH voient l'ensemble de la boucle.
+   * Un employé ne voit que ses propres notifications ; les ressources
+   * humaines suivent la boucle complète. Un **encadrant** ne voit que les
+   * notifications de son équipe : `collaborateurIds` porte ses
+   * collaborateurs directs, et une notification sans collaborateur — une
+   * information de plateforme — reste visible.
    */
-  forRole(role: Role, employeeId?: string): AppNotification[] {
+  forRole(
+    role: Role,
+    employeeId?: string,
+    collaborateurIds?: ReadonlySet<string>,
+  ): AppNotification[] {
     return [...this._notifications()]
       .filter((item) => item.audience.includes(role))
-      .filter((item) => this.visibleTo(item, role, employeeId))
+      .filter((item) => this.visibleTo(item, role, employeeId, collaborateurIds))
       .sort((a, b) => b.at.localeCompare(a.at));
   }
 
-  unreadFor(role: Role, employeeId?: string): number {
-    return this.forRole(role, employeeId).filter((item) => !item.read).length;
+  unreadFor(role: Role, employeeId?: string, collaborateurIds?: ReadonlySet<string>): number {
+    return this.forRole(role, employeeId, collaborateurIds).filter((item) => !item.read).length;
   }
 
   markRead(id: string): void {
@@ -71,8 +78,8 @@ export class NotificationService {
     );
   }
 
-  markAllRead(role: Role, employeeId?: string): void {
-    const visible = new Set(this.forRole(role, employeeId).map((item) => item.id));
+  markAllRead(role: Role, employeeId?: string, collaborateurIds?: ReadonlySet<string>): void {
+    const visible = new Set(this.forRole(role, employeeId, collaborateurIds).map((item) => item.id));
     this._notifications.update((items) =>
       items.map((item) =>
         visible.has(item.id) ? { ...item, read: true } : item,
@@ -80,12 +87,30 @@ export class NotificationService {
     );
   }
 
-  /** Une notification d'employé ne quitte jamais le périmètre de son employé. */
-  private visibleTo(item: AppNotification, role: Role, employeeId?: string): boolean {
-    if (role !== 'EMPLOYEE') {
-      return true;
+  /**
+   * Une notification d'employé ne quitte jamais le périmètre de son employé.
+   *
+   * Un encadrant ne voit que les notifications **de son équipe**. Une équipe
+   * inconnue — aucun collaborateur passé — ne donne accès qu'aux
+   * notifications globales : mieux vaut une information en moins qu'une
+   * fuite entre encadrants.
+   */
+  private visibleTo(
+    item: AppNotification,
+    role: Role,
+    employeeId?: string,
+    collaborateurIds?: ReadonlySet<string>,
+  ): boolean {
+    if (role === 'EMPLOYEE') {
+      return !!employeeId && item.employeeId === employeeId;
     }
-    return !!employeeId && item.employeeId === employeeId;
+    if (role === 'MANAGER') {
+      if (!item.employeeId) {
+        return true;
+      }
+      return !!collaborateurIds && collaborateurIds.has(item.employeeId);
+    }
+    return true;
   }
 
   clearEmployee(employeeId: string): void {

@@ -32,6 +32,8 @@ export interface ServerUser {
   job_title: string | null;
   role_source: string;
   role_validated: boolean;
+  /** Encadrant direct : au plus un, décidé par l'administrateur. */
+  manager_id: string | null;
 }
 
 /** File des comptes en attente de validation : l'effectif est calculé par le serveur. */
@@ -455,6 +457,14 @@ export abstract class ServerApi {
 
   /** Refuse le rôle demandé d'un compte : le motif est conservé. */
   abstract refuseRole(userId: string, reason: string): Promise<ServerUser>;
+
+  /**
+   * Affecte (ou retire) l'encadrant direct d'un collaborateur.
+   *
+   * `managerId` à `null` retire l'affectation. La décision appartient au
+   * serveur : au plus un encadrant direct par collaborateur.
+   */
+  abstract assignManager(userId: string, managerId: string | null): Promise<ServerUser>;
 
   /* Profil et compétences */
   abstract profile(): Promise<ServerProfile>;

@@ -7,6 +7,7 @@ import { ServerSessionService } from '../server/server-session.service';
 const STORAGE_KEY = 'workadapt.session';
 const ACCOUNTS_KEY = 'workadapt.accounts';
 const ACCOUNT_GRANTS_KEY = 'workadapt.account-roles';
+const MANAGER_ASSIGNMENTS_KEY = 'workadapt.manager-assignments';
 
 const ROLES: Role[] = ['EMPLOYEE', 'MANAGER', 'RH', 'ADMIN'];
 
@@ -48,6 +49,16 @@ export class AuthService {
   private readonly serverSession = inject(ServerSessionService, { optional: true });
   private readonly _registeredAccounts = signal<User[]>(this.restoreRegisteredAccounts());
   private readonly _demoUser = signal<User | null>(this.restore());
+  /**
+   * Affectations d'encadrant direct décidées par l'administrateur.
+   *
+   * Une clé présente vaut décision explicite : l'identifiant de
+   * l'encadrant, ou `null` pour un retrait. L'absence de clé laisse le
+   * rattachement par défaut du jeu de démonstration.
+   */
+  private readonly _managerAssignments = signal<Record<string, string | null>>(
+    this.restoreManagerAssignments(),
+  );
 
   private restorePromise: Promise<void> | undefined;
 
@@ -62,7 +73,10 @@ export class AuthService {
       const user = this.user();
       return user ? [user] : [];
     }
-    return [...DEMO_ACCOUNTS, ...this._registeredAccounts()];
+    const affectations = this._managerAssignments();
+    return [...DEMO_ACCOUNTS, ...this._registeredAccounts()].map((account) =>
+      this.appliquerAffectation(account, affectations),
+    );
   });
   readonly isAuthenticated = computed(() => this.user() !== null);
   readonly role = computed<Role | null>(() => this.user()?.role ?? null);
@@ -201,6 +215,23 @@ export class AuthService {
     }));
   }
 
+  /**
+   * Affecte (ou retire) l'encadrant direct d'un collaborateur.
+   *
+   * Réservé à la démonstration locale : en mode serveur, la décision et son
+   * contrôle appartiennent à l'API et passent par `ServerDataService`.
+   */
+  assignManager(accountId: string, managerId: string | null): void {
+    this.assertDemo();
+    const affectations = { ...this._managerAssignments(), [accountId]: managerId };
+    this._managerAssignments.set(affectations);
+    localStorage.setItem(MANAGER_ASSIGNMENTS_KEY, JSON.stringify(affectations));
+    const compte = this._registeredAccounts().find((account) => account.id === accountId);
+    if (compte && this._demoUser()?.id === accountId) {
+      this.openSession(this.appliquerAffectation(compte, affectations));
+    }
+  }
+
   /** Connexion serveur : l'adresse et le mot de passe sont vérifiés par l'API. */
   async loginWithPassword(email: string, password: string): Promise<User> {
     const session = this.requireServerSession();
@@ -297,7 +328,10 @@ export class AuthService {
       const parsed = JSON.parse(raw) as User;
       // On ne fait pas confiance au stockage : on retrouve un compte connu.
       const known = [...DEMO_ACCOUNTS, ...this._registeredAccounts()];
-      return known.find((candidate) => candidate.id === parsed.id) ?? null;
+      const compte = known.find((candidate) => candidate.id === parsed.id);
+      return compte
+        ? this.appliquerAffectation(compte, this.restoreManagerAssignments())
+        : null;
     } catch {
       return null;
     }
@@ -357,6 +391,52 @@ export class AuthService {
     } catch {
       return {};
     }
+  }
+
+  /**
+   * Restaure les affectations d'encadrant décidées sur ce navigateur.
+   *
+   * Le stockage n'est pas une source de vérité : seules les affectations
+   * bien formées sont conservées.
+   */
+  private restoreManagerAssignments(): Record<string, string | null> {
+    try {
+      const raw = localStorage.getItem(MANAGER_ASSIGNMENTS_KEY);
+      if (!raw) {
+        return {};
+      }
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return {};
+      }
+      const affectations: Record<string, string | null> = {};
+      for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (value === null || (typeof value === 'string' && value.length > 0)) {
+          affectations[id] = value as string | null;
+        }
+      }
+      return affectations;
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * Applique l'affectation décidée à un compte.
+   *
+   * L'absence de décision explicite conserve le rattachement par défaut du
+   * jeu de démonstration ; une décision de retrait (`null`) efface ce
+   * rattachement.
+   */
+  private appliquerAffectation(
+    account: User,
+    affectations: Record<string, string | null>,
+  ): User {
+    if (!(account.id in affectations)) {
+      return account;
+    }
+    const managerId = affectations[account.id];
+    return { ...account, managerId: managerId ?? undefined };
   }
 
   private isUser(value: unknown, grants: GrantRegistry): value is User {

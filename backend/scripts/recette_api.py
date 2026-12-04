@@ -13,6 +13,7 @@ Configuration (variables d'environnement) :
 - ``WORKADAPT_API_URL`` : adresse de l'API, ``http://127.0.0.1:8010/api/v1``
   par défaut ;
 - ``WORKADAPT_DEMO_EMAIL`` : compte collaborateur du jeu de démonstration ;
+- ``WORKADAPT_MANAGER_EMAIL`` : compte encadrant du jeu de démonstration ;
 - ``WORKADAPT_RH_EMAIL`` : compte ressources humaines du jeu de démonstration ;
 - ``WORKADAPT_ADMIN_EMAIL`` : compte administrateur racine de la plateforme ;
 - ``WORKADAPT_SEED_PASSWORD`` : mot de passe commun des comptes de démonstration.
@@ -29,6 +30,7 @@ import urllib.request
 
 BASE = os.environ.get("WORKADAPT_API_URL", "http://127.0.0.1:8010/api/v1").rstrip("/")
 DEMO_EMAIL = os.environ.get("WORKADAPT_DEMO_EMAIL", "soufiane.mechta@workadapt.demo")
+MANAGER_EMAIL = os.environ.get("WORKADAPT_MANAGER_EMAIL", "ahmed.elfellah@workadapt.demo")
 RH_EMAIL = os.environ.get("WORKADAPT_RH_EMAIL", "kawtar.souiyah@workadapt.demo")
 ADMIN_EMAIL = os.environ.get("WORKADAPT_ADMIN_EMAIL", "yassine.berrada@workadapt.demo")
 DEMO_PASSWORD = os.environ.get("WORKADAPT_SEED_PASSWORD", "Demo2026!")
@@ -41,6 +43,21 @@ ok = 0
 ko = 0
 
 
+def signaler_echec(message: str, titre: str = "Recette API") -> None:
+    """Signale un échec à la plateforme d'intégration continue.
+
+    La commande de workflow `::error::` produit une annotation attachée au
+    job : elle reste lisible dans l'interface et dans l'API publique du
+    dépôt, alors que le journal détaillé du job exige des droits
+    d'administration. Sans elle, un échec en intégration continue ne dit rien
+    de sa cause.
+    """
+    texte = str(message)
+    for caractere, remplacement in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A"), ("::", "%3A%3A")):
+        texte = texte.replace(caractere, remplacement)
+    print(f"::error title={titre}::{texte}")
+
+
 def etape(titre: str, condition: bool, detail: str = "") -> None:
     """Affiche le résultat d'un contrôle et tient le décompte."""
     global ok, ko
@@ -50,6 +67,7 @@ def etape(titre: str, condition: bool, detail: str = "") -> None:
     else:
         ko += 1
         print(f"ECHEC {titre}" + (f" — {detail}" if detail else ""))
+        signaler_echec(f"{titre} — {detail}" if detail else titre)
 
 
 def appel(
@@ -534,6 +552,146 @@ def principal() -> int:
     )
     etape("Rôle superviseur validé", statut == 200, f"statut {statut}")
 
+    # ------------------------------------------------------------------
+    # Encadrant direct : l'affectation est une décision administrative
+    # ------------------------------------------------------------------
+    statut, annuaire = appel("GET", "/admin/comptes", jeton=jeton_admin)
+    etape(
+        "Annuaire des comptes servi par le serveur",
+        statut == 200 and isinstance(annuaire, list),
+        f"{len(annuaire)} compte(s)" if isinstance(annuaire, list) else "",
+    )
+    comptes = (
+        {compte.get("email"): compte for compte in annuaire if isinstance(compte, dict)}
+        if isinstance(annuaire, list)
+        else {}
+    )
+    identifiant_collaborateur = comptes.get(DEMO_EMAIL, {}).get("id")
+    identifiant_encadrant_demo = comptes.get(MANAGER_EMAIL, {}).get("id")
+
+    # Un second encadrant, sans équipe : il sert de témoin de non-fuite.
+    email_encadrant_2 = f"recette.api.manager2.{SUFFIXE}@exemple.test"
+    statut, paire_encadrant_2 = appel(
+        "POST",
+        "/auth/register",
+        {
+            "email": email_encadrant_2,
+            "password": "motdepasse2026",
+            "first_name": "Recette",
+            "last_name": "Voisine",
+            "role": "MANAGER",
+            "department": "Opérations",
+            "job_title": "Responsable",
+        },
+    )
+    jeton_encadrant_2 = (
+        paire_encadrant_2.get("access_token") if isinstance(paire_encadrant_2, dict) else None
+    )
+    identifiant_encadrant_2 = None
+    if jeton_encadrant_2:
+        statut, profil_encadrant_2 = appel("GET", "/auth/me", jeton=jeton_encadrant_2)
+        identifiant_encadrant_2 = (
+            profil_encadrant_2.get("id") if isinstance(profil_encadrant_2, dict) else None
+        )
+        statut, _ = appel(
+            "POST",
+            f"/admin/comptes/{identifiant_encadrant_2}/valider-role",
+            jeton=jeton_admin,
+        )
+        etape("Second encadrant inscrit et validé", statut == 200, f"statut {statut}")
+
+    # L'affectation de l'encadrant direct : administrateur seul.
+    statut, _ = appel(
+        "PUT",
+        f"/admin/comptes/{identifiant_collaborateur}/encadrant",
+        {"manager_id": identifiant_gestion},
+        jeton=jeton_gestion,
+    )
+    etape(
+        "L’affectation d’un encadrant est réservée à l’administrateur",
+        statut == 403,
+        f"statut {statut}",
+    )
+
+    statut, _ = appel(
+        "PUT",
+        f"/admin/comptes/{identifiant_collaborateur}/encadrant",
+        {"manager_id": identifiant_collaborateur},
+        jeton=jeton_admin,
+    )
+    etape(
+        "Un compte collaborateur ne peut pas être désigné encadrant",
+        statut == 409,
+        f"statut {statut}",
+    )
+
+    statut, affectation = appel(
+        "PUT",
+        f"/admin/comptes/{identifiant_collaborateur}/encadrant",
+        {"manager_id": identifiant_gestion},
+        jeton=jeton_admin,
+    )
+    etape(
+        "L’administrateur affecte l’encadrant direct du collaborateur",
+        statut == 200
+        and isinstance(affectation, dict)
+        and affectation.get("manager_id") == identifiant_gestion,
+        f"statut {statut}",
+    )
+
+    statut, profil_collaborateur = appel("GET", "/auth/me", jeton=jeton)
+    etape(
+        "Le collaborateur connaît son encadrant direct",
+        statut == 200
+        and isinstance(profil_collaborateur, dict)
+        and profil_collaborateur.get("manager_id") == identifiant_gestion,
+    )
+
+    # Cloisonnement : l'encadrant affected voit la demande, son voisin non.
+    statut, file_equipe = appel("GET", "/formations/validations", jeton=jeton_gestion)
+    etape(
+        "L’encadrant voit la demande de son équipe dans sa file de validation",
+        statut == 200
+        and isinstance(file_equipe, list)
+        and any(item.get("id") == demande_id for item in file_equipe),
+    )
+
+    if jeton_encadrant_2:
+        statut, file_voisine = appel("GET", "/formations/validations", jeton=jeton_encadrant_2)
+        etape(
+            "Un autre encadrant ne voit pas la demande de l’équipe voisine",
+            statut == 200
+            and isinstance(file_voisine, list)
+            and not any(item.get("id") == demande_id for item in file_voisine),
+        )
+
+        statut, _ = appel(
+            "POST",
+            f"/formations/demandes/{demande_id}/decision",
+            {"decision": "APPROVE", "note": "Tentative hors équipe."},
+            jeton=jeton_encadrant_2,
+        )
+        etape(
+            "Un autre encadrant ne décide pas sur la demande de l’équipe voisine",
+            statut == 403,
+            f"statut {statut}",
+        )
+
+        statut, _ = appel("GET", f"/formations/demandes/{demande_id}", jeton=jeton_encadrant_2)
+        etape(
+            "Un autre encadrant ne lit pas la demande de l’équipe voisine",
+            statut == 403,
+            f"statut {statut}",
+        )
+
+        statut, notifications_voisine = appel("GET", "/notifications", jeton=jeton_encadrant_2)
+        etape(
+            "Un autre encadrant ne voit pas les notifications de l’équipe voisine",
+            statut == 200
+            and isinstance(notifications_voisine, list)
+            and not any(item.get("employee_id") == employe for item in notifications_voisine),
+        )
+
     statut, _ = appel(
         "POST",
         f"/formations/demandes/{demande_id}/decision",
@@ -541,6 +699,21 @@ def principal() -> int:
         jeton=jeton_gestion,
     )
     etape("Approbation par le superviseur", statut == 200, f"statut {statut}")
+
+    # L'affectation de démonstration est restaurée : la recette ne laisse pas
+    # l'organisation du jeu de démonstration dans un état étranger.
+    if identifiant_encadrant_demo:
+        statut, _ = appel(
+            "PUT",
+            f"/admin/comptes/{identifiant_collaborateur}/encadrant",
+            {"manager_id": identifiant_encadrant_demo},
+            jeton=jeton_admin,
+        )
+        etape(
+            "L’encadrant du jeu de démonstration est restauré",
+            statut == 200,
+            f"statut {statut}",
+        )
 
     statut, file = appel("GET", "/formations/validations", jeton=jeton_gestion)
     etape("File de validation", statut == 200 and isinstance(file, list))

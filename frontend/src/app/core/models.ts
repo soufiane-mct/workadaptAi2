@@ -64,6 +64,14 @@ export interface User {
   roleSource?: RoleSource;
   /** Motif du refus du rôle : il est présenté à la personne à sa connexion. */
   roleRejectionReason?: string;
+  /**
+   * Encadrant direct : au plus un par collaborateur.
+   *
+   * L'affectation est décidée par le serveur (administrateur) : elle n'est
+   * jamais déduite. Absent, le compte n'appartient à aucune équipe
+   * d'encadrement et n'y apparaît pas.
+   */
+  managerId?: string;
 }
 
 /** File des comptes en attente de validation : elle est comptée par le serveur. */
@@ -1256,6 +1264,13 @@ export interface TeamMember {
   /** `null` quand aucun niveau évalué n'est disponible pour ce collaborateur. */
   averageLevel: number | null;
   certifications: number;
+  /**
+   * Encadrant direct de ce collaborateur : au plus un.
+   *
+   * Absent, le collaborateur n'appartient à aucune équipe d'encadrement :
+   * il n'apparaît chez aucun superviseur.
+   */
+  managerId?: string;
   activeFormation?: string;
   formationProgress: number;
   lastEvaluation?: { method: EvaluationMethod; score: number; decision: EvaluationDecision; at: string };
