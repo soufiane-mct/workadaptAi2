@@ -80,6 +80,16 @@ export interface ServerSkill {
   last_assessed_at: string | null;
 }
 
+/** Fait observé, horodaté et sourcé, qui appuie un écart. */
+export interface ServerObservedFact {
+  id: string;
+  at: string;
+  source: string;
+  label: string;
+  verified: boolean;
+  confidence: number;
+}
+
 export interface ServerGap {
   id: string;
   skill_code: string;
@@ -94,6 +104,7 @@ export interface ServerGap {
   inference: string;
   sources: string[];
   recommended_formats: string[];
+  observed_facts: ServerObservedFact[];
   status: string;
   detected_at: string;
 }

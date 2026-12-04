@@ -180,6 +180,7 @@ export const SKILL_SOURCE_LABELS: Record<SkillSource, string> = {
 /**
  * Preuve horodatée. `observed` distingue le fait constaté de l'inférence IA
  * (CDC §6.6). Une observation ne prouve jamais à elle seule la maîtrise.
+ * `verified` indique que le fait a été vérifié (formation, évaluation).
  */
 export interface EvidenceRef {
   id: string;
@@ -188,6 +189,7 @@ export interface EvidenceRef {
   statement: string;
   observed: boolean;
   confidence: number;
+  verified?: boolean;
 }
 
 export type GapLifecycle =

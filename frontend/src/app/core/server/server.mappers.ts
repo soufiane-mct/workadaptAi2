@@ -268,7 +268,17 @@ export function toGap(dto: ServerGap, employeeId: string): SkillGap {
     evaluated: basis === 'VERIFIED',
     priority: oneOf(dto.priority, PRIORITIES, 'LOW'),
     confidence: dto.confidence,
-    observedFacts: [],
+    // Les faits observés viennent du serveur : l'interface ne les invente pas,
+    // et les affiche à côté de l'inférence.
+    observedFacts: (dto.observed_facts ?? []).map((fait) => ({
+      id: fait.id,
+      at: fait.at,
+      source: oneOf(fait.source, SOURCES, 'COLLECTOR'),
+      statement: fait.label,
+      observed: true,
+      confidence: fait.confidence,
+      verified: fait.verified,
+    })),
     inference: dto.inference,
     sources: dto.sources.filter((source): source is SkillSource =>
       SKILL_SOURCES.includes(source as SkillSource),

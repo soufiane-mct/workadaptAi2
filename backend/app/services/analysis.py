@@ -105,6 +105,33 @@ OUTILS_VERSES: dict[str, str] = {
     "openshift": "kubernetes",
 }
 
+# Formats de formation recommandés par compétence.
+#
+# Cette table est une **règle déterministe et explicable**, pas une
+# inférence : elle associe une compétence à des formats de pratique
+# pertinents. Le serveur en est l'autorité ; le mode démonstration, qui
+# fonctionne sans serveur, porte le miroir local de cette même règle dans
+# `frontend/src/app/core/data/recommendations.ts`.
+FORMATS_PAR_COMPETENCE: dict[str, list[str]] = {
+    "docker": ["PRACTICAL", "PROJECT", "SIMULATION", "MULTIMEDIA"],
+    "cicd": ["PRACTICAL", "PROJECT", "SIMULATION", "MULTIMEDIA"],
+    "kubernetes": ["PRACTICAL", "PROJECT", "SIMULATION", "MULTIMEDIA"],
+    "tests": ["INTERACTIVE", "PRACTICAL", "PROJECT", "MULTIMEDIA"],
+    "angular": ["PROJECT", "MULTIMEDIA", "INTERACTIVE", "AI_TUTORED"],
+    "git": ["MULTIMEDIA", "INTERACTIVE", "PRACTICAL"],
+}
+
+# Formats proposés quand la compétence n'est pas encore référencée.
+FORMATS_PAR_DEFAUT = [
+    "MULTIMEDIA",
+    "INTERACTIVE",
+    "PRACTICAL",
+    "PROJECT",
+    "SIMULATION",
+    "AI_TUTORED",
+    "COLLABORATIVE",
+]
+
 # Inférence affichée pour un écart d'exposition : elle dit explicitement ce
 # que l'observation ne dit pas.
 INFERENCE_EXPOSITION = (
@@ -118,6 +145,19 @@ INFERENCE_DECLARATION = (
     "Compétence déclarée dans le profil, sans manipulation observée : "
     "le niveau retenu est prudent et ne vaut pas évaluation."
 )
+
+
+def formats_recommandes(code: str) -> list[str]:
+    """Formats de formation recommandés pour une compétence.
+
+    La recommandation est **une règle déterministe**, pas une inférence :
+    elle associe la compétence à des formats de pratique pertinents. Le
+    serveur en est l'autorité.
+    """
+    formats = FORMATS_PAR_COMPETENCE.get((code or "").strip().lower())
+    if formats:
+        return list(formats)
+    return list(FORMATS_PAR_DEFAUT)
 
 
 @dataclass
@@ -261,30 +301,63 @@ def _priorite(ecart: int) -> GapPriority:
     return GapPriority.LOW
 
 
+def _inference_exposition(session: Session, gap: SkillGap, label: str) -> str:
+    """Inférence d'un écart d'exposition, fondée sur les faits observés.
+
+    Le texte ne décrit que ce que les faits portent : le nombre
+    d'observations réellement enregistrées et la fenêtre où elles ont eu
+    lieu. Il ne conclut rien sur la maîtrise.
+    """
+    faits = session.scalars(
+        select(Evidence).where(Evidence.gap_id == gap.id).order_by(Evidence.observed_at)
+    ).all()
+    if not faits:
+        return INFERENCE_EXPOSITION
+    premier = faits[0].observed_at
+    dernier = faits[-1].observed_at
+    if len(faits) == 1:
+        moments = f"le {premier.date().isoformat()}"
+    else:
+        moments = f"du {premier.date().isoformat()} au {dernier.date().isoformat()}"
+    return (
+        f"{len(faits)} activité(s) observée(s) sur {label}, {moments} : "
+        "le niveau reste « non évalué ». "
+        "Une exposition ne constitue jamais une preuve de maîtrise, "
+        "une évaluation reste nécessaire."
+    )
+
+
 def exposer(
     session: Session,
     employee_id: str,
     codes: list[str],
     *,
     moment: datetime | None = None,
+    moments: dict[str, datetime] | None = None,
     source: CollectionSource = CollectionSource.COLLECTOR,
 ) -> ResultatAnalyse:
     """Enregistre une exposition observée sur le poste.
 
     L'exposition ne modifie **jamais** une estimation existante et ne produit
-    **jamais** de déficit numérique. Elle crée au besoin :
+    **jamais** de déficit numérique. Elle consigne au besoin :
 
     - une estimation placeholder (`EXPOSITION`, niveau 0, confiance 0, sans
       date d'évaluation) : l'interface affiche « Niveau non évalué » ;
     - un écart de base `EXPOSITION` : PostgreSQL lui attribue un déficit nul ;
-    - une preuve non vérifiée et une notification qui l'annonce comme telle.
+    - une preuve **non vérifiée**, horodatée, qui porte le fait observé ;
+    - une notification qui l'annonce comme telle.
+
+    `moments` porte, pour chaque compétence, l'heure **réelle** du fait
+    observé : la preuve est datée au moment où l'activité a eu lieu, et non
+    au moment de la synchronisation.
 
     Si un écart vérifié existe déjà pour cette compétence, l'exposition
     n'en ajoute pas un second : le déficit réel reste le seul déficit.
     """
     resultat = ResultatAnalyse()
-    instant = moment or datetime.now(UTC)
+    defaut = moment or datetime.now(UTC)
     for code in dict.fromkeys(codes):
+        instant = (moments or {}).get(code) or defaut
         skill = skill_suivie(session, code)
         if skill is None:
             continue
@@ -311,29 +384,43 @@ def exposer(
             continue
 
         ecart = _ecart_exposition(session, employee_id, skill.id)
-        if ecart is not None:
-            if ecart.status == GapLifecycle.SUSPENDU:
-                ecart.status = GapLifecycle.NOUVEAU
-            continue
+        if ecart is None:
+            ecart = SkillGap(
+                employee_id=employee_id,
+                skill_id=skill.id,
+                current_level=NIVEAU_NON_EVALUE,
+                target_level=cible_de(code),
+                basis=GapBasis.EXPOSITION,
+                priority=GapPriority.LOW,
+                confidence=CONFIANCE_EXPOSITION,
+                inference=INFERENCE_EXPOSITION,
+                sources=[source.value],
+                recommended_formats=[],
+                status=GapLifecycle.NOUVEAU,
+                detected_at=instant,
+            )
+            session.add(ecart)
+            session.flush()
+            resultat.nouveaux_ecarts += 1
 
-        ecart = SkillGap(
-            employee_id=employee_id,
-            skill_id=skill.id,
-            current_level=NIVEAU_NON_EVALUE,
-            target_level=cible_de(code),
-            basis=GapBasis.EXPOSITION,
-            priority=GapPriority.LOW,
-            confidence=CONFIANCE_EXPOSITION,
-            inference=INFERENCE_EXPOSITION,
-            sources=[source.value],
-            recommended_formats=[],
-            status=GapLifecycle.NOUVEAU,
-            detected_at=instant,
-        )
-        session.add(ecart)
-        session.flush()
-        resultat.nouveaux_ecarts += 1
+            notifications.notifier(
+                session,
+                employee_id=employee_id,
+                type=AppNotificationType.SKILL_EXPOSED,
+                title=f"Activité observée : {skill.label}",
+                message=(
+                    f"Une activité a été relevée sur {skill.label}. "
+                    "Votre niveau reste « non évalué » : une exposition ne vaut pas "
+                    "évaluation. Passez par une formation puis une évaluation."
+                ),
+                audience=["EMPLOYEE"],
+                link="/app/competences",
+            )
+        elif ecart.status == GapLifecycle.SUSPENDU:
+            ecart.status = GapLifecycle.NOUVEAU
 
+        # Le fait observé est consigné à chaque exposition : c'est lui qui
+        # fonde l'inférence affichée, et il n'est jamais vérifié.
         session.add(
             Evidence(
                 employee_id=employee_id,
@@ -346,19 +433,8 @@ def exposer(
                 payload={"skill": code, "basis": GapBasis.EXPOSITION.value},
             )
         )
-        notifications.notifier(
-            session,
-            employee_id=employee_id,
-            type=AppNotificationType.SKILL_EXPOSED,
-            title=f"Activité observée : {skill.label}",
-            message=(
-                f"Une activité a été relevée sur {skill.label}. "
-                "Votre niveau reste « non évalué » : une exposition ne vaut pas "
-                "évaluation. Passez par une formation puis une évaluation."
-            ),
-            audience=["EMPLOYEE"],
-            link="/app/competences",
-        )
+        session.flush()
+        ecart.inference = _inference_exposition(session, ecart, skill.label)
         resultat.expositions += 1
     return resultat
 
@@ -431,7 +507,7 @@ def declarer(
             confidence=CONFIANCE_DECLARATION,
             inference=INFERENCE_DECLARATION,
             sources=[CollectionSource.CV.value],
-            recommended_formats=[],
+            recommended_formats=formats_recommandes(code),
             status=GapLifecycle.NOUVEAU,
             detected_at=instant,
         )

@@ -88,8 +88,17 @@ import { DataService } from '../../core/data/data.service';
                       <strong>{{ fact.statement }}</strong>
                       <p>{{ when(fact.at) }} · {{ sourceLabel(fact.source) }} · confiance {{ Math.round(fact.confidence * 100) }} %</p>
                     </div>
-                    <span class="wa-chip" [class]="fact.observed ? 'wa-chip wa-chip--success' : 'wa-chip wa-chip--neutral'">
-                      {{ fact.observed ? 'Observé' : 'Déclaré' }}
+                    <span
+                      class="wa-chip"
+                      [class]="
+                        fact.verified
+                          ? 'wa-chip wa-chip--success'
+                          : fact.observed
+                            ? 'wa-chip wa-chip--info'
+                            : 'wa-chip wa-chip--neutral'
+                      "
+                    >
+                      {{ fact.verified ? 'Vérifié' : fact.observed ? 'Observé' : 'Déclaré' }}
                     </span>
                   </div>
                 }

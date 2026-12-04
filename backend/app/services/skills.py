@@ -7,8 +7,8 @@ propriétaire est fait en SQL, jamais dans le frontend.
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Skill, SkillEstimate, SkillGap
-from app.schemas.skills import GapOut, SkillOut
+from app.models import Evidence, Skill, SkillEstimate, SkillGap
+from app.schemas.skills import GapOut, ObservedFactOut, SkillOut
 from app.services import analysis
 
 
@@ -44,7 +44,12 @@ def competences_du_collaborateur(session: Session, employee_id: str) -> list[Ski
 
 
 def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
-    """Écarts actionnables du collaborateur, du plus large au plus étroit."""
+    """Écarts actionnables du collaborateur, du plus large au plus étroit.
+
+    Les faits observés qui fondent chaque écart sont relus et rendus avec
+    lui : l'interface affiche l'inférence **à côté** des faits datés, pour
+    qu'une déduction ne soit jamais prise pour une preuve.
+    """
     lignes = session.execute(
         select(SkillGap, Skill)
         .join(Skill, Skill.id == SkillGap.skill_id)
@@ -52,22 +57,40 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
         .order_by(SkillGap.gap.desc())
     ).all()
 
-    return [
-        GapOut(
-            id=ecart.id,
-            skill_code=skill.code,
-            skill_label=skill.label,
-            current_level=ecart.current_level,
-            target_level=ecart.target_level,
-            gap=ecart.gap,
-            basis=ecart.basis,
-            priority=ecart.priority,
-            confidence=ecart.confidence,
-            inference=ecart.inference,
-            sources=list(ecart.sources or []),
-            recommended_formats=list(ecart.recommended_formats or []),
-            status=ecart.status.value,
-            detected_at=ecart.detected_at,
+    ecarts: list[GapOut] = []
+    for ecart, skill in lignes:
+        faits = session.scalars(
+            select(Evidence)
+            .where(Evidence.gap_id == ecart.id)
+            .order_by(Evidence.observed_at.desc())
+        ).all()
+        ecarts.append(
+            GapOut(
+                id=ecart.id,
+                skill_code=skill.code,
+                skill_label=skill.label,
+                current_level=ecart.current_level,
+                target_level=ecart.target_level,
+                gap=ecart.gap,
+                basis=ecart.basis,
+                priority=ecart.priority,
+                confidence=ecart.confidence,
+                inference=ecart.inference,
+                sources=list(ecart.sources or []),
+                recommended_formats=list(ecart.recommended_formats or []),
+                observed_facts=[
+                    ObservedFactOut(
+                        id=fait.id,
+                        at=fait.observed_at,
+                        source=fait.source.value,
+                        label=fait.label,
+                        verified=fait.verified,
+                        confidence=fait.weight,
+                    )
+                    for fait in faits
+                ],
+                status=ecart.status.value,
+                detected_at=ecart.detected_at,
+            )
         )
-        for ecart, skill in lignes
-    ]
+    return ecarts

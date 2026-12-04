@@ -245,7 +245,8 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
     session.flush()
 
     report = IngestionReport(run_id=execution.id, received=len(batch.events))
-    codes_exposes: list[str] = []
+    # Compétence exposée → heure **réelle** du fait observé le plus récent.
+    codes_exposes: dict[str, datetime] = {}
 
     for evenement in batch.events:
         if evenement.device_id != device.device_id:
@@ -279,7 +280,13 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
         # déduplication qui fait foi, pas le compteur du pilote.
         if session.execute(statement).first() is not None:
             report.accepted += 1
-            codes_exposes.extend(competences_de(evenement))
+            for code in competences_de(evenement):
+                moment_fait = evenement.event_start
+                if moment_fait.tzinfo is None:
+                    moment_fait = moment_fait.replace(tzinfo=UTC)
+                connu = codes_exposes.get(code)
+                if connu is None or moment_fait > connu:
+                    codes_exposes[code] = moment_fait
         else:
             report.duplicates += 1
 
@@ -296,9 +303,26 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
     # Les relevés acceptés alimentent l'analyse des compétences. L'exposition
     # ne prouve aucune maîtrise : elle ne modifie jamais un niveau et ne crée
     # aucun déficit numérique.
+    #
+    # La fenêtre d'analyse est bornée : un fait plus ancien que la fenêtre
+    # configurée reste conservé (le relevé brut demeure la trace) mais n'est
+    # pas réinjecté dans l'analyse — il est périmé.
     if codes_exposes:
-        resultat = analysis.exposer(session, employee_id, codes_exposes, moment=finished)
-        execution.new_gaps = resultat.nouveaux_ecarts
+        limite = finished - timedelta(days=analysis.fenetre_analyse_jours())
+        exposures = {
+            code: moment_fait
+            for code, moment_fait in codes_exposes.items()
+            if moment_fait >= limite
+        }
+        if exposures:
+            resultat = analysis.exposer(
+                session,
+                employee_id,
+                list(exposures),
+                moment=finished,
+                moments=exposures,
+            )
+            execution.new_gaps = resultat.nouveaux_ecarts
 
     session.commit()
     return report

@@ -129,6 +129,7 @@ describe('Conversion des charges utiles serveur', () => {
       inference: 'Écart déduit d’une observation.',
       sources: ['OBSERVED'],
       recommended_formats: ['PRACTICAL', 'FORMAT_INCONNU'],
+      observed_facts: [],
       status: 'NOUVEAU',
       detected_at: '2026-11-03T10:00:00Z',
     };
@@ -172,6 +173,7 @@ describe('Conversion des charges utiles serveur', () => {
       inference: 'Activité observée : le niveau n’est pas évalué.',
       sources: ['COLLECTOR'],
       recommended_formats: [],
+      observed_facts: [],
       status: 'NOUVEAU',
       detected_at: '2026-11-03T10:00:00Z',
     };
@@ -180,6 +182,55 @@ describe('Conversion des charges utiles serveur', () => {
     expect(ecart.basis).toBe('EXPOSITION');
     expect(ecart.evaluated).toBe(false);
     expect(ecart.gap).toBe(0);
+  });
+
+  it('expose les faits observés venus du serveur, sans les recalculer', () => {
+    const gap: ServerGap = {
+      id: 'gap-3',
+      skill_code: 'ANGULAR',
+      skill_label: 'Angular',
+      current_level: 0,
+      target_level: 70,
+      gap: 0,
+      basis: 'EXPOSITION',
+      evaluated: false,
+      priority: 'LOW',
+      confidence: 0,
+      inference: '1 activité(s) observée(s) sur Angular : le niveau reste « non évalué ».',
+      sources: ['COLLECTOR'],
+      recommended_formats: [],
+      observed_facts: [
+        {
+          id: 'fait-1',
+          at: '2026-11-03T23:05:02Z',
+          source: 'COLLECTOR',
+          label: 'Exposition observée — Angular',
+          verified: false,
+          confidence: 0,
+        },
+        {
+          id: 'fait-2',
+          at: '2026-11-04T09:12:00Z',
+          source: 'SOURCE_INCONNUE',
+          label: 'Preuve vérifiée',
+          verified: true,
+          confidence: 0.95,
+        },
+      ],
+      status: 'NOUVEAU',
+      detected_at: '2026-11-03T23:05:02Z',
+    };
+
+    const ecart = toGap(gap, 'emp-1');
+
+    // Les faits viennent du serveur : l'interface ne les invente pas.
+    expect(ecart.observedFacts).toHaveLength(2);
+    expect(ecart.observedFacts[0].statement).toBe('Exposition observée — Angular');
+    expect(ecart.observedFacts[0].observed).toBe(true);
+    expect(ecart.observedFacts[0].verified).toBe(false);
+    // Une source inconnue retombe sur la plus prudente, jamais sur une invention.
+    expect(ecart.observedFacts[1].source).toBe('COLLECTOR');
+    expect(ecart.observedFacts[1].verified).toBe(true);
   });
 
   it('convertit une demande de formation avec les champs exposés par l’interface', () => {

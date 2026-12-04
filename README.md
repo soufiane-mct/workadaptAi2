@@ -94,6 +94,37 @@ doublon. Pour repartir de zéro, relancez `python -m app.db.seed --force`.
 Le mode démonstration reste la référence par défaut : il fonctionne sans
 serveur et sans base de données.
 
+### Ce qui est réellement branché, et ce qui reste simulé
+
+Le backend **n'appelle aucun modèle de langue** : il n'y a ni client HTTP
+sortant ni clé d'API dans `backend/app/`. Tout ce qui ressemble à une
+« analyse intelligente » est du **code déterministe** — table de
+correspondance, règle ou calcul. C'est un choix assumé (aucune donnée
+personnelle ne sort du serveur), et c'est aussi une limite : il n'y a aucune
+génération de texte libre.
+
+**Branché sur des données réelles** (mode serveur) : la synchronisation du
+collecteur et sa déduplication, l'exposition et la déclaration des compétences,
+les écarts et leur déficit calculé par PostgreSQL, les faits observés rendus
+avec chaque écart, la recommandation des formats de formation, les curriculum,
+les documents d'épreuve, la correction (couverture réelle des notions
+attendues, pondérée par les critères du programme), la preuve d'étape, la
+certification, les KPI et les agrégats RH — et le retrait de consentement avec
+révocation immédiate des jetons.
+
+**Simulé, statique ou non branché** (démonstration hors ligne) : le « CV
+analysé » (l'extraction est une étiquette, pas une analyse de document), la
+« transmission à l'IA » (texte fixe), l'entretien IA (script figé, conversation
+locale **non persistée**), le tuteur socratique (templates), le statut des
+agents et des workflows (jeux de démonstration figés), la veille technologique
+(jeu de démonstration, sans route serveur). L'adaptateur `HttpWorkAdaptApi`
+(`/ai/profile`, `/collection/initial|run|retry`) est **conservé** : tous ses
+appelants sont masqués en mode serveur, et il constitue le point d'entrée prévu
+d'un futur service d'inférence.
+
+Le détail, fichier par fichier, est dans
+[le README du backend](backend/README.md#fonctions-danalyse--ce-qui-est-réel-ce-qui-est-simulé).
+
 Documentation :
 
 - [README du frontend](frontend/README.md)

@@ -29,12 +29,28 @@ class SkillOut(BaseModel):
     last_assessed_at: datetime | None
 
 
+class ObservedFactOut(BaseModel):
+    """Fait observé, horodaté et sourcé, qui appuie un écart.
+
+    L'interface affiche ces faits **à côté** de l'inférence : c'est ce qui
+    permet de lire l'analyse sans prendre une déduction pour une preuve.
+    """
+
+    id: UUID
+    at: datetime
+    source: str
+    label: str
+    verified: bool
+    confidence: float
+
+
 class GapOut(BaseModel):
     """Écart actionnable, avec son niveau calculé par PostgreSQL.
 
     `basis` distingue un écart vérifié d'une simple exposition observée : une
     exposition porte un déficit nul et n'est jamais présentée comme un
-    déficit vérifié.
+    déficit vérifié. `observed_facts` porte les faits datés qui fondent
+    l'écart.
     """
 
     id: UUID
@@ -49,6 +65,7 @@ class GapOut(BaseModel):
     inference: str
     sources: list[Any] = Field(default_factory=list)
     recommended_formats: list[Any] = Field(default_factory=list)
+    observed_facts: list[ObservedFactOut] = Field(default_factory=list)
     status: str
     detected_at: datetime
 

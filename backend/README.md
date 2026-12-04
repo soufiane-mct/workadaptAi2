@@ -315,11 +315,99 @@ portent sur les seules compétences **évaluées** ; sans aucune compétence
 évaluée, la moyenne est absente et l'interface affiche « non évalué ».
 
 La fenêtre d'analyse est configurable (`ANALYSIS_WINDOW_DAYS`, 30 jours par
-défaut) : au-delà, l'observation est périmée et n'est pas réinjectée.
+défaut) : un fait plus ancien que la fenêtre reste **conservé** — le relevé
+brut demeure la trace — mais n'est pas réinjecté dans l'analyse, et il est
+périmé.
 
 Les compétences suivies et leurs cibles viennent des packs de connaissance
 (`app/data/knowledge.json`), source canonique du référentiel : le seed, l'analyse
 et l'interface lisent le même fichier.
+
+## Fonctions d'analyse : ce qui est réel, ce qui est simulé
+
+Cette section est un **état des lieux vérifiable**, pas une promesse. Elle
+dit ce que le produit fait aujourd'hui, et ce qu'il ne fait pas.
+
+### Le constat de fond : aucun modèle de langue
+
+Le backend **n'appelle aucun service d'inférence externe** : il n'y a ni
+client HTTP sortant, ni SDK de modèle, ni clé d'API dans `backend/app/`. Tout
+ce qui ressemble à une « analyse intelligente » est du **code déterministe** :
+une table de correspondance, une règle, ou un calcul. C'est un choix assumé —
+le serveur ne peut pas envoyer de données personnelles à un tiers — et c'est
+aussi une limite : il n'y a **aucune** génération de texte libre.
+
+### Ce qui est réellement branché sur des données réelles
+
+| Fonction | Où | Ce qu'elle fait vraiment |
+| --- | --- | --- |
+| Ingestion du collecteur | `app/services/collection.py` | Déduplique par `event_id`, attribue le poste, horodate, et **déduit la compétence observée** d'une table d'outils explicite (`OUTILS_VERSES`) |
+| Exposition | `app/services/analysis.py` | Crée l'estimation placeholder, l'écart sans déficit, la **preuve horodatée** et la notification ; l'inférence affichée est **composée à partir des faits réellement enregistrés** (nombre et fenêtre) |
+| Déclaration | `app/services/analysis.py` | Transforme les outils et le CV déclarés en estimation datée et en écart vérifié, sans jamais réécrire une estimation observée, évaluée ou certifiée |
+| Écarts | `app/services/skills.py` | Le déficit est **calculé par PostgreSQL** (`skill_gaps.gap`), et chaque écart est rendu **avec les faits observés** qui le fondent (`observed_facts`) |
+| Recommandation de formats | `app/services/analysis.py` | Table déterministe par compétence (`FORMATS_PAR_COMPETENCE`) : le serveur en est l'autorité, la démonstration locale en est le miroir |
+| Curriculum de formation | `app/services/training_content.py` | Généré par le serveur à partir du pack de connaissance et du format choisi ; **écrit en base** (`programs`) et relu par l'API |
+| Document d'épreuve | `app/services/evaluation_content.py` | Généré par le serveur selon la méthode et le curriculum ; **écrit en base** (`evaluations.document`) |
+| Correction d'épreuve | `app/services/evaluation.py` | Mesure la **couverture réelle** des notions attendues, pondère par les critères du programme, compare au seuil, et n'ouvre un certificat qu'après réussite |
+| Preuve d'étape | `app/services/verification.py` | Contrôle la présence des étapes, des critères, des commandes et des sorties ; verdict écrit en base (`step_evidence`) |
+| Agrégats RH et KPI | `app/services/pilotage.py` | Calculés en SQL sur les écarts **vérifiés** ; jamais sur une exposition |
+| Purge volontaire | `app/services/purge.py` | Efface les données de collecte, conserve ce qui porte une preuve, journalise le compte rendu |
+
+### Ce qui est déterministe (calcul, pas d'IA)
+
+- **Correction d'épreuve** : la couverture se mesure par la présence réelle
+  des expressions attendues dans la réponse ; une réponse longue hors sujet ne
+  démontre rien. Le score est une moyenne pondérée des critères du programme,
+  comparée au seuil (75/100 par défaut).
+- **Preuve d'étape** : verdict calculé à partir de ce que la personne a
+  réellement fourni ; la confiance du verdict est une constante (0,88 / 0,72 /
+  0,61 selon le verdict), elle n'est pas apprise.
+- **Curriculum et document d'épreuve** : templates et règles déterministes
+  pilotés par le pack de connaissance, le format et le niveau. Ils sont
+  reproductibles : deux executions sur les mêmes entrées donnent le même
+  contenu.
+- **Inférences affichées** : ce sont des **textes déterministes**. L'inférence
+  d'exposition est la seule composée à partir des faits, et elle ne dit que
+  ce que les faits portent.
+- **Pondérations** : les poids de correction (70 % / 45 % et consorts) sont
+  des constantes du code, pas des valeurs apprises.
+
+### Ce qui est simulé, statique, ou non branché
+
+| Élément | État | Où |
+| --- | --- | --- |
+| « CV analysé » | **Simulé** : l'extraction du CV est une étiquette d'interface ; les compétences affichées sont celles du fichier de démonstration, pas d'une analyse de document | `frontend/src/app/features/employee/profile.ts`, `frontend/src/app/core/data/profile.service.ts` |
+| « Transmission à l'IA » (`submitToAi`) | **Simulé** : la fonction renvoie un texte fixe, elle ne contacte aucun service | `frontend/src/app/core/data/profile.service.ts` |
+| Entretien IA | **Simulé et local** : le script et les relances sont écrits en dur, la conversation vit dans des signaux de l'écran et n'est **pas persistée** | `frontend/src/app/features/employee/interview.ts` |
+| Tuteur socratique | **Simulé** : sessions et relances sont des templates, sans moteur de dialogue | `frontend/src/app/core/data/training/builders.ts` |
+| Statut des agents (`AGENTS`) et exécutions de workflows (`WORKFLOWS`) | **Statique** : ce sont des jeux de démonstration figés, jamais alimentés par le serveur | `frontend/src/app/core/data/mock-data.ts` |
+| Veille technologique (`INITIAL_TECH_SIGNALS`) | **Statique** : les signaux sont un jeu de démonstration ; **aucune route serveur ne les expose** | `frontend/src/app/core/data/tech-watch.service.ts` |
+| `HttpWorkAdaptApi` (`/ai/profile`, `/collection/initial|run|retry`) | **Conservé mais non branché** : tous ses appelants sont masqués en mode serveur. Il est le point d'entrée prévu d'un futur service d'inférence ; il n'est pas cassant et n'est pas supprimé | `frontend/src/app/core/api/http.api.ts` |
+
+> Ces éléments appartiennent à la **démonstration hors ligne** (mode `demo`).
+> En mode serveur, l'interface consomme l'API réelle : le diagnostic, les
+> écarts, les formats recommandés, les curriculum, les épreuves, les
+> certificats et les KPI viennent du serveur. Les écrans de démonstration
+> qui n'ont pas d'équivalent serveur (veille, agents, workflows) affichent des
+> données statiques, et le disent.
+
+### La chaîne complète, maillon par maillon
+
+| Maillon | État | Où il est assuré |
+| --- | --- | --- |
+| Inscription → validation administrative | **Branché** | `app/api/v1/auth.py`, `app/api/v1/admin.py`, `app/services/accounts.py` |
+| Consentement | **Branché** | `app/api/v1/profile.py`, `app/services/profile.py` |
+| Synchronisation du collecteur | **Branché** | `app/api/v1/collection.py`, `app/services/collection.py` |
+| Analyse des compétences | **Branché** | `app/services/analysis.py` |
+| Écart et faits observés | **Branché** | `app/services/skills.py`, colonne calculée `skill_gaps.gap` |
+| Recommandation de formats | **Branché** | `app/services/analysis.py` (`formats_recommandes`) |
+| Validation encadrant | **Branché** | `app/api/v1/training.py`, `app/services/training.py` |
+| Formation | **Branché** | `app/services/training.py`, `app/services/training_content.py` |
+| Évaluation | **Branché** | `app/services/evaluation.py`, `app/services/evaluation_content.py` |
+| Certificat | **Branché** | `app/services/evaluation.py` (`_delivrer_certificat`) |
+
+Le parcours entier est vérifié de bout en bout par un test qui n'injecte
+aucun fait à la main : `backend/tests/test_parcours_complet.py`.
 
 ## Consentement, suspension et purge volontaire
 
@@ -855,6 +943,19 @@ compétence n'est pas évaluée, le retrait du consentement arrête et révoque
 l'émission sans rien effacer, et une purge volontaire et auditée permet au
 collaborateur d'effacer ses données brutes de collecte en conservant ses
 niveaux vérifiés, son historique de formation et ses certificats.
+
+Depuis l'incrément C3, les derniers maillons de la chaîne sont branchés et
+l'état des fonctions « IA » est documenté sans complaisance : le serveur
+recommande les formats de formation, expose les **faits observés** avec
+chaque écart, compose l'inférence d'exposition à partir des faits
+réellement enregistrés, applique une **fenêtre d'analyse bornée** (un fait
+périmé est conservé mais n'est plus réinjecté), et le parcours complet —
+inscription, validation, consentement, synchronisation, analyse, écart,
+recommandation, validation encadrant, formation, évaluation, certificat — est
+vérifié de bout en bout par `tests/test_parcours_complet.py`. La section
+« Fonctions d'analyse : ce qui est réel, ce qui est simulé » distingue
+explicitement ce qui est branché, ce qui est déterministe, ce qui est simulé
+et ce qui reste non branché.
 
 Le backend ne dépend plus du frontend : il est utilisable avec n'importe quel
 client HTTP conforme au contrat documenté ci-dessus.
