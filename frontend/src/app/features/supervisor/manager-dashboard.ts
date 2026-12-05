@@ -30,7 +30,7 @@ import { KpiCard } from '../../shared/ui/kpi-card';
       <div class="hero__badge">
         <span class="material-symbols-outlined">groups</span>
         <div>
-          <strong>{{ team().length }} membres suivis</strong>
+          <strong>{{ teamLabel() }}</strong>
           <small>
             Niveau moyen {{ teamAverageLabel() }}{{ teamAverage() === null ? '' : '/100' }} ·
             {{ inTraining() }} en formation
@@ -55,7 +55,9 @@ import { KpiCard } from '../../shared/ui/kpi-card';
           </div>
           <a class="link" routerLink="/app/validations">Tout voir</a>
         </div>
-        @if (pending().length === 0) {
+        @if (loading()) {
+          <p class="wa-loading">Chargement de la file de validation…</p>
+        } @else if (pending().length === 0) {
           <p class="wa-empty">Aucun parcours en attente. La file se remplit dès qu’un écart est traité.</p>
         }
         @for (request of pending().slice(0, 4); track request.id) {
@@ -78,6 +80,14 @@ import { KpiCard } from '../../shared/ui/kpi-card';
           </div>
           <a class="link" routerLink="/app/equipe">Mon équipe</a>
         </div>
+        @if (loading()) {
+          <p class="wa-loading">Chargement de l’équipe…</p>
+        } @else if (team().length === 0) {
+          <p class="wa-empty">
+            Aucun collaborateur ne partage encore ses données avec vous. L’équipe apparaît dès
+            qu’un consentement de partage est donné.
+          </p>
+        }
         @for (member of team().slice(0, 4); track member.id) {
           <div class="member">
             <span class="member__avatar">{{ initials(member.name) }}</span>
@@ -111,7 +121,9 @@ import { KpiCard } from '../../shared/ui/kpi-card';
           </div>
           <a class="link" routerLink="/app/resultats">Tous les résultats</a>
         </div>
-        @if (reports().length === 0) {
+        @if (loading()) {
+          <p class="wa-loading">Chargement des résultats de l’équipe…</p>
+        } @else if (reports().length === 0) {
           <p class="wa-empty">Aucune évaluation corrigée pour l’instant.</p>
         }
         @for (report of reports().slice(0, 4); track report.id) {
@@ -139,7 +151,9 @@ import { KpiCard } from '../../shared/ui/kpi-card';
           </div>
           <a class="link" routerLink="/app/suivi-formations">Suivi</a>
         </div>
-        @if (queued().length === 0) {
+        @if (loading()) {
+          <p class="wa-loading">Chargement des signaux…</p>
+        } @else if (queued().length === 0) {
           <p class="wa-empty">Aucun écart mis en attente.</p>
         }
         @for (gap of queued(); track gap.id) {
@@ -359,6 +373,8 @@ export class ManagerDashboard {
   readonly queued = this.data.queuedGaps;
   readonly team = computed(() => this.data.supervisorTeam());
   readonly formatLabels = FORMAT_LABELS;
+  /** Vrai pendant le chargement : les listes ne sont pas encore connues. */
+  readonly loading = this.data.loading;
 
   /**
    * Niveau moyen de l'équipe.
@@ -379,6 +395,17 @@ export class ManagerDashboard {
   readonly teamAverageLabel = computed(() => {
     const value = this.teamAverage();
     return value === null ? 'non évalué' : String(value);
+  });
+
+  /**
+   * Effectif de l'équipe, au singulier et au pluriel.
+   *
+   * « 1 membre suivi » et « 3 membres suivis » : le compte n'est pas
+   * approximatif, et l'accord reste correct.
+   */
+  readonly teamLabel = computed(() => {
+    const effectif = this.team().length;
+    return effectif === 1 ? '1 membre suivi' : `${effectif} membres suivis`;
   });
 
   readonly inTraining = computed(() => this.team().filter((member) => !!member.activeFormation).length);

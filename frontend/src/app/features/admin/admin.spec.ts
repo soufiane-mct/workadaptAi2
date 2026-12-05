@@ -25,7 +25,10 @@ describe('Espace administrateur : approbation des inscriptions', () => {
     fixture.detectChanges();
   });
 
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
 
   function inscrire(email: string): string {
     return auth.register({
@@ -67,6 +70,7 @@ describe('Espace administrateur : approbation des inscriptions', () => {
   });
 
   it('refuse un rôle avec son motif', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const id = inscrire('nora.martin@exemple.test');
     component.openRefusal(component.accounts().find((account) => account.id === id)!);
     component.refusalReason.set('Le service demandé n’existe pas dans cette équipe.');
@@ -78,6 +82,22 @@ describe('Espace administrateur : approbation des inscriptions', () => {
     );
     expect(component.message()).toContain('a été refusé');
     expect(component.refusalFor()).toBeNull();
+  });
+
+  it('exige une confirmation avant de refuser : un refus annulé ne désactive rien', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const id = inscrire('nora.martin@exemple.test');
+    const compte = component.accounts().find((account) => account.id === id)!;
+    component.openRefusal(compte);
+    component.refusalReason.set('Le service demandé n’existe pas dans cette équipe.');
+
+    await component.refuse(compte);
+
+    expect(confirmSpy).toHaveBeenCalledOnce();
+    expect(component.message()).toContain('annulé');
+    // Le compte reste en attente : rien n'a été refusé.
+    expect(component.pending().total).toBe(1);
+    expect(auth.registeredAccounts()[0].roleRejectionReason).toBeUndefined();
   });
 
   it('affiche le statut de chaque compte', () => {
@@ -117,7 +137,10 @@ describe('Espace administrateur : panneau d’approbation', () => {
     fixture.detectChanges();
   });
 
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
 
   function inscrire(email: string): void {
     auth.register({
@@ -170,6 +193,7 @@ describe('Espace administrateur : panneau d’approbation', () => {
   });
 
   it('affiche un compte refusé comme refusé, avec son motif', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     inscrire('nora.martin@exemple.test');
     const compte = component.pending().accounts[0];
     component.openRefusal(compte);
@@ -189,6 +213,7 @@ describe('Espace administrateur : panneau d’approbation', () => {
   });
 
   it('ne propose plus de décision sur un compte refusé', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     inscrire('nora.martin@exemple.test');
     const compte = component.pending().accounts[0];
     component.openRefusal(compte);
@@ -209,12 +234,39 @@ describe('Espace administrateur : panneau d’approbation', () => {
 });
 
 /**
+ * Limites techniques : la page doit décrire le mode réel.
+ *
+ * En démonstration, la persistance est celle du navigateur et les exports
+ * sont simulés. En mode serveur, ce serait faux : la page ne doit pas
+ * annoncer une persistance navigateur quand PostgreSQL fait foi.
+ */
+describe('Espace administrateur : limites techniques', () => {
+  let fixture: ComponentFixture<AdminPage>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    fixture = TestBed.createComponent(AdminPage);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => localStorage.clear());
+
+  it('décrit la persistance du navigateur en mode démonstration', () => {
+    const texte = (fixture.nativeElement as HTMLElement).textContent ?? '';
+
+    expect(texte).toContain('Simulée dans le navigateur');
+    expect(texte).toContain('CSV / PDF simulés');
+    expect(texte).not.toContain('PostgreSQL, côté serveur');
+  });
+});
+
+/**
  * Affectation de l'encadrant direct.
  *
  * Un collaborateur a au plus un encadrant direct, et ce rattachement est une
  * décision administrative : l'administrateur la prend, le serveur l'applique.
- */
-describe('Espace administrateur : encadrant direct', () => {
+ */describe('Espace administrateur : encadrant direct', () => {
   let fixture: ComponentFixture<AdminPage>;
   let component: AdminPage;
 

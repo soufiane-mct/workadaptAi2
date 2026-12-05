@@ -20,7 +20,7 @@ import { apiErrorMessage } from '../../core/api/api.contract';
           </p>
         </div>
         <div class="page-head__actions">
-          @if (pending().total > 0) {
+          @if (!loading() && pending().total > 0) {
             <span class="wa-chip wa-chip--warning">{{ pending().total }} en attente</span>
           }
           <span class="wa-chip wa-chip--info">{{ kpisOnTarget() }} / {{ kpis().length }} KPI dans la cible</span>
@@ -44,7 +44,11 @@ import { apiErrorMessage } from '../../core/api/api.contract';
         </div>
       </header>
 
-      @if (pending().total > 0) {
+      @if (loading()) {
+        <section class="panel" aria-busy="true">
+          <p class="wa-loading">Chargement de la file d’approbation…</p>
+        </section>
+      } @else if (pending().total > 0) {
         <section class="panel approval" aria-labelledby="approbation-titre">
           <h2 id="approbation-titre">
             {{ pending().total }} inscription(s) attendent une validation
@@ -160,22 +164,28 @@ import { apiErrorMessage } from '../../core/api/api.contract';
       <div class="stat-grid">
         <div class="stat">
           <span>Comptes</span>
-          <strong>{{ accounts().length }}</strong>
+          <strong>{{ loading() ? '—' : accounts().length }}</strong>
           <small>Identités et rôles uniquement</small>
         </div>
         <div class="stat">
           <span>Sources connectées</span>
-          <strong>{{ connectedSources() }} / {{ sources().length }}</strong>
+          <strong>
+            @if (loading()) {
+              —
+            } @else {
+              {{ connectedSources() }} / {{ sources().length }}
+            }
+          </strong>
           <small>Collecte permanente</small>
         </div>
         <div class="stat">
           <span>Agents sains</span>
-          <strong>{{ healthyAgents() }} / {{ agents().length }}</strong>
+          <strong>{{ loading() ? '—' : healthyAgents() + ' / ' + agents().length }}</strong>
           <small>Aucun agent en erreur silencieuse</small>
         </div>
         <div class="stat">
           <span>Traces d’audit</span>
-          <strong>{{ audit().length }}</strong>
+          <strong>{{ loading() ? '—' : audit().length }}</strong>
           <small>Conservées 12 mois</small>
         </div>
       </div>
@@ -188,34 +198,43 @@ import { apiErrorMessage } from '../../core/api/api.contract';
               Une source partielle ne bloque pas la collecte : elle réduit la confiance des
               niveaux estimés et doit rester visible.
             </p>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Source</th>
-                    <th>Rôle</th>
-                    <th>État</th>
-                    <th>Dernière synchro</th>
-                    <th>Éléments</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  @for (source of sources(); track source.code) {
+            @if (loading()) {
+              <p class="wa-loading">Chargement des sources de collecte…</p>
+            } @else if (sources().length === 0) {
+              <p class="wa-empty">
+                Aucune source de collecte enregistrée : le collecteur n’a encore rien
+                synchronisé.
+              </p>
+            } @else {
+              <div class="table-wrap">
+                <table>
+                  <thead>
                     <tr>
-                      <td><strong>{{ source.label }}</strong></td>
-                      <td class="wa-small wa-muted">{{ source.description }}</td>
-                      <td>
-                        <span class="wa-chip" [class]="sourceClass(source.status)">
-                          {{ sourceLabel(source.status) }}
-                        </span>
-                      </td>
-                      <td class="wa-small">{{ source.lastSync ? when(source.lastSync) : '—' }}</td>
-                      <td>{{ source.records ?? 0 }}</td>
+                      <th>Source</th>
+                      <th>Rôle</th>
+                      <th>État</th>
+                      <th>Dernière synchro</th>
+                      <th>Éléments</th>
                     </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    @for (source of sources(); track source.code) {
+                      <tr>
+                        <td><strong>{{ source.label }}</strong></td>
+                        <td class="wa-small wa-muted">{{ source.description }}</td>
+                        <td>
+                          <span class="wa-chip" [class]="sourceClass(source.status)">
+                            {{ sourceLabel(source.status) }}
+                          </span>
+                        </td>
+                        <td class="wa-small">{{ source.lastSync ? when(source.lastSync) : '—' }}</td>
+                        <td>{{ source.records ?? 0 }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
           </section>
 
           <section class="panel">
@@ -224,20 +243,26 @@ import { apiErrorMessage } from '../../core/api/api.contract';
               Les 13 KPI du CDC sont suivis en continu. Un KPI hors cible n’est pas corrigé
               manuellement : il déclenche une analyse.
             </p>
-            <div class="kpi-list">
-              @for (kpi of kpis(); track kpi.code) {
-                <div class="kpi-line">
-                  <div class="kpi-line__main">
-                    <strong>{{ kpi.label }}</strong>
-                    <small>{{ kpi.definition }}</small>
+            @if (loading()) {
+              <p class="wa-loading">Chargement des indicateurs…</p>
+            } @else if (kpis().length === 0) {
+              <p class="wa-empty">Aucun indicateur n’est disponible pour le moment.</p>
+            } @else {
+              <div class="kpi-list">
+                @for (kpi of kpis(); track kpi.code) {
+                  <div class="kpi-line">
+                    <div class="kpi-line__main">
+                      <strong>{{ kpi.label }}</strong>
+                      <small>{{ kpi.definition }}</small>
+                    </div>
+                    <div class="kpi-line__value" [class.kpi-line__value--off]="!isOnTarget(kpi)">
+                      {{ kpi.current }}{{ unit(kpi) }}
+                      <small>cible {{ kpi.target }}{{ unit(kpi) }}</small>
+                    </div>
                   </div>
-                  <div class="kpi-line__value" [class.kpi-line__value--off]="!isOnTarget(kpi)">
-                    {{ kpi.current }}{{ unit(kpi) }}
-                    <small>cible {{ kpi.target }}{{ unit(kpi) }}</small>
-                  </div>
-                </div>
-              }
-            </div>
+                }
+              </div>
+            }
           </section>
 
           <section class="panel">
@@ -250,7 +275,9 @@ import { apiErrorMessage } from '../../core/api/api.contract';
               d’approbation et de refus se prennent dans le panneau d’approbation, ci-dessus.
             </p>
 
-            @if (accounts().length === 0) {
+            @if (loading()) {
+              <p class="wa-loading">Chargement de l’annuaire des comptes…</p>
+            } @else if (accounts().length === 0) {
               <p class="wa-empty">Aucun compte enregistré pour l’instant.</p>
             } @else {
               <ul class="account-list">
@@ -404,8 +431,19 @@ import { apiErrorMessage } from '../../core/api/api.contract';
               </div>
               <div>
                 <span>Persistance</span>
-                <strong>Simulée dans le navigateur</strong>
-                <small>Comptes, session et espaces collaborateur dans le navigateur ; une future API remplacera ce stockage.</small>
+                @if (serverMode) {
+                  <strong>PostgreSQL, côté serveur</strong>
+                  <small>
+                    Comptes, session et données métier sont conservés par le serveur ; le
+                    navigateur ne garde que la session ouverte.
+                  </small>
+                } @else {
+                  <strong>Simulée dans le navigateur</strong>
+                  <small>
+                    Comptes, session et espaces collaborateur dans le navigateur ; le mode
+                    serveur les conserve en PostgreSQL.
+                  </small>
+                }
               </div>
               <div>
                 <span>Données métier</span>
@@ -414,23 +452,37 @@ import { apiErrorMessage } from '../../core/api/api.contract';
               </div>
               <div>
                 <span>Exports</span>
-                <strong>CSV / PDF simulés et étiquetés</strong>
-                <small>Aucun export réel n’est produit sans service serveur.</small>
+                @if (serverMode) {
+                  <strong>CSV réels et anonymisés</strong>
+                  <small>
+                    Exports RH agrégés produits par le serveur ; le journal nominatif reste
+                    réservé à l’administrateur.
+                  </small>
+                } @else {
+                  <strong>CSV / PDF simulés et étiquetés</strong>
+                  <small>Aucun export réel n’est produit sans service serveur.</small>
+                }
               </div>
             </div>
           </section>
 
           <section class="panel">
             <h2>Dernières traces</h2>
-            <div class="traces">
-              @for (entry of audit().slice(0, 6); track entry.id) {
-                <div class="trace">
-                  <strong>{{ entry.action }}</strong>
-                  <p>{{ entry.detail }}</p>
-                  <small>{{ entry.actor }} · {{ when(entry.at) }} · {{ entry.ip }}</small>
-                </div>
-              }
-            </div>
+            @if (loading()) {
+              <p class="wa-loading">Chargement du journal d’audit…</p>
+            } @else if (audit().length === 0) {
+              <p class="wa-empty">Aucune trace d’audit pour le moment.</p>
+            } @else {
+              <div class="traces">
+                @for (entry of audit().slice(0, 6); track entry.id) {
+                  <div class="trace">
+                    <strong>{{ entry.action }}</strong>
+                    <p>{{ entry.detail }}</p>
+                    <small>{{ entry.actor }} · {{ when(entry.at) }} · {{ entry.ip }}</small>
+                  </div>
+                }
+              </div>
+            }
           </section>
         </div>
       </div>
@@ -757,6 +809,9 @@ export class AdminPage {
   /** Vrai quand le serveur est l'autorité des données. */
   readonly serverMode = this.data.serverMode;
 
+  /** Vrai pendant le chargement : les compteurs ne sont pas encore connus. */
+  readonly loading = this.data.loading;
+
   readonly message = signal('');
   readonly error = signal('');
   readonly busy = signal(false);
@@ -967,11 +1022,24 @@ export class AdminPage {
     this.refusalReason.set('');
   }
 
-  /** Refuse le rôle demandé d'un compte : le motif est conservé par le serveur. */
+  /**
+   * Refuse le rôle demandé d'un compte : le motif est conservé par le serveur.
+   *
+   * Le refus désactive le compte : il perd tout accès protégé. L'action est
+   * donc confirmée explicitement, après le motif, avant d'appeler le serveur.
+   */
   async refuse(account: User): Promise<void> {
     const motif = this.refusalReason().trim();
     if (motif.length < 5) {
       this.error.set('Le motif du refus doit comporter au moins 5 caractères.');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Refuser le rôle demandé par ${account.name} ? Le compte sera désactivé et n’ouvrira plus aucun espace protégé.`,
+    );
+    if (!confirmed) {
+      this.error.set('');
+      this.message.set('Refus annulé : le compte reste en attente de validation.');
       return;
     }
     this.busy.set(true);

@@ -23,22 +23,22 @@ import { DataService } from '../../core/data/data.service';
       <div class="stat-grid">
         <div class="stat">
           <span>Résultats</span>
-          <strong>{{ reports().length }}</strong>
+          <strong>{{ loading() ? '—' : reports().length }}</strong>
           <small>Évaluations corrigées</small>
         </div>
         <div class="stat">
           <span>Taux de réussite</span>
-          <strong>{{ passRate() }} %</strong>
+          <strong>{{ loading() ? '—' : passRate() + ' %' }}</strong>
           <small>Score ≥ seuil de la formation</small>
         </div>
         <div class="stat">
           <span>Score moyen</span>
-          <strong>{{ average() }}/100</strong>
+          <strong>{{ loading() ? '—' : average() + '/100' }}</strong>
           <small>Sur les résultats enregistrés</small>
         </div>
         <div class="stat">
           <span>Certificats</span>
-          <strong>{{ certificates().length }}</strong>
+          <strong>{{ loading() ? '—' : certificates().length }}</strong>
           <small>Adossés à une réussite</small>
         </div>
       </div>
@@ -106,8 +106,17 @@ import { DataService } from '../../core/data/data.service';
               </div>
             </article>
           }
-          @if (filtered().length === 0) {
-            <p class="empty">Aucun résultat dans ce filtre.</p>
+          @if (loading()) {
+            <p class="wa-loading">Chargement des résultats de l’équipe…</p>
+          } @else if (filtered().length === 0) {
+            <p class="wa-empty">
+              @if (reports().length === 0) {
+                Aucune évaluation corrigée n’est partagée avec vous. Les résultats apparaissent
+                dès qu’un collaborateur a passé son épreuve et partage ses données.
+              } @else {
+                Aucun résultat dans ce filtre.
+              }
+            </p>
           }
         </div>
       </section>
@@ -226,6 +235,8 @@ export class ResultsPage {
   );
   readonly certificates = this.data.supervisorCertificates;
   readonly methodLabels = EVALUATION_METHOD_LABELS;
+  /** Vrai pendant le chargement : les résultats ne sont pas encore connus. */
+  readonly loading = this.data.loading;
 
   readonly filters: { value: 'ALL' | 'REUSSI' | 'ECHOUE'; label: string }[] = [
     { value: 'ALL', label: 'Tous' },
