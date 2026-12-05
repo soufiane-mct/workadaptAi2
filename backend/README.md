@@ -560,7 +560,8 @@ elle aussi un port fidèle de l'agent du frontend
 | `POST /api/v1/evaluations/epreuves/{id}/remettre` | propriétaire | Remet l'épreuve : le serveur corrige et rend le rapport |
 | `GET /api/v1/evaluations/epreuves/{id}/rapport` | propriétaire | Rapport de correction : score, seuil, exigences bloquantes |
 | `POST /api/v1/evaluations/epreuves/{id}/finaliser` | propriétaire | Clôture le cycle : certificat ou remédiation |
-| `GET /api/v1/evaluations/certificats` | `EMPLOYEE`, `MANAGER`, `ADMIN` | Certificats du collaborateur, ou tous pour les rôles encadrants |
+| `GET /api/v1/evaluations/equipe` | `MANAGER`, `ADMIN` | Résultats d'évaluation de l'équipe : épreuve **et** correction jointes, nom du collaborateur, périmètre et consentement appliqués par le serveur |
+| `GET /api/v1/evaluations/certificats` | `EMPLOYEE`, `MANAGER`, `ADMIN` | Certificats du collaborateur, ou ceux de l'équipe pour les rôles encadrants (consentement de partage compris) |
 | `GET /api/v1/evaluations/remediations` | `EMPLOYEE` | Remédiations du collaborateur |
 
 ### Les cinq méthodes d'évaluation
@@ -769,7 +770,8 @@ serveur, en SQL ou en garde de service : l'interface ne retranche rien.
 | `GET /api/v1/formations/equipe` | Suivi d'équipe restreint à l'équipe, consentement de partage compris |
 | `POST /api/v1/formations/demandes/{id}/decision` | Refus `403` si la demande ne relève pas de l'équipe (« ne relève pas de votre équipe ») |
 | `GET /api/v1/formations/demandes/{id}` et `/programme`, `/progression`, `/preuves` | Refus `403` hors équipe |
-| `GET /api/v1/evaluations/certificats` | Certificats de l'équipe uniquement (`ADMIN` conserve la vue globale) |
+| `GET /api/v1/evaluations/certificats` | Certificats de l'équipe uniquement (`ADMIN` conserve la vue globale), et seulement si le collaborateur a partagé |
+| `GET /api/v1/evaluations/equipe` | Résultats d'évaluation de l'équipe : équipe **et** consentement de partage ; `403` pour le collaborateur et les ressources humaines |
 | `GET /api/v1/notifications`, `/non-lues`, `POST /{id}/lue`, `POST /tout-lire` | Notification d'un collaborateur d'un autre encadrant : invisible et non marquable (`404`) |
 
 Une notification **globale** (sans collaborateur) reste visible par tous les

@@ -48,6 +48,7 @@ import {
   toReportExport,
   toSkill,
   toSkillTrend,
+  toTeamReport,
   toTrainingNeed,
   toTrainingRequest,
   toUser,
@@ -222,12 +223,19 @@ export class ServerDataService {
     await this.loadTrainingDetails(demandes.map(toTrainingRequest));
   }
 
-  /** Curriculum, progression, épreuves et rapports de chaque parcours. */
+  /**
+   * Curriculum, progression, épreuves et rapports de chaque parcours.
+   *
+   * Les épreuves et leurs rapports ne sont lus que pour le **collaborateur** :
+   * ils appartiennent à son espace. L'encadrant obtient les résultats de son
+   * équipe par `/evaluations/equipe`, qui joint la correction à l'épreuve.
+   */
   private async loadTrainingDetails(demandes: TrainingRequest[]): Promise<void> {
     const programmes: TrainingProgram[] = [];
     const progressions: TrainingProgress[] = [];
     const evaluations: EvaluationRecord[] = [];
     const reports: EvaluationReport[] = [];
+    const role = this.session.role();
 
     for (const demande of demandes) {
       // La session peut avoir été fermée pendant le chargement (déconnexion
@@ -250,6 +258,12 @@ export class ServerDataService {
           toProgress(progression, programme?.id ?? demande.trainingId, demande.startedAt),
         );
       }
+      if (role !== 'EMPLOYEE') {
+        // L'épreuve d'un autre collaborateur n'est pas lisible depuis
+        // l'espace encadrant : le serveur la refuse, et l'interface ne doit
+        // pas multiplier des appels doomed to fail.
+        continue;
+      }
       const epreuves = await this.tryOrUndefined(() =>
         this.api.evaluationsForRequest(demande.id),
       );
@@ -270,18 +284,32 @@ export class ServerDataService {
 
     this._programs.set(programmes);
     this._progresses.set(progressions);
-    this._evaluations.set(evaluations);
-    this._reports.set(reports);
+    if (role === 'EMPLOYEE') {
+      this._evaluations.set(evaluations);
+      this._reports.set(reports);
+    }
   }
 
-  /** Demandes en attente de décision, pour le superviseur. */
+  /**
+   * Demandes en attente de décision, pour le superviseur.
+   *
+   * Les résultats de l'équipe et ses certificats sont lus sur les endpoints
+   * d'encadrement : le serveur filtre le périmètre (équipe réelle) et le
+   * consentement de partage. Aucun endpoint collaborateur n'est appelé ici.
+   */
   async loadValidations(): Promise<void> {
-    const [equipe, validations] = await Promise.all([
+    const [equipe, validations, resultats, certificats] = await Promise.all([
       this.api.teamTrainingRequests(),
       this.api.pendingTrainingRequests(),
+      this.api.teamEvaluations(),
+      this.api.certificates(),
     ]);
     this._requests.set(equipe.map(toTrainingRequest));
     this._validationQueue.set(validations.map(toTrainingRequest));
+    this._reports.set(resultats.map(toTeamReport));
+    this._certificates.set(
+      certificats.map((certificat) => toCertificate(certificat, this.employeeName())),
+    );
     await this.loadTrainingDetails(equipe.map(toTrainingRequest));
   }
 

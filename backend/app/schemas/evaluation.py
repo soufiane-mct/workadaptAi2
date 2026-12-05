@@ -62,6 +62,28 @@ class EvaluationRecordOut(BaseModel):
     corrected_at: datetime
 
 
+class TeamEvaluationOut(BaseModel):
+    """Résultat d'évaluation d'un membre de l'équipe, pour l'encadrant.
+
+    L'épreuve et sa correction sont livrées ensemble : l'encadrant n'a pas
+    à appeler un endpoint collaborateur pour lire le résultat de son équipe,
+    et le serveur reste seul juge du périmètre affiché.
+    """
+
+    id: UUID
+    request_id: UUID
+    employee_id: str
+    employee_name: str
+    method: EvaluationMethod
+    status: EvaluationStatus
+    score: float | None = None
+    passed: bool | None = None
+    pass_score: int = 75
+    decision: str | None = None
+    report: dict[str, Any] = Field(default_factory=dict)
+    corrected_at: datetime | None = None
+
+
 class CertificateOut(BaseModel):
     """Certificat interne, sans valeur réglementaire."""
 
@@ -70,6 +92,7 @@ class CertificateOut(BaseModel):
     request_id: UUID
     evaluation_id: UUID
     employee_id: str
+    employee_name: str = ""
     formation_title: str
     skill_label: str
     method: EvaluationMethod

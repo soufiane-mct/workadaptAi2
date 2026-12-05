@@ -1106,6 +1106,15 @@ export interface EvaluationReport {
   recommendations: NextRecommendation[];
   at: string;
   attempt: number;
+  /**
+   * Collaborateur concerné.
+   *
+   * Présent pour les résultats d'équipe : l'encadrant lit le résultat de
+   * ses collaborateurs. Absent pour les résultats personnels, où le lecteur
+   * est déjà la personne évaluée.
+   */
+  employeeId?: string;
+  employeeName?: string;
 }
 
 /* ------------------------------------------------------------------ *

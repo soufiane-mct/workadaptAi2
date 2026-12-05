@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { Certificate, TrainingRequest } from '../models';
+import { Certificate, TrainingProgram, TrainingRequest } from '../models';
 import { DataService } from './data.service';
 import { ServerDataService } from '../server/server-data.service';
 
@@ -15,6 +15,7 @@ describe('Garde d’évaluation — mode serveur', () => {
   let data: DataService;
   let requests: ReturnType<typeof signal<TrainingRequest[]>>;
   let certificats: ReturnType<typeof signal<Certificate[]>>;
+  let programs: ReturnType<typeof signal<TrainingProgram[]>>;
 
   function demande(statut: TrainingRequest['status']): TrainingRequest {
     return {
@@ -61,6 +62,7 @@ describe('Garde d’évaluation — mode serveur', () => {
     localStorage.clear();
     requests = signal<TrainingRequest[]>([demande('COMPLETED')]);
     certificats = signal<Certificate[]>([]);
+    programs = signal<TrainingProgram[]>([]);
 
     TestBed.configureTestingModule({
       providers: [
@@ -69,6 +71,7 @@ describe('Garde d’évaluation — mode serveur', () => {
           useValue: {
             requests,
             certificates: certificats,
+            programs,
           },
         },
       ],
@@ -105,5 +108,20 @@ describe('Garde d’évaluation — mode serveur', () => {
       allowed: false,
       reason: 'Demande de formation introuvable.',
     });
+  });
+
+  it('affiche le titre du curriculum quand il est chargé', () => {
+    programs.set([
+      { id: 'parcours-1', requestId: 'demande-1', title: 'Git — parcours interactif' },
+    ] as unknown as TrainingProgram[]);
+
+    expect(data.parcoursTitle('demande-1')).toBe('Git — parcours interactif');
+  });
+
+  it('retombe sur l’objet de la demande, jamais sur un identifiant technique', () => {
+    // Tant que le curriculum n'est pas chargé, le titre reste lisible.
+    expect(data.parcoursTitle('demande-1')).toBe('Travail collaboratif avec Git');
+    // Une demande inconnue ne doit pas laisser fuir un identifiant brut.
+    expect(data.parcoursTitle('demande-inconnue')).toBe('Parcours');
   });
 });

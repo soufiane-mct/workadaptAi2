@@ -23,6 +23,11 @@ describe('État serveur', () => {
     certificates: ReturnType<typeof vi.fn>;
     pendingTrainingRequests: ReturnType<typeof vi.fn>;
     teamTrainingRequests: ReturnType<typeof vi.fn>;
+    teamEvaluations: ReturnType<typeof vi.fn>;
+    evaluationsForRequest: ReturnType<typeof vi.fn>;
+    evaluationReport: ReturnType<typeof vi.fn>;
+    trainingProgram: ReturnType<typeof vi.fn>;
+    trainingProgress: ReturnType<typeof vi.fn>;
     kpis: ReturnType<typeof vi.fn>;
     trainingNeeds: ReturnType<typeof vi.fn>;
     skillTrends: ReturnType<typeof vi.fn>;
@@ -52,6 +57,11 @@ describe('État serveur', () => {
       certificates: vi.fn().mockResolvedValue([]),
       pendingTrainingRequests: vi.fn().mockResolvedValue([]),
       teamTrainingRequests: vi.fn().mockResolvedValue([]),
+      teamEvaluations: vi.fn().mockResolvedValue([]),
+      evaluationsForRequest: vi.fn().mockResolvedValue([]),
+      evaluationReport: vi.fn().mockResolvedValue(null),
+      trainingProgram: vi.fn().mockResolvedValue(null),
+      trainingProgress: vi.fn().mockResolvedValue(null),
       kpis: vi.fn().mockResolvedValue([]),
       trainingNeeds: vi.fn().mockResolvedValue([]),
       skillTrends: vi.fn().mockResolvedValue([]),
@@ -237,6 +247,80 @@ describe('État serveur', () => {
     expect(data().validationQueue()).toHaveLength(1);
   });
 
+  it('lit les résultats de l’équipe sur l’endpoint d’encadrement', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('MANAGER') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+    api.teamEvaluations.mockResolvedValue([resultatDEquipeDeBase()]);
+
+    await data().load();
+
+    expect(api.teamEvaluations).toHaveBeenCalled();
+    expect(data().evaluationReports()).toHaveLength(1);
+    expect(data().evaluationReports()[0].score).toBe(82);
+    expect(data().evaluationReports()[0].employeeName).toBe('Nora Martin');
+  });
+
+  it('n’appelle aucun endpoint collaborateur depuis l’espace encadrant', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('MANAGER') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+    api.teamTrainingRequests.mockResolvedValue([demandeDeBase()]);
+
+    await data().load();
+
+    // Les épreuves et les rapports appartiennent à l’espace collaborateur :
+    // le serveur les refuse à l’encadrant, l’interface ne les sollicite pas.
+    expect(api.evaluationsForRequest).not.toHaveBeenCalled();
+    expect(api.evaluationReport).not.toHaveBeenCalled();
+  });
+
+  it('lit les certificats de l’équipe pour l’encadrant', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('MANAGER') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+    api.certificates.mockResolvedValue([
+      {
+        id: 'cert-1',
+        serial: 'WA-2026-1',
+        request_id: 'req-1',
+        evaluation_id: 'eval-1',
+        employee_id: 'emp-2',
+        employee_name: 'Yanis Benali',
+        formation_title: 'TypeScript',
+        skill_label: 'TypeScript',
+        method: 'KNOWLEDGE_TEST',
+        format: 'PRACTICAL',
+        score: 90,
+        level_before: 30,
+        level_after: 80,
+        criteria: [],
+        issued_at: '2026-11-20T10:00:00Z',
+      },
+    ]);
+
+    await data().load();
+
+    expect(api.certificates).toHaveBeenCalled();
+    expect(data().certificates()).toHaveLength(1);
+    expect(data().certificates()[0].employeeName).toBe('Yanis Benali');
+  });
+
   it('remonte l’erreur du service sans laisser d’état incohérent', async () => {
     api.profile.mockRejectedValue(new Error('Service indisponible.'));
 
@@ -279,6 +363,42 @@ function profilDeBase() {
     past_trainings: [],
     preferences: {},
     onboarding_completed_at: null,
+  };
+}
+
+/** Résultat d'évaluation d'un membre de l'équipe, tel que le serveur le renvoie. */
+function resultatDEquipeDeBase() {
+  return {
+    id: 'eval-1',
+    request_id: 'req-1',
+    employee_id: 'emp-2',
+    employee_name: 'Nora Martin',
+    method: 'KNOWLEDGE_TEST',
+    status: 'CORRIGEE',
+    score: 82,
+    passed: true,
+    pass_score: 75,
+    decision: 'REUSSI',
+    report: {
+      id: 'rep-1',
+      evaluationId: 'eval-1',
+      requestId: 'req-1',
+      method: 'KNOWLEDGE_TEST',
+      score: 82,
+      passScore: 75,
+      decision: 'REUSSI',
+      criteria: [],
+      strengths: [],
+      gaps: [],
+      blocking: [],
+      feedback: [],
+      levelBefore: 45,
+      levelAfter: 82,
+      recommendations: [],
+      at: '2026-11-20T10:00:00Z',
+      attempt: 1,
+    },
+    corrected_at: '2026-11-20T10:00:00Z',
   };
 }
 

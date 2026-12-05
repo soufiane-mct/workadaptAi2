@@ -29,6 +29,7 @@ from app.schemas.evaluation import (
     EvaluationRecordOut,
     FinalizationOut,
     RemediationOut,
+    TeamEvaluationOut,
 )
 from app.services import equipe as equipe_service
 from app.services import evaluation, training
@@ -72,7 +73,7 @@ def _record(record: EvaluationRecord) -> EvaluationRecordOut:
     )
 
 
-def _certificat(certificate: Certificate) -> CertificateOut:
+def _certificat(certificate: Certificate, employee_name: str = "") -> CertificateOut:
     """Vue publique d'un certificat."""
     return CertificateOut(
         id=certificate.id,
@@ -80,6 +81,7 @@ def _certificat(certificate: Certificate) -> CertificateOut:
         request_id=certificate.request_id,
         evaluation_id=certificate.evaluation_id,
         employee_id=certificate.employee_id,
+        employee_name=employee_name,
         formation_title=certificate.formation_title,
         skill_label=certificate.skill_label,
         method=certificate.method,
@@ -355,6 +357,80 @@ def finaliser(
     )
 
 
+def _noms_par_employe(session: Session) -> dict[str, str]:
+    """Noms des collaborateurs, indexés par identifiant métier.
+
+    La vue d'encadrement nomme la personne concernée : le nom vient du
+    serveur, jamais d'une déduction côté interface.
+    """
+    return {
+        utilisateur.employee_id: utilisateur.full_name
+        for utilisateur in session.scalars(select(User).where(User.employee_id.is_not(None))).all()
+        if utilisateur.employee_id
+    }
+
+
+@router.get("/equipe", response_model=list[TeamEvaluationOut])
+def lister_equipe(
+    current_user: User = Depends(require_validated_account),
+    session: Session = Depends(get_db),
+) -> list[TeamEvaluationOut]:
+    """Résultats d'évaluation de l'équipe de l'encadrant.
+
+    L'encadrant ne voit que les résultats de **ses** collaborateurs, et
+    seulement ceux qu'ils ont partagés avec lui : le retrait du consentement
+    suspend la projection nominative. L'administrateur de la plateforme
+    conserve l'autorité globale. Le collaborateur n'a pas d'équipe : cet
+    espace ne lui est pas ouvert, et les ressources humaines ont leurs propres
+    agrégats.
+
+    La correction est jointe à l'épreuve : l'encadrant n'a pas à appeler un
+    endpoint réservé au collaborateur pour lire le résultat de son équipe.
+    """
+    identifiants: list[str] | None
+    if current_user.role == Role.MANAGER:
+        identifiants = equipe_service.collaborateurs_partageant(session, current_user)
+    elif current_user.role == Role.ADMIN:
+        identifiants = None
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cet espace de résultats est réservé à l’encadrant et à l’administrateur.",
+        )
+
+    resultats = evaluation.resultats_de_l_equipe(session, identifiants)
+    if not resultats:
+        return []
+
+    noms = _noms_par_employe(session)
+
+    equipe: list[TeamEvaluationOut] = []
+    for item, record in resultats:
+        # Seule une épreuve **corrigée** est un résultat : une épreuve en
+        # cours n'a ni score, ni décision. La lister ici ferait croire à un
+        # résultat absent, ou à un 0 trompeur.
+        if record is None:
+            continue
+        rapport = dict(record.report or {})
+        equipe.append(
+            TeamEvaluationOut(
+                id=item.id,
+                request_id=item.request_id,
+                employee_id=item.employee_id,
+                employee_name=noms.get(item.employee_id, item.employee_id),
+                method=item.method,
+                status=item.status,
+                score=float(record.score),
+                passed=bool(record.passed),
+                pass_score=int(rapport.get("passScore") or 75),
+                decision=str(rapport.get("decision") or ("REUSSI" if record.passed else "ECHOUE")),
+                report=rapport,
+                corrected_at=record.corrected_at,
+            )
+        )
+    return equipe
+
+
 @router.get("/certificats", response_model=list[CertificateOut])
 def lister_certificats(
     current_user: User = Depends(require_validated_account),
@@ -364,11 +440,14 @@ def lister_certificats(
 
     Un encadrant ne consulte que les certificats de **son équipe** : un
     certificat atteste d'un parcours, pas d'un secret, mais il ne franchit
-    jamais la frontière d'un autre encadrant. L'administrateur de la
-    plateforme conserve l'autorité globale.
+    jamais la frontière d'un autre encadrant. Le consentement de partage
+    s'applique : sans partage explicite, l'encadrant ne voit pas le
+    certificat. L'administrateur de la plateforme conserve l'autorité
+    globale.
     """
+    noms = _noms_par_employe(session)
     if current_user.role == Role.MANAGER:
-        equipe = equipe_service.collaborateurs_de(session, current_user)
+        equipe = equipe_service.collaborateurs_partageant(session, current_user)
         certificats = list(
             session.scalars(
                 select(Certificate)
@@ -376,19 +455,28 @@ def lister_certificats(
                 .order_by(Certificate.issued_at.desc())
             ).all()
         )
-        return [_certificat(certificate) for certificate in certificats]
+        return [
+            _certificat(certificate, noms.get(certificate.employee_id, ""))
+            for certificate in certificats
+        ]
     if current_user.role == Role.ADMIN:
         certificats = list(
             session.scalars(select(Certificate).order_by(Certificate.issued_at.desc())).all()
         )
-        return [_certificat(certificate) for certificate in certificats]
+        return [
+            _certificat(certificate, noms.get(certificate.employee_id, ""))
+            for certificate in certificats
+        ]
     if current_user.employee_id is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Aucun espace collaborateur n’est rattaché à ce compte.",
         )
     certificats = evaluation.certificats_du_collaborateur(session, current_user.employee_id)
-    return [_certificat(certificate) for certificate in certificats]
+    return [
+        _certificat(certificate, noms.get(certificate.employee_id, ""))
+        for certificate in certificats
+    ]
 
 
 @router.get("/remediations", response_model=list[RemediationOut])

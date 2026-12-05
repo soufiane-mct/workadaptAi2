@@ -57,6 +57,7 @@ import {
   ServerSkill,
   ServerSkillHistory,
   ServerSkillTrend,
+  ServerTeamEvaluation,
   ServerTrainingNeed,
   ServerTrainingProgress,
   ServerTrainingRequest,
@@ -511,6 +512,33 @@ export function toReport(dto: ServerEvaluationRecord): EvaluationReport {
   };
 }
 
+/**
+ * Résultat d'évaluation d'un membre de l'équipe.
+ *
+ * L'identité du collaborateur est jointe au rapport : l'encadrant lit le
+ * résultat de **son** équipe, et le nom affiché vient du serveur.
+ */
+export function toTeamReport(dto: ServerTeamEvaluation): EvaluationReport {
+  const rapport = toReport({
+    id: dto.id,
+    evaluation_id: dto.id,
+    request_id: dto.request_id,
+    score: dto.score ?? 0,
+    passed: dto.passed ?? false,
+    pass_score: dto.pass_score,
+    decision: dto.decision ?? 'ECHOUE',
+    blocking_failures: [],
+    criterion_results: [],
+    report: dto.report ?? {},
+    corrected_at: dto.corrected_at ?? new Date().toISOString(),
+  });
+  return {
+    ...rapport,
+    employeeId: dto.employee_id,
+    employeeName: dto.employee_name,
+  };
+}
+
 export function toCertificate(dto: ServerCertificate, employeeName: string): Certificate {
   return {
     id: dto.id,
@@ -518,7 +546,9 @@ export function toCertificate(dto: ServerCertificate, employeeName: string): Cer
     trainingId: dto.request_id,
     evaluationId: dto.evaluation_id,
     employeeId: dto.employee_id,
-    employeeName,
+    // Le serveur nomme le titulaire du certificat : c'est lui qui connaît le
+    // collaborateur concerné, y compris pour un certificat d'équipe.
+    employeeName: dto.employee_name || employeeName,
     formationTitle: dto.formation_title,
     skillLabel: dto.skill_label,
     method: dto.method,

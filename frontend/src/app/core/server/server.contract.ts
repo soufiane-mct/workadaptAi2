@@ -308,12 +308,35 @@ export interface ServerEvaluationRecord {
   corrected_at: string;
 }
 
+/**
+ * Résultat d'évaluation d'un membre de l'équipe.
+ *
+ * L'épreuve et sa correction sont livrées ensemble : l'encadrant lit le
+ * résultat de son équipe sans passer par un endpoint collaborateur.
+ */
+export interface ServerTeamEvaluation {
+  id: string;
+  request_id: string;
+  employee_id: string;
+  employee_name: string;
+  method: EvaluationMethod;
+  status: string;
+  score: number | null;
+  passed: boolean | null;
+  pass_score: number;
+  decision: string | null;
+  report: Record<string, unknown>;
+  corrected_at: string | null;
+}
+
 export interface ServerCertificate {
   id: string;
   serial: string;
   request_id: string;
   evaluation_id: string;
   employee_id: string;
+  /** Nom du titulaire : fourni par le serveur, y compris pour un certificat d'équipe. */
+  employee_name?: string;
   formation_title: string;
   skill_label: string;
   method: EvaluationMethod;
@@ -583,6 +606,13 @@ export abstract class ServerApi {
   abstract finalizeEvaluation(evaluationId: string): Promise<ServerFinalization>;
 
   abstract certificates(): Promise<ServerCertificate[]>;
+
+  /**
+   * Résultats d'évaluation de l'équipe de l'encadrant.
+   *
+   * Le serveur filtre : périmètre de l'encadrant et consentement de partage.
+   */
+  abstract teamEvaluations(): Promise<ServerTeamEvaluation[]>;
 
   abstract remediations(): Promise<ServerRemediation[]>;
 

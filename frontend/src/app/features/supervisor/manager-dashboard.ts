@@ -394,7 +394,7 @@ export class ManagerDashboard {
   });
 
   titleFor(requestId: string): string {
-    return this.data.programFor(requestId)?.title ?? requestId;
+    return this.data.parcoursTitle(requestId);
   }
 
   initials(name: string): string {

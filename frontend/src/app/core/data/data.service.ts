@@ -442,6 +442,21 @@ export class DataService {
     return this.programs().find((program) => program.requestId === requestId);
   }
 
+  /**
+   * Titre lisible d'un parcours.
+   *
+   * Le curriculum est la source du titre ; en attendant son chargement, ou
+   * s'il est absent, l'objet de la demande prend le relais. Un identifiant
+   * technique ne doit jamais être présenté à l'utilisateur comme un titre.
+   */
+  parcoursTitle(requestId: string): string {
+    const programme = this.programFor(requestId);
+    if (programme?.title) {
+      return programme.title;
+    }
+    return this.requestById(requestId)?.subject ?? 'Parcours';
+  }
+
   progressFor(requestId: string): TrainingProgress | undefined {
     return this.progresses().find((progress) => progress.requestId === requestId);
   }
@@ -575,7 +590,7 @@ export class DataService {
       ...this.requests().map((request) => request.employeeId),
       ...this.certificates().map((certificate) => certificate.employeeId),
       ...this.evaluationReports()
-        .map((report) => this.requestById(report.requestId)?.employeeId ?? '')
+        .map((report) => this.employeeOfReport(report))
         .filter(Boolean),
     ]);
 
@@ -595,9 +610,7 @@ export class DataService {
           (certificate) => certificate.employeeId === employeeId,
         );
         const reports = this.evaluationReports()
-          .filter(
-            (report) => this.requestById(report.requestId)?.employeeId === employeeId,
-          )
+          .filter((report) => this.employeeOfReport(report) === employeeId)
           .sort((a, b) => b.at.localeCompare(a.at));
         const lastReport = reports[0];
         // En mode serveur, les compétences d'un autre collaborateur ne sont
@@ -616,6 +629,8 @@ export class DataService {
           name:
             (profile ? `${profile.firstName} ${profile.lastName}`.trim() : '') ||
             requests[0]?.employeeName ||
+            certificates[0]?.employeeName ||
+            reports[0]?.employeeName ||
             'Collaborateur',
           email: profile?.email ?? '',
           role: 'EMPLOYEE' as const,
@@ -658,11 +673,21 @@ export class DataService {
     return this.trainingInProgress().filter((request) => !blocked.has(request.employeeId));
   });
 
+  /**
+   * Collaborateur concerné par un résultat.
+   *
+   * Les résultats d'équipe portent leur collaborateur ; les résultats
+   * personnels sont rattachés à la demande qui les a produits.
+   */
+  private employeeOfReport(report: EvaluationReport): string {
+    return report.employeeId ?? this.requestById(report.requestId)?.employeeId ?? '';
+  }
+
   /** Rapports d'évaluation visibles par le superviseur (consentement respecté). */
   readonly supervisorReports = computed(() => {
     const blocked = this.supervisorBlocked();
     return this.evaluationReports().filter(
-      (report) => !blocked.has(this.requestById(report.requestId)?.employeeId ?? ''),
+      (report) => !blocked.has(this.employeeOfReport(report)),
     );
   });
 

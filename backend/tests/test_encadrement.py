@@ -351,6 +351,7 @@ def test_un_encadrant_ne_voit_pas_les_certificats_d_un_autre(session) -> None:
 
     affecter(collaborateur, manager_b)
     entetes_collaborateur = connexion(EMAIL_COLLABORATEUR, MOT_DE_PASSE_INSCRIPTION)
+    autoriser_le_partage(entetes_collaborateur)
     demande = demander_un_parcours(entetes_collaborateur)
     creer_un_certificat(session, collaborateur.employee_id, demande["id"])
 
@@ -363,6 +364,23 @@ def test_un_encadrant_ne_voit_pas_les_certificats_d_un_autre(session) -> None:
     certificats_b = client.get("/api/v1/evaluations/certificats", headers=entetes_manager_b())
     assert certificats_b.status_code == 200
     assert any(item["employee_id"] == collaborateur.employee_id for item in certificats_b.json())
+
+
+def test_sans_consentement_l_encadrant_ne_voit_pas_le_certificat(session) -> None:
+    """Le retrait du consentement suspend la projection des certificats."""
+    seed(session, MOT_DE_PASSE)
+    manager_b = creer_compte(EMAIL_MANAGER_B, Role.MANAGER)
+    collaborateur = creer_compte(EMAIL_COLLABORATEUR, Role.EMPLOYEE)
+    assert collaborateur is not None
+
+    affecter(collaborateur, manager_b)
+    entetes_collaborateur = connexion(EMAIL_COLLABORATEUR, MOT_DE_PASSE_INSCRIPTION)
+    demande = demander_un_parcours(entetes_collaborateur)
+    creer_un_certificat(session, collaborateur.employee_id, demande["id"])
+
+    certificats = client.get("/api/v1/evaluations/certificats", headers=entetes_manager_b())
+    assert certificats.status_code == 200
+    assert all(item["employee_id"] != collaborateur.employee_id for item in certificats.json())
 
 
 def test_un_encadrant_ne_voit_pas_les_notifications_d_un_collaborateur_d_un_autre(

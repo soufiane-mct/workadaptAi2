@@ -33,6 +33,7 @@ import {
   ServerSkillTrend,
   ServerStepEvidence,
   ServerStepEvidenceIn,
+  ServerTeamEvaluation,
   ServerTokenPair,
   ServerTrainingNeed,
   ServerTrainingProgress,
@@ -317,6 +318,10 @@ export class HttpServerApi extends ServerApi {
 
   certificates(): Promise<ServerCertificate[]> {
     return this.get('/evaluations/certificats');
+  }
+
+  teamEvaluations(): Promise<ServerTeamEvaluation[]> {
+    return this.get('/evaluations/equipe');
   }
 
   remediations(): Promise<ServerRemediation[]> {

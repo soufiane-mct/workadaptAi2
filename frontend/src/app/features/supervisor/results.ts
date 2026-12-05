@@ -73,6 +73,9 @@ import { DataService } from '../../core/data/data.service';
                 </div>
                 <h3>{{ titleFor(report) }}</h3>
                 <p class="wa-small wa-muted">
+                  @if (report.employeeName) {
+                    <span>{{ report.employeeName }} · </span>
+                  }
                   Seuil {{ report.passScore }}/100 · niveau {{ report.levelBefore }} →
                   {{ report.levelAfter }}/100 · {{ when(report.at) }}
                 </p>
@@ -257,7 +260,7 @@ export class ResultsPage {
   });
 
   titleFor(report: EvaluationReport): string {
-    return this.data.programFor(report.requestId)?.title ?? report.requestId;
+    return this.data.parcoursTitle(report.requestId);
   }
 
   certificateFor(requestId: string) {

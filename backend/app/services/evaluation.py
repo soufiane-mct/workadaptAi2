@@ -633,6 +633,33 @@ def remediations_du_collaborateur(session: Session, employee_id: str) -> list[Re
     )
 
 
+def resultats_de_l_equipe(
+    session: Session, employee_ids: list[str] | None = None
+) -> list[tuple[Evaluation, EvaluationRecord | None]]:
+    """Épreuves et corrections des collaborateurs indiqués.
+
+    `employee_ids` restreint la projection à l'équipe de l'encadrant. Sans
+    équipe fournie, la projection est complète (usage interne). La correction
+    est jointe à l'épreuve : l'encadrant lit le résultat de son équipe sans
+    passer par un endpoint réservé au collaborateur.
+    """
+    requete = select(Evaluation)
+    if employee_ids is not None:
+        requete = requete.where(Evaluation.employee_id.in_(employee_ids))
+    epreuves = list(session.scalars(requete.order_by(Evaluation.created_at.desc())).all())
+    if not epreuves:
+        return []
+    corrections = {
+        record.evaluation_id: record
+        for record in session.scalars(
+            select(EvaluationRecord).where(
+                EvaluationRecord.evaluation_id.in_([item.id for item in epreuves])
+            )
+        ).all()
+    }
+    return [(item, corrections.get(item.id)) for item in epreuves]
+
+
 # --- Cycle de vie -----------------------------------------------------------
 
 

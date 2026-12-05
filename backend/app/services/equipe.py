@@ -17,7 +17,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import User
+from app.models import Consent, User
 from app.models.enums import Role
 from app.services import audit
 
@@ -48,6 +48,29 @@ def collaborateurs_de(session: Session, encadrant: User) -> list[str]:
         )
     ).all()
     return [identifiant for identifiant in identifiants if identifiant]
+
+
+def collaborateurs_partageant(session: Session, encadrant: User) -> list[str]:
+    """Collaborateurs directs de l'encadrant qui **partagent** avec lui.
+
+    Deux filtres se cumulent : l'appartenance à l'équipe réellement affectée,
+    et le consentement explicite de partage. Le retrait du consentement
+    suspend toute projection nominative vers l'encadrement : l'encadrant ne
+    voit plus les résultats de ce collaborateur.
+    """
+    equipe = collaborateurs_de(session, encadrant)
+    if not equipe:
+        return []
+    partages = {
+        consentement.employee_id
+        for consentement in session.scalars(
+            select(Consent).where(
+                Consent.employee_id.in_(equipe),
+                Consent.share_with_supervisor.is_(True),
+            )
+        ).all()
+    }
+    return [identifiant for identifiant in equipe if identifiant in partages]
 
 
 def est_collaborateur(session: Session, encadrant_id: uuid.UUID, employee_id: str | None) -> bool:
