@@ -998,6 +998,16 @@ def _progression_niveau(
         estimation.last_assessed_at = _now()
         estimation.trend = 1 if reussi else 0
     gap.current_level = niveau
+    # L'écart suit la base réelle du niveau : après une évaluation, la
+    # confiance et l'inférence ne peuvent plus décrire une simple
+    # déclaration. Elles sont réécrites ici pour que toute lecture de la
+    # ligne d'écart — écran collaborateur, encadrant, RH — reste exacte.
+    gap.confidence = 0.95
+    gap.inference = (
+        f"Niveau vérifié par l'évaluation du {_now().date().isoformat()} : "
+        f"{niveau}/100 pour une cible de {gap.target_level}. "
+        "L'activité du poste ne prouve pas la maîtrise : c'est l'épreuve qui l'établit."
+    )
 
 
 def _reinjecter_resultat(

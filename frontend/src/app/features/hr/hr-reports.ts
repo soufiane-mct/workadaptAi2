@@ -22,13 +22,21 @@ interface ExportResult {
         <div>
           <h1>Rapports et exports</h1>
           <p>
-            Les exports sont simulés : aucun fichier réel n’est produit sans service serveur. Chaque
-            export est étiqueté comme tel, agrégé et non nominatif. Un CSV ne contient jamais de
-            nom d’employé ni de score individuel.
+            @if (serverMode) {
+              Les exports sont produits par le serveur : le contenu est réellement calculé à
+              partir des données agrégées, puis anonymisé. Chaque export est agrégé et non
+              nominatif : un CSV ne contient jamais de nom d’employé ni de score individuel.
+            } @else {
+              Les exports sont simulés : aucun fichier réel n’est produit sans service serveur.
+              Chaque export est étiqueté comme tel, agrégé et non nominatif. Un CSV ne contient
+              jamais de nom d’employé ni de score individuel.
+            }
           </p>
         </div>
         <div class="page-head__actions">
-          <span class="wa-chip wa-chip--warning">Exports simulés</span>
+          <span class="wa-chip" [class.wa-chip--warning]="!serverMode" [class.wa-chip--success]="serverMode">
+            {{ serverMode ? 'Exports produits par le serveur' : 'Exports simulés' }}
+          </span>
           <span class="wa-chip wa-chip--success">Agrégé · non nominatif</span>
         </div>
       </header>
@@ -43,7 +51,7 @@ interface ExportResult {
         <div class="stat">
           <span>Exports disponibles</span>
           <strong>{{ exportsList().length }}</strong>
-          <small>Historique simulé</small>
+          <small>{{ serverMode ? 'Catalogue du serveur' : 'Historique simulé' }}</small>
         </div>
         <div class="stat">
           <span>CSV</span>
@@ -114,7 +122,7 @@ interface ExportResult {
 
             <button class="btn btn--primary" type="button" style="margin-top: 10px" (click)="generate()">
               <span class="material-symbols-outlined">output</span>
-              Générer l’export (simulé)
+              {{ serverMode ? 'Générer l’export' : 'Générer l’export (simulé)' }}
             </button>
           </section>
 
@@ -156,7 +164,7 @@ interface ExportResult {
                             Aperçu
                           </button>
                           <button class="btn btn--small" type="button" (click)="download(item)">
-                            Télécharger (simulé)
+                            {{ serverMode ? 'Voir le contenu' : 'Télécharger (simulé)' }}
                           </button>
                         </div>
                       </td>
@@ -282,6 +290,9 @@ interface ExportResult {
 export class HrReportsPage {
   private readonly data = inject(DataService);
 
+  /** Vrai quand l'interface consomme l'API réelle : l'export est produit. */
+  readonly serverMode = this.data.serverMode;
+
   readonly kinds: { value: ReportKind; label: string }[] = [
     { value: 'KPI', label: 'Synthèse des 13 KPI' },
     { value: 'NEEDS', label: 'Besoins de formation agrégés' },
@@ -313,14 +324,27 @@ export class HrReportsPage {
     this.exportsList().reduce((sum, item) => sum + item.records, 0),
   );
 
+  /**
+   * Nombre de lignes attendues pour l'export demandé.
+   *
+   * Les volumes viennent du serveur : le nombre d'écarts, de certificats ou
+   * d'entrées d'audit est celui de la plateforme, pas celui de l'espace
+   * personnel du compte connecté — qui est vide pour les ressources
+   * humaines.
+   */
   readonly estimatedRecords = computed(() => {
+    const catalogue = this.data.reports().find((item) => item.type === this.kind());
     switch (this.kind()) {
       case 'NEEDS':
-        return this.data.needs().length;
+        return catalogue?.records ?? this.data.needs().length;
       case 'CERTIFICATIONS':
-        return new Set(this.data.issuedCertificates().map((cert) => cert.skillLabel)).size;
+        return (
+          this.data.certificationsAgregat()?.total ??
+          catalogue?.records ??
+          new Set(this.data.issuedCertificates().map((cert) => cert.skillLabel)).size
+        );
       case 'AUDIT':
-        return this.data.auditEntries().length;
+        return catalogue?.records ?? this.data.auditEntries().length;
       default:
         return this.data.kpis().length;
     }
@@ -361,12 +385,16 @@ export class HrReportsPage {
     };
 
     if (this.data.serverMode) {
-      const contenu = await this.data.generateExport(this.kind());
-      this.generatedExports.update((list) => [exportItem, ...list]);
-      this.previewData.set(exportItem);
-      this.previewText.set(contenu ?? '');
+      const genere = await this.data.generateExport(this.kind());
+      // Le nombre de lignes est celui que le serveur a réellement produit :
+      // l'interface ne l'estime pas.
+      const lignes = genere?.records ?? item.records;
+      const entree: ReportExport = { ...exportItem, records: lignes };
+      this.generatedExports.update((list) => [entree, ...list]);
+      this.previewData.set(entree);
+      this.previewText.set(genere?.content ?? '');
       this.message.set(
-        `Export « ${item.title} » généré par le serveur : ${item.records} lignes, anonymisées.`,
+        `Export « ${item.title} » généré par le serveur : ${lignes} lignes, anonymisées.`,
       );
       this.messageOk.set(true);
       return;
@@ -381,13 +409,41 @@ export class HrReportsPage {
     this.setPreview(exportItem);
   }
 
-  preview(item: ReportExport): void {
+  /**
+   * Aperçu d'un export.
+   *
+   * En mode serveur, l'aperçu est le contenu **réellement produit** par
+   * l'API : l'interface ne fabrique pas un CSV local. En démonstration, il
+   * reste simulé, et le message le dit.
+   */
+  async preview(item: ReportExport): Promise<void> {
+    if (this.data.serverMode && item.type) {
+      const genere = await this.data.generateExport(item.type);
+      if (genere) {
+        this.previewData.set({ ...item, records: genere.records });
+        this.previewText.set(genere.content);
+        this.message.set(
+          `Aperçu produit par le serveur de « ${item.title} » (${item.format}) : ${genere.records} lignes agrégées.`,
+        );
+        this.messageOk.set(true);
+        return;
+      }
+    }
     this.setPreview(item);
     this.message.set(`Aperçu simulé de « ${item.title} » (${item.format}).`);
     this.messageOk.set(true);
   }
 
   download(item: ReportExport): void {
+    if (this.data.serverMode) {
+      this.message.set(
+        `Le contenu de « ${item.title} » (${item.format}, ${item.records} lignes) est produit ` +
+          'par le serveur et affiché ci-contre : le téléchargement du fichier n’est pas branché.',
+      );
+      this.messageOk.set(true);
+      this.setPreview(item);
+      return;
+    }
     this.message.set(
       `Téléchargement simulé de « ${item.title} » (${item.format}, ${item.records} lignes). ` +
         'Le fichier n’existe pas : seules les données agrégées sont listées ci-contre.',

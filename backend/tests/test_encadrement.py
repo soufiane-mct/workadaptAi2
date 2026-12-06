@@ -342,6 +342,38 @@ def test_un_encadrant_ne_suit_pas_la_equipe_d_un_autre(session) -> None:
     assert any(item["id"] == demande["id"] for item in equipe_b.json())
 
 
+def test_le_suivi_d_equipe_expose_la_progression_reelle(session) -> None:
+    """Le suivi d'encadrement lit la progression, pas une estimation.
+
+    Défaut corrigé : la liste d'équipe renvoyait toujours `progress_percent`
+    à 0, sans unités ni minutes. L'encadrant lisait « 0 % », « 0 / 0 » et
+    « 0 h » pour un parcours terminé à 100 %, et « — » pour un score
+    d'épreuve pourtant corrigé.
+    """
+    seed(session, MOT_DE_PASSE)
+
+    equipe = client.get("/api/v1/formations/equipe", headers=connexion(EMAIL_MANAGER_A))
+    assert equipe.status_code == 200, equipe.text
+    parcours = equipe.json()
+    assert parcours, "le jeu de démonstration comporte un parcours d'équipe"
+
+    termine = next(item for item in parcours if item["status"] == "COMPLETED")
+    assert termine["progress_percent"] == 100, "un parcours terminé est à 100 %"
+    assert termine["units_total"] > 0, "le parcours expose ses unités"
+    assert termine["units_done"] == termine["units_total"], "toutes les unités sont terminées"
+    assert termine["minutes_spent"] > 0, "le temps de curriculum validé est restitué"
+    assert termine["evaluation_score"] is not None, "la dernière épreuve corrigée a un score"
+    assert termine["evaluation_passed"] is True, "la dernière épreuve corrigée est une réussite"
+
+    # Une demande qui n'a pas encore de parcours ne prétend rien.
+    en_attente = [item for item in parcours if item["status"] == "PENDING"]
+    for item in en_attente:
+        assert item["progress_percent"] == 0
+        assert item["units_done"] == 0, "aucune unité n'est terminée avant le démarrage"
+        assert item["minutes_spent"] == 0, "aucun temps n'est crédité avant le démarrage"
+        assert item["evaluation_score"] is None
+
+
 def test_un_encadrant_ne_voit_pas_les_certificats_d_un_autre(session) -> None:
     """Un certificat n'est visible que par l'encadrant du collaborateur."""
     seed(session, MOT_DE_PASSE)

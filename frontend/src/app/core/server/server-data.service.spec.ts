@@ -24,12 +24,16 @@ describe('État serveur', () => {
     pendingTrainingRequests: ReturnType<typeof vi.fn>;
     teamTrainingRequests: ReturnType<typeof vi.fn>;
     teamEvaluations: ReturnType<typeof vi.fn>;
+    teamSkills: ReturnType<typeof vi.fn>;
+    teamMembers: ReturnType<typeof vi.fn>;
     evaluationsForRequest: ReturnType<typeof vi.fn>;
     evaluationReport: ReturnType<typeof vi.fn>;
     trainingProgram: ReturnType<typeof vi.fn>;
     trainingProgress: ReturnType<typeof vi.fn>;
     kpis: ReturnType<typeof vi.fn>;
     trainingNeeds: ReturnType<typeof vi.fn>;
+    rhBoucle: ReturnType<typeof vi.fn>;
+    rhCertifications: ReturnType<typeof vi.fn>;
     skillTrends: ReturnType<typeof vi.fn>;
     exports: ReturnType<typeof vi.fn>;
     auditEntries: ReturnType<typeof vi.fn>;
@@ -58,12 +62,38 @@ describe('État serveur', () => {
       pendingTrainingRequests: vi.fn().mockResolvedValue([]),
       teamTrainingRequests: vi.fn().mockResolvedValue([]),
       teamEvaluations: vi.fn().mockResolvedValue([]),
+      teamSkills: vi.fn().mockResolvedValue([]),
+      teamMembers: vi.fn().mockResolvedValue([]),
       evaluationsForRequest: vi.fn().mockResolvedValue([]),
       evaluationReport: vi.fn().mockResolvedValue(null),
       trainingProgram: vi.fn().mockResolvedValue(null),
       trainingProgress: vi.fn().mockResolvedValue(null),
       kpis: vi.fn().mockResolvedValue([]),
       trainingNeeds: vi.fn().mockResolvedValue([]),
+      rhBoucle: vi.fn().mockResolvedValue({
+        ecarts_detectes: 3,
+        parcours_generes: 2,
+        parcours_approuves: 1,
+        formations_terminees: 1,
+        evaluations_corrigees: 1,
+        certificats_delivres: 1,
+      }),
+      rhCertifications: vi.fn().mockResolvedValue({
+        total: 2,
+        average_score: 91.5,
+        skills: [
+          {
+            skill: 'Angular',
+            count: 2,
+            average_score: 91.5,
+            methods: ['KNOWLEDGE_TEST'],
+            formats: ['INTERACTIVE'],
+          },
+        ],
+        methods: [{ method: 'KNOWLEDGE_TEST', count: 2, average_score: 91.5, share: 100 }],
+        formats: [{ format: 'INTERACTIVE', count: 2, share: 100 }],
+        timeline: [{ month: '2026-12', count: 2, average_score: 91.5, share: 100 }],
+      }),
       skillTrends: vi.fn().mockResolvedValue([]),
       exports: vi.fn().mockResolvedValue([]),
       auditEntries: vi.fn().mockResolvedValue([]),
@@ -328,6 +358,85 @@ describe('État serveur', () => {
 
     expect(data().error()).not.toBe('');
     expect(data().loading()).toBe(false);
+  });
+
+  it('lit les compétences et les membres de l’équipe sur les endpoints d’encadrement', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('MANAGER') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+    api.teamSkills.mockResolvedValue([
+      {
+        employee_id: 'emp-2',
+        code: 'angular',
+        label: 'Angular',
+        category: 'Interfaces',
+        level: 70,
+        target: 80,
+        confidence: 0.95,
+        trend: 1,
+        source: 'CERTIFIED',
+        evaluated: true,
+        last_assessed_at: '2026-12-01T10:00:00Z',
+      },
+    ]);
+    api.teamMembers.mockResolvedValue([
+      {
+        employee_id: 'emp-2',
+        full_name: 'Yanis Benali',
+        department: 'Ingénierie',
+        job_title: 'Développeur front',
+        status: 'ACTIVE',
+      },
+    ]);
+
+    await data().load();
+
+    expect(api.teamSkills).toHaveBeenCalled();
+    expect(api.teamMembers).toHaveBeenCalled();
+    expect(data().teamSkills()).toHaveLength(1);
+    expect(data().teamSkills()[0].level).toBe(70);
+    expect(data().teamMembers()[0].name).toBe('Yanis Benali');
+    expect(data().teamMembers()[0].jobTitle).toBe('Développeur front');
+  });
+
+  it('lit les compteurs agrégés de la boucle pour les ressources humaines', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('RH') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+
+    await data().load();
+
+    expect(api.rhBoucle).toHaveBeenCalled();
+    expect(data().boucle()?.certificatsDelivres).toBe(1);
+  });
+
+  it('lit les certificats agrégés pour les ressources humaines', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: sessionDeBase('RH') },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+
+    await data().load();
+
+    expect(api.rhCertifications).toHaveBeenCalled();
+    expect(data().certificationsAgregat()?.total).toBe(2);
+    // Les codes techniques sont traduits en libellés lisibles.
+    expect(data().certificationsAgregat()?.skills[0].methods).toEqual(['Test de connaissances']);
+    expect(data().certificationsAgregat()?.methods[0].method).toBe('Test de connaissances');
   });
 });
 

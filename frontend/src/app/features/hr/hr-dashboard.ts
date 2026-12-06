@@ -364,38 +364,86 @@ export class HrDashboard {
       .slice(0, 3),
   );
 
-  readonly funnel = computed(() => [
-    {
-      label: 'Écarts détectés',
-      value: this.data.gaps().length,
-      hint: 'Toutes origines confondues : collecte, entretien, veille.',
-    },
-    {
-      label: 'Parcours générés',
-      value: this.data.requests().length,
-      hint: 'Curriculum complet produit avant validation.',
-    },
-    {
-      label: 'Parcours approuvés',
-      value: this.data.requests().filter((request) => request.status !== 'PENDING' && request.status !== 'REJECTED').length,
-      hint: 'Décision humaine tracée.',
-    },
-    {
-      label: 'Formations terminées',
-      value: this.data.completedTrainings().length,
-      hint: 'Preuve de fin déposée, conditions réelles atteintes.',
-    },
-    {
-      label: 'Évaluations corrigées',
-      value: this.data.evaluationReports().length,
-      hint: 'Chaque résultat provient d’une épreuve réellement passée.',
-    },
-    {
-      label: 'Certificats délivrés',
-      value: this.data.issuedCertificates().length,
-      hint: 'Uniquement après réussite au seuil de la formation.',
-    },
-  ]);
+  /**
+   * Boucle de développement : volumes réels.
+   *
+   * En mode serveur, les compteurs viennent de l'agrégat calculé par le
+   * serveur. La démonstration garde ses propres volumes : les libellés et
+   * les précisions sont identiques dans les deux modes.
+   */
+  readonly funnel = computed(() => {
+    const boucle = this.data.boucle();
+    if (boucle) {
+      return [
+        {
+          label: 'Écarts détectés',
+          value: boucle.ecartsDetectes,
+          hint: 'Toutes origines confondues : collecte, entretien, veille.',
+        },
+        {
+          label: 'Parcours générés',
+          value: boucle.parcoursGeneres,
+          hint: 'Curriculum complet produit avant validation.',
+        },
+        {
+          label: 'Parcours approuvés',
+          value: boucle.parcoursApprouves,
+          hint: 'Décision humaine tracée.',
+        },
+        {
+          label: 'Formations terminées',
+          value: boucle.formationsTerminees,
+          hint: 'Preuve de fin déposée, conditions réelles atteintes.',
+        },
+        {
+          label: 'Évaluations corrigées',
+          value: boucle.evaluationsCorrigees,
+          hint: 'Chaque résultat provient d’une épreuve réellement passée.',
+        },
+        {
+          label: 'Certificats délivrés',
+          value: boucle.certificatsDelivres,
+          hint: 'Uniquement après réussite au seuil de la formation.',
+        },
+      ];
+    }
+    return [
+      {
+        label: 'Écarts détectés',
+        value: this.data.gaps().length,
+        hint: 'Toutes origines confondues : collecte, entretien, veille.',
+      },
+      {
+        label: 'Parcours générés',
+        value: this.data.requests().length,
+        hint: 'Curriculum complet produit avant validation.',
+      },
+      {
+        label: 'Parcours approuvés',
+        value: this.data
+          .requests()
+          .filter(
+            (request) => request.status !== 'PENDING' && request.status !== 'REJECTED',
+          ).length,
+        hint: 'Décision humaine tracée.',
+      },
+      {
+        label: 'Formations terminées',
+        value: this.data.completedTrainings().length,
+        hint: 'Preuve de fin déposée, conditions réelles atteintes.',
+      },
+      {
+        label: 'Évaluations corrigées',
+        value: this.data.evaluationReports().length,
+        hint: 'Chaque résultat provient d’une épreuve réellement passée.',
+      },
+      {
+        label: 'Certificats délivrés',
+        value: this.data.issuedCertificates().length,
+        hint: 'Uniquement après réussite au seuil de la formation.',
+      },
+    ];
+  });
 
   readonly formatMix = computed(() => {
     const requests = this.data.requests();

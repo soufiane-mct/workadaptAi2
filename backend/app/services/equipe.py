@@ -73,6 +73,27 @@ def collaborateurs_partageant(session: Session, encadrant: User) -> list[str]:
     return [identifiant for identifiant in equipe if identifiant in partages]
 
 
+def membres_de(session: Session, encadrant: User) -> list[User]:
+    """Comptes des collaborateurs **directs** de l'encadrant.
+
+    Le périmètre est celui de l'affectation administrative : un collaborateur
+    sans encadrant affecté n'apparaît chez personne, et un encadrant ne voit
+    que les siens. Les comptes désactivés restent listés : l'encadrant doit
+    savoir qu'un collaborateur a quitté l'équipe.
+    """
+    return list(
+        session.scalars(
+            select(User)
+            .where(
+                User.manager_id == encadrant.id,
+                User.role == Role.EMPLOYEE,
+                User.employee_id.is_not(None),
+            )
+            .order_by(User.full_name)
+        ).all()
+    )
+
+
 def est_collaborateur(session: Session, encadrant_id: uuid.UUID, employee_id: str | None) -> bool:
     """Vrai si le collaborateur est rattaché directement à cet encadrant."""
     if not employee_id:

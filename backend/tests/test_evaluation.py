@@ -167,6 +167,18 @@ def texte_couvrant(texte: str, prefixe: str = "Attendu") -> str:
     )
 
 
+def bareme(session, epreuve: dict) -> dict:
+    """Document d'épreuve conservé en base : il porte le barème.
+
+    La copie publique servie par l'API ne contient plus les bonnes réponses :
+    c'est délibéré. Les tests de correction lisent donc la source, comme le
+    correcteur du serveur.
+    """
+    item = session.get(Evaluation, UUID(epreuve["id"]))
+    assert item is not None
+    return dict(item.document or {})
+
+
 def reponses_solides(document: dict, method: str) -> dict:
     """Réponses parfaites pour l'épreuve : le collaborateur maîtrise le sujet."""
     if method == "KNOWLEDGE_TEST":
@@ -272,6 +284,38 @@ def test_les_cinq_methodes_produisent_des_epreuves_distinctes(session) -> None:
     assert len(identifiants) == 5
 
 
+def test_le_bareme_ne_quitte_pas_le_serveur(session) -> None:
+    """Le document d'épreuve ne doit pas contenir les bonnes réponses.
+
+    Envoyé au navigateur, le barème se lit dans les outils de développement :
+    l'épreuve ne prouve alors plus rien. Le serveur corrige avec le document
+    conservé en base, la copie publique n'en porte pas le barème.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+
+    for method in METHODES:
+        epreuve = ouvrir_epreuve(entetes, request, method)
+        document = epreuve["document"]
+        questions = [
+            question
+            for section in document.get("sections", [])
+            for question in section.get("questions", [])
+        ]
+        questions.extend(document.get("questions", []))
+        for question in questions:
+            assert "correctIndexes" not in question
+            assert "explanation" not in question
+
+    # La correction, elle, reste complète : le serveur garde le barème.
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    rapport = remettre(
+        entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST")
+    )
+    assert rapport["score"] > 0
+
+
 def test_epreuve_refusee_avant_la_fin_de_la_formation(session) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
@@ -324,7 +368,7 @@ def test_le_brouillon_est_conserve_pendant_la_passation(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
-    reponses = reponses_solides(epreuve["document"], "CASE_ANALYSIS")
+    reponses = reponses_solides(bareme(session, epreuve), "CASE_ANALYSIS")
 
     brouillon = client.post(
         f"/api/v1/evaluations/epreuves/{epreuve['id']}/brouillon",
@@ -345,7 +389,9 @@ def test_le_niveau_de_reussite_vient_du_programme(session) -> None:
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
 
-    rapport = remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    rapport = remettre(
+        entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST")
+    )
 
     assert rapport["pass_score"] == 75
     assert rapport["report"]["passScore"] == 75
@@ -360,7 +406,9 @@ def test_une_reponse_solide_reussit_et_donne_un_certificat(session) -> None:
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
 
-    rapport = remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    rapport = remettre(
+        entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST")
+    )
     assert rapport["passed"] is True
     assert rapport["decision"] == "REUSSI"
     assert rapport["score"] >= 75
@@ -385,7 +433,9 @@ def test_le_score_est_une_moyenne_ponderee_sur_cent(session) -> None:
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
 
-    rapport = remettre(entetes, epreuve, reponses_solides(epreuve["document"], "DEFENSE_INTERVIEW"))
+    rapport = remettre(
+        entetes, epreuve, reponses_solides(bareme(session, epreuve), "DEFENSE_INTERVIEW")
+    )
 
     assert 0 <= rapport["score"] <= 100
     assert rapport["score"] == 100
@@ -400,7 +450,7 @@ def test_une_exigence_eliminatoire_invalide_malgre_un_bon_score(session) -> None
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "PROFESSIONAL_DOSSIER")
-    document = epreuve["document"]
+    document = bareme(session, epreuve)
 
     # Toutes les exigences sont remplies, sauf une exigence obligatoire.
     reponses = reponses_solides(document, "PROFESSIONAL_DOSSIER")
@@ -420,7 +470,7 @@ def test_le_critere_eliminatoire_est_declare_et_non_deduit(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "TECHNICAL_CHALLENGE")
-    document = epreuve["document"]
+    document = bareme(session, epreuve)
 
     for task in document["tasks"]:
         assert task["blockingCriteria"] == [0]
@@ -441,7 +491,7 @@ def test_une_reponse_longue_hors_sujet_ne_demontre_pas_la_maitrise(session) -> N
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
-    document = epreuve["document"]
+    document = bareme(session, epreuve)
 
     reponses = reponses_solides(document, "DEFENSE_INTERVIEW")
     fondamentale = next(item for item in document["questions"] if item["blocking"])
@@ -464,7 +514,9 @@ def test_une_evaluation_echouee_ne_delivre_aucun_certificat(session) -> None:
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
 
-    rapport = remettre(entetes, epreuve, reponses_faibles(epreuve["document"], "CASE_ANALYSIS"))
+    rapport = remettre(
+        entetes, epreuve, reponses_faibles(bareme(session, epreuve), "CASE_ANALYSIS")
+    )
     assert rapport["passed"] is False
 
     issue = finaliser(entetes, epreuve)
@@ -488,7 +540,7 @@ def test_un_echec_ouvre_une_remediation_non_bloquante(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
-    remettre(entetes, epreuve, reponses_faibles(epreuve["document"], "CASE_ANALYSIS"))
+    remettre(entetes, epreuve, reponses_faibles(bareme(session, epreuve), "CASE_ANALYSIS"))
 
     issue = finaliser(entetes, epreuve)
     assert issue["outcome"] == "REMEDIATION"
@@ -516,7 +568,7 @@ def test_la_remediation_genere_un_parcours_soumis_au_superviseur(session) -> Non
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
-    remettre(entetes, epreuve, reponses_faibles(epreuve["document"], "CASE_ANALYSIS"))
+    remettre(entetes, epreuve, reponses_faibles(bareme(session, epreuve), "CASE_ANALYSIS"))
     issue = finaliser(entetes, epreuve)
 
     session.expire_all()
@@ -535,11 +587,13 @@ def test_une_relecture_avec_une_autre_methode_peut_reussir(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     premiere = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
-    remettre(entetes, premiere, reponses_faibles(premiere["document"], "CASE_ANALYSIS"))
+    remettre(entetes, premiere, reponses_faibles(bareme(session, premiere), "CASE_ANALYSIS"))
     finaliser(entetes, premiere)
 
     seconde = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
-    rapport = remettre(entetes, seconde, reponses_solides(seconde["document"], "DEFENSE_INTERVIEW"))
+    rapport = remettre(
+        entetes, seconde, reponses_solides(bareme(session, seconde), "DEFENSE_INTERVIEW")
+    )
     assert rapport["passed"] is True
 
     issue = finaliser(entetes, seconde)
@@ -551,11 +605,11 @@ def test_la_reussite_ferme_les_remediations_en_cours(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     premiere = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
-    remettre(entetes, premiere, reponses_faibles(premiere["document"], "CASE_ANALYSIS"))
+    remettre(entetes, premiere, reponses_faibles(bareme(session, premiere), "CASE_ANALYSIS"))
     finaliser(entetes, premiere)
 
     seconde = ouvrir_epreuve(entetes, request, "DEFENSE_INTERVIEW")
-    remettre(entetes, seconde, reponses_solides(seconde["document"], "DEFENSE_INTERVIEW"))
+    remettre(entetes, seconde, reponses_solides(bareme(session, seconde), "DEFENSE_INTERVIEW"))
     finaliser(entetes, seconde)
 
     session.expire_all()
@@ -570,7 +624,7 @@ def test_apres_un_certificat_aucune_nouvelle_evaluation(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
-    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST"))
     finaliser(entetes, epreuve)
 
     reponse = client.post(
@@ -591,7 +645,7 @@ def test_le_resultat_est_reinjecte_dans_la_collecte(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
-    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST"))
     finaliser(entetes, epreuve)
 
     session.expire_all()
@@ -613,7 +667,9 @@ def test_le_niveau_estime_progresse_apres_reussite(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
-    rapport = remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    rapport = remettre(
+        entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST")
+    )
     finaliser(entetes, epreuve)
 
     session.expire_all()
@@ -630,12 +686,39 @@ def test_le_niveau_estime_progresse_apres_reussite(session) -> None:
     assert estimation.confidence == 0.95
 
 
+def test_l_ecart_reflete_la_base_reelle_du_niveau(session) -> None:
+    """Après une évaluation, l'écart ne peut plus se présenter comme déclaré.
+
+    L'interface affichait « confiance 50 % » et une inférence de déclaration
+    alors que le niveau reposait sur une épreuve réussie (0,95). Le compteur
+    affiché doit correspondre à la base réelle du niveau.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST"))
+    finaliser(entetes, epreuve)
+
+    session.expire_all()
+    gap = session.get(SkillGap, UUID(request["gap_id"]))
+    assert gap is not None
+    assert gap.confidence == 0.95
+    assert "Niveau vérifié par l'évaluation" in gap.inference
+
+    # L'API renvoie la même valeur : l'affichage ne peut pas diverger.
+    ecarts = client.get("/api/v1/profil/ecarts", headers=entetes).json()
+    docker = next(item for item in ecarts if item["skill_code"] == "docker")
+    assert docker["confidence"] == 0.95
+    assert "Niveau vérifié par l'évaluation" in docker["inference"]
+
+
 def test_l_ecart_reste_ouvert_apres_un_echec(session) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
-    remettre(entetes, epreuve, reponses_faibles(epreuve["document"], "CASE_ANALYSIS"))
+    remettre(entetes, epreuve, reponses_faibles(bareme(session, epreuve), "CASE_ANALYSIS"))
     finaliser(entetes, epreuve)
 
     session.expire_all()
@@ -650,7 +733,7 @@ def test_la_notification_de_certificat_est_adressee(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
-    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST"))
     finaliser(entetes, epreuve)
 
     session.expire_all()
@@ -667,7 +750,7 @@ def test_le_certificat_est_lisible_par_le_superviseur(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
-    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST"))
     finaliser(entetes, epreuve)
 
     certificats = client.get("/api/v1/evaluations/certificats", headers=entetes_manager())
@@ -682,7 +765,7 @@ def test_les_reponses_ne_sont_visibles_que_par_leur_auteur(session, valider) -> 
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
-    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "CASE_ANALYSIS"))
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "CASE_ANALYSIS"))
 
     inscription = client.post(
         "/api/v1/auth/register",
@@ -711,7 +794,7 @@ def test_la_correction_est_conservee_en_base(session) -> None:
     entetes = entetes_employe()
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
-    remettre(entetes, epreuve, reponses_solides(epreuve["document"], "KNOWLEDGE_TEST"))
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST"))
 
     session.expire_all()
     record = session.scalar(

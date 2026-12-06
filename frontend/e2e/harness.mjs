@@ -232,11 +232,28 @@ export function createStaticServer({ dist, origin }) {
  * Sans hôte, le serveur écoute sur toutes les interfaces : la recette peut
  * alors joindre l'application par `localhost` comme par `127.0.0.1`, quelle que
  * soit la résolution retenue par le navigateur.
+ *
+ * Un port déjà occupé est une cause d'échec explicite : sans ce rejet, le
+ * serveur émet une erreur `EADDRINUSE` non gérée et le processus Node meurt
+ * sans message, ce qui ne dit rien à l'intégration continue.
  */
 export async function startStaticServer({ dist, port, host }) {
   const serveur = createStaticServer({ dist, origin: `http://${host ?? 'localhost'}:${port}` });
-  await new Promise((resoudre) =>
-    host ? serveur.listen(port, host, resoudre) : serveur.listen(port, resoudre),
-  );
+  await new Promise((resoudre, rejeter) => {
+    serveur.once('error', (erreur) => {
+      rejeter(
+        new Error(
+          `Le port ${port} n'est pas disponible (${erreur.code ?? erreur.message}). ` +
+            `Fermez le service qui l'occupe, puis relancez la recette.`,
+        ),
+      );
+    });
+    serveur.once('listening', resoudre);
+    if (host) {
+      serveur.listen(port, host);
+    } else {
+      serveur.listen(port);
+    }
+  });
   return () => new Promise((resoudre) => serveur.close(resoudre));
 }

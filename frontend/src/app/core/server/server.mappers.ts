@@ -7,10 +7,13 @@ import {
   CollectionSource,
   DataSource,
   Domain,
+  EVALUATION_METHOD_LABELS,
   EvaluationDocument,
+  EvaluationMethod,
   EvaluationRecord,
   EvaluationReport,
   EvaluationStatus,
+  FORMAT_LABELS,
   GapBasis,
   GapLifecycle,
   GapPriority,
@@ -21,6 +24,8 @@ import {
   PendingAccounts,
   PurgeReport,
   ReportExport,
+  RhBoucle,
+  RhCertifications,
   Role,
   RoleSource,
   SkillEstimate,
@@ -28,6 +33,8 @@ import {
   SkillHistoryEntry,
   SkillSource,
   SkillTrendSeries,
+  TeamMemberProfile,
+  TeamMemberSkill,
   TrainingFormat,
   TrainingNeed,
   TrainingProgress,
@@ -54,10 +61,14 @@ import {
   ServerPlatformDataSource,
   ServerProfile,
   ServerPurgeReport,
+  ServerRhBoucle,
+  ServerRhCertifications,
   ServerSkill,
   ServerSkillHistory,
   ServerSkillTrend,
   ServerTeamEvaluation,
+  ServerTeamMember,
+  ServerTeamSkill,
   ServerTrainingNeed,
   ServerTrainingProgress,
   ServerTrainingRequest,
@@ -409,6 +420,11 @@ export function toTrainingRequest(dto: ServerTrainingRequest): TrainingRequest {
     progressPercent: dto.progress_percent,
     startedAt: dto.started_at ?? undefined,
     completedAt: dto.completed_at ?? undefined,
+    unitsDone: dto.units_done,
+    unitsTotal: dto.units_total,
+    minutesSpent: dto.minutes_spent,
+    evaluationScore: dto.evaluation_score ?? undefined,
+    evaluationPassed: dto.evaluation_passed ?? undefined,
   };
 }
 
@@ -539,6 +555,87 @@ export function toTeamReport(dto: ServerTeamEvaluation): EvaluationReport {
   };
 }
 
+/**
+ * Compétence d'un membre de l'équipe.
+ *
+ * Le niveau est celui du serveur : `null` signifie « non évalué ». Le
+ * mapping ne complète jamais une valeur absente — l'interface affiche
+ * l'absence, elle ne l'invente pas.
+ */
+export function toMemberSkill(dto: ServerTeamSkill): TeamMemberSkill {
+  return {
+    employeeId: dto.employee_id,
+    code: dto.code,
+    label: dto.label,
+    level: dto.level,
+    target: dto.target,
+    confidence: dto.confidence,
+    source: oneOf(dto.source, SKILL_SOURCES, 'OBSERVED'),
+  };
+}
+
+/** Compteurs agrégés de la boucle : volumes réels, jamais de noms. */
+export function toRhBoucle(dto: ServerRhBoucle): RhBoucle {
+  return {
+    ecartsDetectes: dto.ecarts_detectes,
+    parcoursGeneres: dto.parcours_generes,
+    parcoursApprouves: dto.parcours_approuves,
+    formationsTerminees: dto.formations_terminees,
+    evaluationsCorrigees: dto.evaluations_corrigees,
+    certificatsDelivres: dto.certificats_delivres,
+  };
+}
+
+/**
+ * Certificats délivrés, agrégés par le serveur.
+ *
+ * Les codes de méthode et de format sont traduits ici, en un seul endroit :
+ * les écrans ne manipulent jamais un code technique.
+ */
+export function toRhCertifications(dto: ServerRhCertifications): RhCertifications {
+  return {
+    total: dto.total,
+    averageScore: dto.average_score,
+    skills: dto.skills.map((item) => ({
+      skill: item.skill,
+      count: item.count,
+      averageScore: item.average_score,
+      methods: item.methods.map(
+        (method) => EVALUATION_METHOD_LABELS[method as EvaluationMethod] ?? method,
+      ),
+      formats: item.formats.map((format) => FORMAT_LABELS[format as TrainingFormat] ?? format),
+    })),
+    methods: dto.methods.map((item) => ({
+      method: EVALUATION_METHOD_LABELS[item.method as EvaluationMethod] ?? item.method,
+      count: item.count,
+      averageScore: item.average_score,
+      share: item.share,
+    })),
+    formats: dto.formats.map((item) => ({
+      format: FORMAT_LABELS[item.format as TrainingFormat] ?? item.format,
+      count: item.count,
+      share: item.share,
+    })),
+    timeline: dto.timeline.map((item) => ({
+      month: item.month,
+      count: item.count,
+      averageScore: item.average_score,
+      share: item.share,
+    })),
+  };
+}
+
+/** Collaborateur direct d'un encadrant : l'identité vient du serveur. */
+export function toTeamMember(dto: ServerTeamMember): TeamMemberProfile {
+  return {
+    employeeId: dto.employee_id,
+    name: dto.full_name,
+    jobTitle: dto.job_title ?? '',
+    department: dto.department ?? '',
+    status: oneOf(dto.status, ['ACTIVE', 'INVITED', 'DISABLED'], 'ACTIVE'),
+  };
+}
+
 export function toCertificate(dto: ServerCertificate, employeeName: string): Certificate {
   return {
     id: dto.id,
@@ -634,6 +731,7 @@ export function toReportExport(dto: ServerExport): ReportExport {
     format: dto.format === 'PDF' ? 'PDF' : 'CSV',
     generatedAt: new Date().toISOString(),
     records: dto.records,
+    type: dto.type,
   };
 }
 

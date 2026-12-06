@@ -25,6 +25,7 @@ from app.main import app
 from app.models import (
     Certificate,
     CollectionEvent,
+    Evaluation,
     Evidence,
     SkillGap,
     TrainingRequest,
@@ -396,11 +397,14 @@ def test_parcours_complet_jusqu_au_certificat(session) -> None:
         headers=entetes,
     )
     assert epreuve.status_code == 201, epreuve.text
-    document = epreuve.json()["document"]
+    # La copie publique ne porte pas le barème : le test lit le document
+    # conservé en base, comme le correcteur du serveur.
+    stocke = session.get(Evaluation, UUID(epreuve.json()["id"]))
+    assert stocke is not None
 
     remise = client.post(
         f"/api/v1/evaluations/epreuves/{epreuve.json()['id']}/remettre",
-        json={"answers": reponses_solides(document)},
+        json={"answers": reponses_solides(dict(stocke.document or {}))},
         headers=entetes,
     )
     assert remise.status_code == 200, remise.text

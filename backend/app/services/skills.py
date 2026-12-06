@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Evidence, Skill, SkillEstimate, SkillGap
-from app.schemas.skills import GapOut, ObservedFactOut, SkillOut
+from app.models.enums import SkillSource
+from app.schemas.skills import GapOut, ObservedFactOut, SkillOut, TeamSkillOut
 from app.services import analysis
 
 
@@ -43,12 +44,57 @@ def competences_du_collaborateur(session: Session, employee_id: str) -> list[Ski
     ]
 
 
+def competences_de_l_equipe(session: Session, employee_ids: list[str] | None) -> list[TeamSkillOut]:
+    """Compétences suivies des membres d'une équipe.
+
+    `employee_ids=None` signifie « périmètre global » : il est réservé à
+    l'administrateur de la plateforme. Pour un encadrant, la liste est
+    déjà restreinte à son équipe **et** aux collaborateurs qui partagent
+    avec lui : ce service ne fait qu'appliquer ce filtre, il ne l'élargit
+    jamais.
+
+    Le contrat est celui du collaborateur : une compétence déclarée mais non
+    évaluée est renvoyée avec `level = None` et `evaluated = False`.
+    """
+    requete = (
+        select(SkillEstimate.employee_id, Skill, SkillEstimate)
+        .join(Skill, Skill.id == SkillEstimate.skill_id)
+        .order_by(SkillEstimate.employee_id, Skill.label)
+    )
+    if employee_ids is not None:
+        if not employee_ids:
+            return []
+        requete = requete.where(SkillEstimate.employee_id.in_(employee_ids))
+
+    return [
+        TeamSkillOut(
+            employee_id=employee_id,
+            code=skill.code,
+            label=skill.label,
+            category=skill.category,
+            level=analysis.niveau_affiche(estimation),
+            target=estimation.target,
+            confidence=estimation.confidence,
+            trend=estimation.trend,
+            source=estimation.source,
+            evaluated=analysis.est_evalue(estimation),
+            last_assessed_at=estimation.last_assessed_at,
+        )
+        for employee_id, skill, estimation in session.execute(requete).all()
+    ]
+
+
 def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
     """Écarts actionnables du collaborateur, du plus large au plus étroit.
 
     Les faits observés qui fondent chaque écart sont relus et rendus avec
     lui : l'interface affiche l'inférence **à côté** des faits datés, pour
     qu'une déduction ne soit jamais prise pour une preuve.
+
+    La confiance affichée est celle de l'estimation **courante** : après une
+    évaluation, le niveau repose sur l'épreuve (0,95) et non plus sur la
+    seule déclaration (0,50). Afficher l'ancienne valeur ferait passer une
+    maîtrise certifiée pour une simple déclaration.
     """
     lignes = session.execute(
         select(SkillGap, Skill)
@@ -57,6 +103,13 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
         .order_by(SkillGap.gap.desc())
     ).all()
 
+    estimations = {
+        estimation.skill_id: estimation
+        for estimation in session.scalars(
+            select(SkillEstimate).where(SkillEstimate.employee_id == employee_id)
+        ).all()
+    }
+
     ecarts: list[GapOut] = []
     for ecart, skill in lignes:
         faits = session.scalars(
@@ -64,6 +117,13 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
             .where(Evidence.gap_id == ecart.id)
             .order_by(Evidence.observed_at.desc())
         ).all()
+        estimation = estimations.get(skill.id)
+        confiance = ecart.confidence
+        if estimation is not None and estimation.source in (
+            SkillSource.ASSESSED,
+            SkillSource.CERTIFIED,
+        ):
+            confiance = estimation.confidence
         ecarts.append(
             GapOut(
                 id=ecart.id,
@@ -74,7 +134,7 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
                 gap=ecart.gap,
                 basis=ecart.basis,
                 priority=ecart.priority,
-                confidence=ecart.confidence,
+                confidence=confiance,
                 inference=ecart.inference,
                 sources=list(ecart.sources or []),
                 recommended_formats=list(ecart.recommended_formats or []),

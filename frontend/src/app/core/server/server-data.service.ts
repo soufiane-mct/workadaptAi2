@@ -15,10 +15,14 @@ import {
   PendingAccounts,
   PurgeReport,
   ReportExport,
+  RhBoucle,
+  RhCertifications,
   SkillEstimate,
   SkillGap,
   SkillHistoryEntry,
   SkillTrendSeries,
+  TeamMemberProfile,
+  TeamMemberSkill,
   TrainingFormat,
   TrainingNeed,
   TrainingProgram,
@@ -37,6 +41,7 @@ import {
   toGap,
   toHistoryEntry,
   toKpi,
+  toMemberSkill,
   toNotification,
   toPendingAccounts,
   toPlatformDataSource,
@@ -46,8 +51,11 @@ import {
   toPurgeReport,
   toReport,
   toReportExport,
+  toRhBoucle,
+  toRhCertifications,
   toSkill,
   toSkillTrend,
+  toTeamMember,
   toTeamReport,
   toTrainingNeed,
   toTrainingRequest,
@@ -99,12 +107,20 @@ export class ServerDataService {
   private readonly _evaluations = signal<EvaluationRecord[]>([]);
   private readonly _reports = signal<EvaluationReport[]>([]);
   private readonly _certificates = signal<Certificate[]>([]);
+  /** Compétences suivies des membres de l'équipe, lues sur l'espace d'encadrement. */
+  private readonly _teamSkills = signal<TeamMemberSkill[]>([]);
+  /** Collaborateurs directs de l'encadrant, avec leur identité professionnelle. */
+  private readonly _teamMembers = signal<TeamMemberProfile[]>([]);
   private readonly _notifications = signal<AppNotification[]>([]);
   private readonly _auditEntries = signal<AuditEntry[]>([]);
   private readonly _kpis = signal<Kpi[]>([]);
   private readonly _needs = signal<TrainingNeed[]>([]);
   private readonly _trends = signal<SkillTrendSeries[]>([]);
   private readonly _exports = signal<ReportExport[]>([]);
+  /** Compteurs agrégés de la boucle, calculés par le serveur. */
+  private readonly _boucle = signal<RhBoucle | undefined>(undefined);
+  /** Certificats délivrés, agrégés par le serveur (vue RH). */
+  private readonly _certificationsAgregat = signal<RhCertifications | undefined>(undefined);
   private readonly _accounts = signal<User[]>([]);
   private readonly _pendingAccounts = signal<PendingAccounts>({ total: 0, accounts: [] });
   private readonly _loading = signal(false);
@@ -125,12 +141,32 @@ export class ServerDataService {
   readonly evaluations = this._evaluations.asReadonly();
   readonly evaluationReports = this._reports.asReadonly();
   readonly certificates = this._certificates.asReadonly();
+  /**
+   * Compétences des membres de l'équipe.
+   *
+   * Elles sont lues sur l'espace d'encadrement : le serveur filtre le
+   * périmètre (équipe réelle) et le consentement de partage. Sans elles, la
+   * fiche d'équipe afficherait « Niveau non évalué » pour un collaborateur
+   * pourtant certifié.
+   */
+  readonly teamSkills = this._teamSkills.asReadonly();
+  /** Collaborateurs directs de l'encadrant. */
+  readonly teamMembers = this._teamMembers.asReadonly();
   readonly notifications = this._notifications.asReadonly();
   readonly auditEntries = this._auditEntries.asReadonly();
   readonly kpis = this._kpis.asReadonly();
   readonly needs = this._needs.asReadonly();
   readonly trends = this._trends.asReadonly();
   readonly exports = this._exports.asReadonly();
+  /** Compteurs agrégés de la boucle de développement. */
+  readonly boucle = this._boucle.asReadonly();
+  /**
+   * Certificats délivrés, agrégés par le serveur.
+   *
+   * Les ressources humaines n'ont pas de certificats personnels : cette vue
+   * ne peut pas être calculée depuis l'espace du compte connecté.
+   */
+  readonly certificationsAgregat = this._certificationsAgregat.asReadonly();
   /** Annuaire administratif des comptes : identités et rôles seulement. */
   readonly accounts = this._accounts.asReadonly();
   /** File des comptes en attente de validation, comptée par le serveur. */
@@ -298,11 +334,13 @@ export class ServerDataService {
    * consentement de partage. Aucun endpoint collaborateur n'est appelé ici.
    */
   async loadValidations(): Promise<void> {
-    const [equipe, validations, resultats, certificats] = await Promise.all([
+    const [equipe, validations, resultats, certificats, competences, membres] = await Promise.all([
       this.api.teamTrainingRequests(),
       this.api.pendingTrainingRequests(),
       this.api.teamEvaluations(),
       this.api.certificates(),
+      this.api.teamSkills(),
+      this.api.teamMembers(),
     ]);
     this._requests.set(equipe.map(toTrainingRequest));
     this._validationQueue.set(validations.map(toTrainingRequest));
@@ -310,6 +348,8 @@ export class ServerDataService {
     this._certificates.set(
       certificats.map((certificat) => toCertificate(certificat, this.employeeName())),
     );
+    this._teamSkills.set(competences.map(toMemberSkill));
+    this._teamMembers.set(membres.map(toTeamMember));
     await this.loadTrainingDetails(equipe.map(toTrainingRequest));
   }
 
@@ -357,18 +397,22 @@ export class ServerDataService {
     return toPurgeReport(rapport);
   }
 
-  /** Agrégats RH : KPI calculés, besoins, tendances, exports. */
+  /** Agrégats RH : KPI calculés, besoins, tendances, exports, boucle. */
   async loadPilotage(): Promise<void> {
-    const [kpis, besoins, tendances, exports] = await Promise.all([
+    const [kpis, besoins, tendances, exports, boucle, certifications] = await Promise.all([
       this.api.kpis(),
       this.api.trainingNeeds(),
       this.api.skillTrends(),
       this.api.exports(),
+      this.api.rhBoucle(),
+      this.api.rhCertifications(),
     ]);
     this._kpis.set(kpis.map(toKpi));
     this._needs.set(besoins.map(toTrainingNeed));
     this._trends.set(tendances.map(toSkillTrend));
     this._exports.set(exports.map(toReportExport));
+    this._boucle.set(toRhBoucle(boucle));
+    this._certificationsAgregat.set(toRhCertifications(certifications));
   }
 
   /** Journal d'audit nominatif, réservé à l'administrateur. */
@@ -652,10 +696,15 @@ export class ServerDataService {
     this._notifications.update((items) => items.map((item) => ({ ...item, read: true })));
   }
 
-  /** Génère un export RH anonymisé et renvoie son contenu. */
-  async generateExport(type: string): Promise<string> {
+  /**
+   * Génère un export RH anonymisé et renvoie son contenu.
+   *
+   * Le nombre de lignes est celui **du serveur** : l'interface ne
+   * l'estime pas, elle lit ce que l'API a réellement produit.
+   */
+  async generateExport(type: string): Promise<{ records: number; content: string }> {
     const contenu = await this.api.generateExport(type);
-    return contenu.content;
+    return { records: contenu.records, content: contenu.content };
   }
 
   /** Fige une photo horodatée des 13 KPI. */

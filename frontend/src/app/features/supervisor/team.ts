@@ -70,7 +70,9 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                       {{ member.status === 'ACTIVE' ? 'Actif' : member.status === 'INVITED' ? 'Invité' : 'Désactivé' }}
                     </span>
                   </div>
-                  <p>{{ member.jobTitle }} · {{ member.department }}</p>
+                  @if (identity(member); as poste) {
+                    <p>{{ poste }}</p>
+                  }
                   <div class="member__bar">
                     <div class="bar"><span [style.width.%]="member.averageLevel ?? 0"></span></div>
                     <small>
@@ -98,7 +100,7 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                 <div>
                   <h2 style="margin: 0">{{ member.name }}</h2>
                   <p class="panel__sub" style="margin: 2px 0 0">
-                    {{ member.jobTitle }} · {{ member.department }} · {{ member.email }}
+                    {{ identity(member) }}
                   </p>
                 </div>
               </div>
@@ -313,8 +315,8 @@ export class TeamPage {
   /**
    * Niveau moyen de l'équipe.
    *
-   * Seuls les niveaux évalués entrent dans la moyenne : un collaborateur
-   * dont aucun niveau n'est disponible ne fait pas baisser la moyenne.
+   * Seuls les niveaux disponibles entrent dans la moyenne : un collaborateur
+   * dont aucune compétence n'est évaluée ne fait pas baisser la moyenne.
    */
   readonly average = computed<number | null>(() => {
     const niveaux = this.members()
@@ -345,6 +347,16 @@ export class TeamPage {
       .slice(0, 2)
       .map((part) => part.charAt(0).toUpperCase())
       .join('');
+  }
+
+  /**
+   * Poste et service du collaborateur.
+   *
+   * Les séparateurs ne restent jamais orphelins : une information absente
+   * n'est pas remplacée par un point médian.
+   */
+  identity(member: TeamMember): string {
+    return [member.jobTitle, member.department].filter((part) => part.trim().length > 0).join(' · ');
   }
 
   percent(value: number): string {

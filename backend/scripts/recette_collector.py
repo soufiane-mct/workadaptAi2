@@ -412,6 +412,85 @@ def principal() -> int:
             statut == 409,
             f"statut {statut}",
         )
+
+        # --- Un second collaborateur observe le même contenu ------------------
+        # L'identifiant d'un relevé est dérivé de son **contenu** (source,
+        # type, instant, application, titre), pas de la personne : deux
+        # collaborateurs peuvent observer le même outil. La déduplication est
+        # donc **par collaborateur** : le second est servi, ses observations ne
+        # sont pas confondues avec celles du premier.
+        statut, consentements_second = appel(
+            "PUT",
+            "/profil/consentements",
+            {"collect": True, "share_with_supervisor": False},
+            jeton=jeton_second,
+        )
+        etape(
+            "Le second collaborateur accepte la collecte",
+            statut == 200 and isinstance(consentements_second, dict),
+            f"statut {statut}",
+        )
+
+        poste_second = "poste-recette-concurrent"
+        statut, appareil_second = appel(
+            "POST",
+            "/collecte/appareils",
+            {"device_id": poste_second, "label": "Poste du second collaborateur"},
+            jeton=jeton_second,
+        )
+        jeton_poste_second = (
+            str(appareil_second.get("sync_token") or "")
+            if isinstance(appareil_second, dict)
+            else ""
+        )
+        etape(
+            "Le second collaborateur enregistre son poste",
+            statut == 201 and bool(jeton_poste_second),
+            f"statut {statut}",
+        )
+
+        if jeton_poste_second:
+            releves_second = []
+            for releve in releves:
+                copie = dict(releve)
+                copie["device_id"] = poste_second
+                releves_second.append(copie)
+            statut, rapport_second = appel(
+                "POST",
+                "/collecte/evenements",
+                lot(releves_second),
+                jeton=jeton_poste_second,
+            )
+            rapport_second = rapport_second if isinstance(rapport_second, dict) else {}
+            etape(
+                "Le second collaborateur ingère le même lot sans doublon",
+                statut == 200
+                and rapport_second.get("accepted") == len(releves)
+                and rapport_second.get("duplicates") == 0,
+                f"accepté {rapport_second.get('accepted')}, "
+                f"doublon {rapport_second.get('duplicates')}",
+            )
+
+            statut, observations_second = appel(
+                "GET",
+                "/collecte/evenements?jours=365",
+                jeton=jeton_second,
+            )
+            etape(
+                "Le second collaborateur retrouve ses propres observations",
+                statut == 200
+                and isinstance(observations_second, list)
+                and len(observations_second) >= 1,
+                f"{len(observations_second)} observation(s)"
+                if isinstance(observations_second, list)
+                else "",
+            )
+        else:
+            etape(
+                "Le second collaborateur ingère le même lot sans doublon",
+                False,
+                "aucun jeton de poste obtenu",
+            )
     else:
         etape(
             "Un poste déjà rattaché à un autre collaborateur est refusé",

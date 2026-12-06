@@ -61,10 +61,30 @@ class CollectionRun(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 
 class CollectionEvent(Base, UUIDPrimaryKeyMixin):
-    """Événement collecté. `event_id` est la clé de déduplication."""
+    """Événement collecté.
+
+    `event_id` est la clé de déduplication **du collaborateur**. Le collecteur
+    la calcule à partir du seul contenu du fait observé (application, titre,
+    instant de début) : ni le poste, ni la personne n'y figurent. Deux
+    collaborateurs peuvent donc produire le même `event_id` pour deux faits
+    réellement distincts — les contraindre globalement les rendait
+    mutuellement exclusifs, et le second perdait toutes ses observations.
+
+    La contrainte porte donc sur le couple (`employee_id`, `event_id`) : un
+    fait reste unique pour un collaborateur donné, et le reste pour les
+    autres. Le poste de rattachement est déjà garanti par le service
+    d'ingestion, qui refuse un lot dont le `device_id` ne correspond pas au
+    poste enregistré.
+    """
 
     __tablename__ = "collection_events"
-    __table_args__ = (UniqueConstraint("event_id", name="uq_collection_events_event_id"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "employee_id",
+            "event_id",
+            name="uq_collection_events_employee_event_id",
+        ),
+    )
 
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     event_id: Mapped[str] = mapped_column(String(128), nullable=False)

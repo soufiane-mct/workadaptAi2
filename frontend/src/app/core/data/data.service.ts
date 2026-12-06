@@ -21,6 +21,8 @@ import {
   OnboardingProfile,
   PurgeReport,
   ReportExport,
+  RhBoucle,
+  RhCertifications,
   SKILL_SOURCE_LABELS,
   SkillEstimate,
   SkillGap,
@@ -171,6 +173,26 @@ export class DataService {
   );
   readonly reports: Signal<ReportExport[]> = computed(() =>
     this.server ? this.server.exports() : REPORT_EXPORTS,
+  );
+  /**
+   * Compteurs agrégés de la boucle, calculés par le serveur.
+   *
+   * L'écran RH lisait ces volumes dans l'espace du collaborateur connecté :
+   * en mode serveur, il affichait « 0 écart, 0 parcours, 0 certificat ». Le
+   * serveur est seul juge de ces volumes.
+   */
+  readonly boucle: Signal<RhBoucle | undefined> = computed(() =>
+    this.server ? this.server.boucle() : undefined,
+  );
+  /**
+   * Certificats délivrés, agrégés par le serveur.
+   *
+   * Les ressources humaines n'ont pas de certificats personnels : la vue
+   * « Certifications agrégées » ne peut pas se calculer depuis l'espace du
+   * compte connecté. En mode serveur, elle lit donc l'agrégat du serveur.
+   */
+  readonly certificationsAgregat: Signal<RhCertifications | undefined> = computed(() =>
+    this.server ? this.server.certificationsAgregat() : undefined,
   );
   readonly agents: AgentStatus[] = AGENTS;
   readonly workflows: WorkflowRun[] = WORKFLOWS;
@@ -592,20 +614,41 @@ export class DataService {
       ...this.evaluationReports()
         .map((report) => this.employeeOfReport(report))
         .filter(Boolean),
+      // En mode serveur, l'encadrant connaît aussi les collaborateurs qui
+      // partagent leurs compétences sans avoir encore de parcours.
+      ...(this.server ? this.server.teamMembers().map((membre) => membre.employeeId) : []),
     ]);
 
     return Array.from(employeeIds)
       .filter((employeeId) => !blocked.has(employeeId))
       .map((employeeId) => {
-        // En mode serveur, les ressources personnelles d'un autre collaborateur
-        // ne sont pas exposées : ni compétences, ni adresse e-mail.
+        // En mode serveur, l'identité professionnelle vient de l'espace
+        // d'encadrement : ni compétences, ni adresse e-mail ne sont devinées.
+        const membre = this.server
+          ? this.server.teamMembers().find((item) => item.employeeId === employeeId)
+          : undefined;
         const profile = this.server ? undefined : this.profileService.profileFor(employeeId);
         const requests = this.requests()
           .filter((request) => request.employeeId === employeeId)
           .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
         const activeRequest = requests.find((request) => request.status === 'IN_PROGRESS');
         const progress = activeRequest ? this.progressFor(activeRequest.id) : undefined;
-        const skills = this.server ? [] : this.profileService.skillsFor(employeeId);
+        // En mode serveur, les compétences d'un autre collaborateur sont lues
+        // sur l'espace d'encadrement : le serveur filtre l'équipe et le
+        // consentement de partage.
+        const skills = this.server
+          ? this.server
+              .teamSkills()
+              .filter((skill) => skill.employeeId === employeeId)
+              .map((skill) => ({
+                code: skill.code,
+                label: skill.label,
+                level: skill.level,
+                target: skill.target,
+                confidence: skill.confidence,
+                source: skill.source,
+              }))
+          : this.profileService.skillsFor(employeeId);
         const certificates = this.certificates().filter(
           (certificate) => certificate.employeeId === employeeId,
         );
@@ -613,9 +656,9 @@ export class DataService {
           .filter((report) => this.employeeOfReport(report) === employeeId)
           .sort((a, b) => b.at.localeCompare(a.at));
         const lastReport = reports[0];
-        // En mode serveur, les compétences d'un autre collaborateur ne sont
-        // pas exposées : sans niveau disponible, la moyenne reste absente et
-        // l'interface affiche « non évalué » plutôt qu'un 0 trompeur.
+        // Même règle que la moyenne personnelle : une compétence sans niveau
+        // (non évaluée) n'entre pas dans la moyenne. Un collaborateur sans
+        // aucun niveau n'est pas compté comme un 0.
         const niveaux = skills
           .map((skill) => skill.level)
           .filter((level): level is number => level !== null);
@@ -627,6 +670,7 @@ export class DataService {
         return {
           id: employeeId,
           name:
+            membre?.name ||
             (profile ? `${profile.firstName} ${profile.lastName}`.trim() : '') ||
             requests[0]?.employeeName ||
             certificates[0]?.employeeName ||
@@ -634,9 +678,9 @@ export class DataService {
             'Collaborateur',
           email: profile?.email ?? '',
           role: 'EMPLOYEE' as const,
-          jobTitle: profile?.jobTitle ?? '',
-          department: profile?.department ?? '',
-          status: 'ACTIVE' as const,
+          jobTitle: membre?.jobTitle ?? profile?.jobTitle ?? '',
+          department: membre?.department ?? profile?.department ?? '',
+          status: membre?.status ?? ('ACTIVE' as const),
           skillsTracked: skills.length,
           averageLevel,
           certifications: certificates.length,
@@ -697,7 +741,14 @@ export class DataService {
     return this.certificates().filter((certificate) => !blocked.has(certificate.employeeId));
   });
 
-  /** Suivi agrégé des formations, sans donnée nominative côté RH. */
+  /**
+   * Suivi agrégé des formations, sans donnée nominative côté RH.
+   *
+   * Les compteurs viennent du **serveur** quand il est présent : l'encadrant
+   * ne consulte pas l'espace personnel d'un collaborateur, il lit le suivi
+   * que l'API calcule pour son équipe. Sans cela, un parcours terminé
+   * s'afficherait « 0 % », « 0 / 0 » et « 0 h ».
+   */
   readonly followUps = computed<TrainingFollowUp[]>(() => {
     const blocked = this.supervisorBlocked();
     return this.requests()
@@ -705,9 +756,13 @@ export class DataService {
       .map((request) => {
       const program = this.programFor(request.id);
       const progress = this.progressFor(request.id);
-      const done = progress?.units.filter((unit) => unit.status === 'DONE').length ?? 0;
-      const total = progress?.units.length ?? 0;
+      const done =
+        request.unitsDone ?? progress?.units.filter((unit) => unit.status === 'DONE').length ?? 0;
+      const total = request.unitsTotal ?? progress?.units.length ?? 0;
+      const minutes = request.minutesSpent ?? progress?.minutesSpent ?? 0;
       const report = request.evaluationId ? this.reportFor(request.evaluationId) : undefined;
+      const score = request.evaluationScore ?? report?.score;
+      const echec = report ? report.decision === 'ECHOUE' : request.evaluationPassed === false;
       return {
         id: request.id,
         employee: request.employeeName,
@@ -720,15 +775,15 @@ export class DataService {
             : request.status === 'IN_PROGRESS'
               ? 'IN_PROGRESS'
               : request.status === 'COMPLETED'
-                ? report?.decision === 'ECHOUE'
+                ? echec
                   ? 'FAILED'
                   : 'COMPLETED'
                 : 'NOT_STARTED',
         progress: request.progressPercent,
         unitsDone: done,
         unitsTotal: total,
-        minutesSpent: progress?.minutesSpent ?? 0,
-        lastEvaluation: report?.score,
+        minutesSpent: minutes,
+        lastEvaluation: score,
         updatedAt: progress?.lastActivityAt ?? request.requestedAt,
       } satisfies TrainingFollowUp;
       });
@@ -1383,10 +1438,13 @@ export class DataService {
   /**
    * Produit un export RH anonymisé.
    *
-   * En mode serveur, le fichier est réellement généré par l'API. En
+   * En mode serveur, le fichier est réellement généré par l'API, qui
+   * renvoie aussi le nombre de lignes qu'elle a produites. En
    * démonstration, aucun fichier n'existe : la méthode renvoie `undefined`.
    */
-  async generateExport(type: string): Promise<string | undefined> {
+  async generateExport(
+    type: string,
+  ): Promise<{ records: number; content: string } | undefined> {
     if (this.server) {
       return this.server.generateExport(type);
     }

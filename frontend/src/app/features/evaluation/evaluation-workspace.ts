@@ -102,15 +102,12 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
             le parcours sera disponible.
           </p>
         </section>
-      } @else if (!guard().allowed) {
-        <section class="eval-panel">
-          <h2>Évaluation indisponible</h2>
-          <p class="eval-panel__sub" style="margin-bottom: 10px">{{ guard().reason }}</p>
-          <a class="eval-btn" [routerLink]="['/app/formations', requestId()]">
-            <span class="material-symbols-outlined">school</span>
-            Revenir à la formation
-          </a>
-        </section>
+      <!--
+        Le rapport passe **avant** la garde : une épreuve corrigée reste
+        consultable même après la délivrance du certificat. La garde bloque
+        seulement l'ouverture d'une nouvelle épreuve, elle ne doit jamais
+        faire disparaître le résultat obtenu.
+      -->
       } @else if (report(); as rep) {
         <section class="eval-panel">
           <div class="report-score">
@@ -315,6 +312,15 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
             </p>
           </section>
         }
+      } @else if (!guard().allowed) {
+        <section class="eval-panel">
+          <h2>Évaluation indisponible</h2>
+          <p class="eval-panel__sub" style="margin-bottom: 10px">{{ guard().reason }}</p>
+          <a class="eval-btn" [routerLink]="['/app/formations', requestId()]">
+            <span class="material-symbols-outlined">school</span>
+            Revenir à la formation
+          </a>
+        </section>
       } @else {
         <section class="eval-panel">
           <h2>Choisissez votre méthode d’évaluation</h2>

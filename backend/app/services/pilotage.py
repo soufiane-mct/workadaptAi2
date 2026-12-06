@@ -543,6 +543,141 @@ def calculer_kpis(session: Session) -> list[Kpi]:
     return kpis
 
 
+def boucle_de_developpement(session: Session) -> dict[str, int]:
+    """Compteurs agrégés de la boucle : écart → parcours → évaluation.
+
+    Ces volumes sont calculés sur les tables réelles. L'interface RH les
+    lisait dans l'espace du collaborateur connecté : en mode serveur, elle
+    affichait donc « 0 écart, 0 parcours, 0 certificat » alors que la boucle
+    avait bien fonctionné. Le serveur est seul juge de ces volumes.
+    """
+    ecarts = session.scalar(select(func.count()).select_from(SkillGap)) or 0
+    parcours = session.scalar(select(func.count()).select_from(TrainingRequest)) or 0
+    approuves = (
+        session.scalar(
+            select(func.count())
+            .select_from(TrainingRequest)
+            .where(
+                TrainingRequest.status.notin_(
+                    (TrainingRequestStatus.PENDING, TrainingRequestStatus.REJECTED)
+                )
+            )
+        )
+        or 0
+    )
+    terminees = (
+        session.scalar(
+            select(func.count())
+            .select_from(TrainingRequest)
+            .where(TrainingRequest.status == TrainingRequestStatus.COMPLETED)
+        )
+        or 0
+    )
+    corrigees = session.scalar(select(func.count()).select_from(EvaluationRecord)) or 0
+    certificats = session.scalar(select(func.count()).select_from(Certificate)) or 0
+    return {
+        "ecarts_detectes": int(ecarts),
+        "parcours_generes": int(parcours),
+        "parcours_approuves": int(approuves),
+        "formations_terminees": int(terminees),
+        "evaluations_corrigees": int(corrigees),
+        "certificats_delivres": int(certificats),
+    }
+
+
+def certifications_agreges(session: Session) -> dict[str, Any]:
+    """Certificats délivrés, agrégés par compétence, méthode et format.
+
+    L'écran RH « Certifications agrégées » lisait l'espace **personnel** du
+    compte connecté : pour les ressources humaines et l'administrateur, cet
+    espace ne contient aucun certificat, la page affichait donc « 0
+    certificat délivré » alors que la plateforme en compte. Le serveur est
+    seul juge de ces volumes.
+
+    L'agrégat est **non nominatif** : aucun nom, aucun identifiant de
+    collaborateur, aucun numéro de certificat n'y figure.
+    """
+    certificats = list(session.scalars(select(Certificate)).all())
+    total = len(certificats)
+
+    par_competence: dict[str, dict[str, Any]] = {}
+    par_methode: dict[str, dict[str, Any]] = {}
+    par_format: dict[str, dict[str, Any]] = {}
+    par_mois: dict[str, dict[str, Any]] = {}
+
+    for certificat in certificats:
+        competence = par_competence.setdefault(
+            certificat.skill_label,
+            {"count": 0, "scores": [], "methods": set(), "formats": set()},
+        )
+        competence["count"] += 1
+        competence["scores"].append(float(certificat.score))
+        competence["methods"].add(certificat.method.value)
+        competence["formats"].add(certificat.format.value)
+
+        methode = par_methode.setdefault(certificat.method.value, {"count": 0, "scores": []})
+        methode["count"] += 1
+        methode["scores"].append(float(certificat.score))
+
+        format_ = par_format.setdefault(certificat.format.value, {"count": 0})
+        format_["count"] += 1
+
+        mois = certificat.issued_at.strftime("%Y-%m")
+        periode = par_mois.setdefault(mois, {"count": 0, "scores": []})
+        periode["count"] += 1
+        periode["scores"].append(float(certificat.score))
+
+    score_moyen = round(sum(float(c.score) for c in certificats) / total, 1) if total else 0.0
+
+    return {
+        "total": total,
+        "average_score": score_moyen,
+        "skills": [
+            {
+                "skill": libelle,
+                "count": donnees["count"],
+                "average_score": _arrondi(sum(donnees["scores"]) / donnees["count"]),
+                "methods": sorted(donnees["methods"]),
+                "formats": sorted(donnees["formats"]),
+            }
+            for libelle, donnees in sorted(
+                par_competence.items(),
+                key=lambda item: (-item[1]["count"], item[0]),
+            )
+        ],
+        "methods": [
+            {
+                "method": methode,
+                "count": donnees["count"],
+                "average_score": _arrondi(sum(donnees["scores"]) / donnees["count"]),
+                "share": _pourcent(donnees["count"], total),
+            }
+            for methode, donnees in sorted(
+                par_methode.items(), key=lambda item: (-item[1]["count"], item[0])
+            )
+        ],
+        "formats": [
+            {
+                "format": format_,
+                "count": donnees["count"],
+                "share": _pourcent(donnees["count"], total),
+            }
+            for format_, donnees in sorted(
+                par_format.items(), key=lambda item: (-item[1]["count"], item[0])
+            )
+        ],
+        "timeline": [
+            {
+                "month": mois,
+                "count": donnees["count"],
+                "average_score": _arrondi(sum(donnees["scores"]) / donnees["count"]),
+                "share": _pourcent(donnees["count"], total),
+            }
+            for mois, donnees in sorted(par_mois.items(), reverse=True)
+        ],
+    }
+
+
 def kpis(session: Session) -> list[dict[str, Any]]:
     """Vue publique des 13 KPI."""
     return [kpi.vue() for kpi in calculer_kpis(session)]

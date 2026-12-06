@@ -90,6 +90,16 @@ class TrainingRequestOut(BaseModel):
     completed_at: datetime | None
     program_id: UUID | None = None
     progress_percent: int = 0
+    # Suivi opérationnel du parcours. Ces compteurs viennent de la progression
+    # **réelle** : l'encadrant ne doit pas lire « 0 % » et « 0 h » pour un
+    # parcours terminé.
+    units_done: int = 0
+    units_total: int = 0
+    minutes_spent: int = 0
+    # Score de la dernière épreuve **corrigée** de la demande, quand elle
+    # existe : seule une correction fait foi comme résultat.
+    evaluation_score: int | None = None
+    evaluation_passed: bool | None = None
 
 
 class ProgramOut(BaseModel):

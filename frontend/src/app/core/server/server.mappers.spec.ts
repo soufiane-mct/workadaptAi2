@@ -488,5 +488,10 @@ function demandeDeBase(): ServerTrainingRequest {
     completed_at: null,
     program_id: 'prog-1',
     progress_percent: 0,
+    units_done: 0,
+    units_total: 0,
+    minutes_spent: 0,
+    evaluation_score: null,
+    evaluation_passed: null,
   };
 }

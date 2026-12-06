@@ -225,6 +225,16 @@ export interface ServerTrainingRequest {
   completed_at: string | null;
   program_id: string | null;
   progress_percent: number;
+  /** Unités réellement terminées. */
+  units_done: number;
+  /** Unités du parcours. */
+  units_total: number;
+  /** Temps de curriculum validé, en minutes. */
+  minutes_spent: number;
+  /** Score de la dernière épreuve corrigée, quand elle existe. */
+  evaluation_score: number | null;
+  /** Réussite de la dernière épreuve corrigée. */
+  evaluation_passed: boolean | null;
 }
 
 export interface ServerProgram {
@@ -329,6 +339,36 @@ export interface ServerTeamEvaluation {
   corrected_at: string | null;
 }
 
+/**
+ * Compétence suivie d'un membre de l'équipe.
+ *
+ * `level` vaut `null` quand la compétence n'est pas évaluée : l'encadrant
+ * lit la même règle que le collaborateur, une déclaration n'est jamais
+ * présentée comme une preuve.
+ */
+export interface ServerTeamSkill {
+  employee_id: string;
+  code: string;
+  label: string;
+  category: string;
+  level: number | null;
+  target: number;
+  confidence: number;
+  trend: number;
+  source: string;
+  evaluated: boolean;
+  last_assessed_at: string | null;
+}
+
+/** Collaborateur direct d'un encadrant, avec son identité professionnelle. */
+export interface ServerTeamMember {
+  employee_id: string;
+  full_name: string;
+  department: string | null;
+  job_title: string | null;
+  status: string;
+}
+
 export interface ServerCertificate {
   id: string;
   serial: string;
@@ -407,6 +447,38 @@ export interface ServerKpi {
   current: number;
   unit: string;
   direction: string;
+}
+
+/** Compteurs agrégés de la boucle de développement, calculés par le serveur. */
+export interface ServerRhBoucle {
+  ecarts_detectes: number;
+  parcours_generes: number;
+  parcours_approuves: number;
+  formations_terminees: number;
+  evaluations_corrigees: number;
+  certificats_delivres: number;
+}
+
+/**
+ * Certificats délivrés, agrégés par le serveur.
+ *
+ * Cette vue ne lit jamais l'espace personnel du compte connecté : les
+ * ressources humaines n'ont pas de certificats, l'administrateur n'a pas de
+ * parcours. Aucun nom, aucun identifiant, aucun numéro de certificat.
+ */
+export interface ServerRhCertifications {
+  total: number;
+  average_score: number;
+  skills: {
+    skill: string;
+    count: number;
+    average_score: number;
+    methods: string[];
+    formats: string[];
+  }[];
+  methods: { method: string; count: number; average_score: number; share: number }[];
+  formats: { format: string; count: number; share: number }[];
+  timeline: { month: string; count: number; average_score: number; share: number }[];
 }
 
 export interface ServerTrainingNeed {
@@ -614,6 +686,20 @@ export abstract class ServerApi {
    */
   abstract teamEvaluations(): Promise<ServerTeamEvaluation[]>;
 
+  /**
+   * Compétences suivies des membres de l'équipe.
+   *
+   * Le serveur filtre : périmètre de l'encadrant et consentement de partage.
+   */
+  abstract teamSkills(): Promise<ServerTeamSkill[]>;
+
+  /**
+   * Collaborateurs directs de l'encadrant.
+   *
+   * Le serveur filtre : périmètre de l'encadrant.
+   */
+  abstract teamMembers(): Promise<ServerTeamMember[]>;
+
   abstract remediations(): Promise<ServerRemediation[]>;
 
   /* Notifications */
@@ -631,6 +717,12 @@ export abstract class ServerApi {
   abstract kpis(): Promise<ServerKpi[]>;
 
   abstract trainingNeeds(): Promise<ServerTrainingNeed[]>;
+
+  /** Compteurs agrégés de la boucle : volumes réels, jamais de noms. */
+  abstract rhBoucle(): Promise<ServerRhBoucle>;
+
+  /** Certificats délivrés, agrégés par le serveur, sans donnée nominative. */
+  abstract rhCertifications(): Promise<ServerRhCertifications>;
 
   abstract skillTrends(mois?: number): Promise<ServerSkillTrend[]>;
 

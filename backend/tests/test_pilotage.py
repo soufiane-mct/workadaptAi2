@@ -8,13 +8,14 @@ calculés sur les données réellement enregistrées.
 
 import csv
 import io
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.db.seed import EMPLOYEE_ID, seed
 from app.main import app
-from app.models import AuditEntry, Notification
+from app.models import AuditEntry, Evaluation, Notification
 from app.models.enums import AppNotificationType, GapLifecycle
 
 client = TestClient(app)
@@ -375,7 +376,11 @@ def test_le_taux_de_reussite_des_evaluations_suit_les_resultats(session) -> None
         headers=entetes,
     ).json()
     answers = {}
-    for section in epreuve["document"]["sections"]:
+    # La copie publique ne porte pas le barème : le test lit le document
+    # conservé en base, comme le correcteur du serveur.
+    stocke = session.get(Evaluation, UUID(epreuve["id"]))
+    assert stocke is not None
+    for section in (stocke.document or {})["sections"]:
         for question in section["questions"]:
             if question["type"] in ("QCM", "TRUE_FALSE", "SCENARIO", "MULTI"):
                 answers[question["id"]] = list(question["correctIndexes"])
@@ -427,12 +432,126 @@ def test_une_capture_des_kpi_est_consignee(session) -> None:
 # --- Vues RH agrégées -------------------------------------------------------
 
 
+def test_les_compteurs_de_la_boucle_sont_agreges_et_reels(session) -> None:
+    """La boucle RH lit des volumes calculés par le serveur.
+
+    L'écran RH lisait ces compteurs dans l'espace du collaborateur
+    connecté : en mode serveur, il affichait « 0 écart, 0 parcours, 0
+    certificat » alors que la boucle avait fonctionné.
+    """
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.get("/api/v1/rh/boucle", headers=entetes_rh())
+
+    assert reponse.status_code == 200, corps_json(reponse)
+    boucle = reponse.json()
+    for cle in (
+        "ecarts_detectes",
+        "parcours_generes",
+        "parcours_approuves",
+        "formations_terminees",
+        "evaluations_corrigees",
+        "certificats_delivres",
+    ):
+        assert cle in boucle, f"Compteur absent : {cle}"
+        assert isinstance(boucle[cle], int)
+        assert boucle[cle] >= 0
+
+    # Le jeu de démonstration contient des écarts et des parcours : les
+    # compteurs ne sont pas vides.
+    assert boucle["ecarts_detectes"] > 0
+    assert boucle["parcours_generes"] > 0
+    assert boucle["parcours_approuves"] <= boucle["parcours_generes"]
+    assert boucle["formations_terminees"] <= boucle["parcours_approuves"]
+    assert boucle["certificats_delivres"] <= boucle["evaluations_corrigees"]
+
+    # Aucun nom, aucun identifiant : c'est une lecture de volume.
+    texte = corps_json(reponse)
+    for identite in IDENTITES:
+        assert identite not in texte, f"Identité exposée dans la boucle : {identite}"
+
+
+def test_la_boucle_reflete_une_boucle_terminee(session) -> None:
+    """Un parcours terminé et certifié se lit dans les compteurs."""
+    seed(session, MOT_DE_PASSE)
+    avant = client.get("/api/v1/rh/boucle", headers=entetes_rh()).json()
+
+    entetes = entetes_employe()
+    demande = client.post(
+        "/api/v1/formations/demandes",
+        json={
+            "gap_id": ecart_libre(entetes),
+            "format": "PRACTICAL",
+            "justification": "Combler l’écart pour le poste.",
+        },
+        headers=entetes,
+    ).json()
+    client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/decision",
+        json={"decision": "APPROVE", "note": "Curriculum validé."},
+        headers=entetes_manager(),
+    )
+
+    apres = client.get("/api/v1/rh/boucle", headers=entetes_rh()).json()
+
+    assert apres["parcours_generes"] == avant["parcours_generes"] + 1
+    assert apres["parcours_approuves"] == avant["parcours_approuves"] + 1
+
+
+def test_les_certifications_agregees_sont_reelles_et_non_nominatives(session) -> None:
+    """La vue RH des certificats lit des volumes calculés par le serveur.
+
+    L'écran lisait l'espace **personnel** du compte connecté : pour les
+    ressources humaines, cet espace ne contient aucun certificat, la page
+    affichait « 0 certificat délivré » alors que la plateforme en compte.
+    """
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.get("/api/v1/rh/certifications", headers=entetes_rh())
+
+    assert reponse.status_code == 200, corps_json(reponse)
+    agregat = reponse.json()
+    assert agregat["total"] >= 1, "le jeu de démonstration comporte un certificat"
+    assert agregat["average_score"] > 0
+    assert agregat["skills"], "les certificats doivent être regroupés par compétence"
+    assert agregat["methods"], "les certificats doivent être regroupés par méthode"
+    assert agregat["formats"], "les certificats doivent être regroupés par format"
+    assert agregat["timeline"], "les certificats doivent être regroupés par mois"
+
+    # Cohérence des agrégats : les parts et les compteurs concordent.
+    assert sum(item["count"] for item in agregat["methods"]) == agregat["total"]
+    assert sum(item["count"] for item in agregat["formats"]) == agregat["total"]
+    assert sum(item["count"] for item in agregat["timeline"]) == agregat["total"]
+    assert sum(item["count"] for item in agregat["skills"]) == agregat["total"]
+
+    # Aucun nom, aucun identifiant, aucun numéro de certificat : la vue est
+    # agrégée, pas nominative.
+    texte = corps_json(reponse)
+    for identite in IDENTITES:
+        assert identite not in texte, f"Identité exposée dans l'agrégat : {identite}"
+    assert "WA-2025-000241" not in texte
+
+
+def test_la_vue_des_certifications_agregees_est_reservee_aux_rh_et_admin(session) -> None:
+    """Ni le collaborateur ni l'encadrant n'y ont accès."""
+    seed(session, MOT_DE_PASSE)
+
+    for entetes in (entetes_employe(), entetes_manager()):
+        reponse = client.get("/api/v1/rh/certifications", headers=entetes)
+        assert reponse.status_code == 403, corps_json(reponse)
+
+    for entetes in (entetes_rh(), entetes_admin()):
+        reponse = client.get("/api/v1/rh/certifications", headers=entetes)
+        assert reponse.status_code == 200, corps_json(reponse)
+
+
 def test_les_vues_rh_sont_reservees_aux_roles_rh_et_admin(session) -> None:
     seed(session, MOT_DE_PASSE)
 
     for entetes in (entetes_employe(), entetes_manager()):
         for chemin in (
             "/api/v1/rh/kpi",
+            "/api/v1/rh/boucle",
             "/api/v1/rh/besoins",
             "/api/v1/rh/tendances",
             "/api/v1/rh/exports",

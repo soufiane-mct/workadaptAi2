@@ -29,6 +29,28 @@ class SkillOut(BaseModel):
     last_assessed_at: datetime | None
 
 
+class TeamSkillOut(BaseModel):
+    """Compétence suivie d'un membre de l'équipe, pour l'encadrant.
+
+    Le contrat est celui du collaborateur (`SkillOut`) : `level` vaut `None`
+    quand la compétence n'est pas évaluée. Une déclaration reste une
+    déclaration, même vue par l'encadrant : elle ne devient jamais une preuve
+    parce qu'elle change de lecteur.
+    """
+
+    employee_id: str
+    code: str
+    label: str
+    category: str
+    level: int | None
+    target: int
+    confidence: float
+    trend: int
+    source: SkillSource
+    evaluated: bool
+    last_assessed_at: datetime | None
+
+
 class ObservedFactOut(BaseModel):
     """Fait observé, horodaté et sourcé, qui appuie un écart.
 

@@ -273,7 +273,11 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
                 proof=preuve,
                 payload=evenement.model_dump(mode="json"),
             )
-            .on_conflict_do_nothing(index_elements=[CollectionEvent.event_id])
+            # La déduplication porte sur le couple (collaborateur, fait) :
+            # l'identifiant du relevé ne contient ni la personne ni le poste.
+            .on_conflict_do_nothing(
+                index_elements=[CollectionEvent.employee_id, CollectionEvent.event_id]
+            )
             .returning(CollectionEvent.id)
         )
         # `RETURNING` ne rend rien si l'événement était déjà connu : c'est la

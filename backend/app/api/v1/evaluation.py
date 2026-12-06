@@ -36,6 +36,42 @@ from app.services import evaluation, training
 
 router = APIRouter(prefix="/evaluations", tags=["evaluation"])
 
+#: Champs du document d'épreuve qui portent le barème. Ils ne doivent
+#: jamais quitter le serveur : envoyés au navigateur, ils se lisent dans les
+#: outils de développement et rendent l'épreuve sans valeur.
+CHAMPS_BAREME = ("correctIndexes", "explanation")
+
+
+def _sans_bareme(document: dict[str, Any]) -> dict[str, Any]:
+    """Copie publique du document d'épreuve, dépourvue du barème.
+
+    Le correcteur travaille sur le document **conservé en base**, jamais sur
+    cette copie : la correction reste inchangée, seule la fuite disparaît.
+    """
+    public = dict(document)
+
+    sections = public.get("sections")
+    if isinstance(sections, list):
+        public["sections"] = [
+            {
+                **section,
+                "questions": [
+                    {key: value for key, value in question.items() if key not in CHAMPS_BAREME}
+                    for question in section.get("questions", [])
+                ],
+            }
+            for section in sections
+        ]
+
+    questions = public.get("questions")
+    if isinstance(questions, list):
+        public["questions"] = [
+            {key: value for key, value in question.items() if key not in CHAMPS_BAREME}
+            for question in questions
+        ]
+
+    return public
+
 
 def _vers_schema(item: Evaluation, attempt: int = 1) -> EvaluationOut:
     """Vue publique d'une épreuve."""
@@ -45,7 +81,7 @@ def _vers_schema(item: Evaluation, attempt: int = 1) -> EvaluationOut:
         employee_id=item.employee_id,
         method=item.method,
         status=item.status,
-        document=dict(item.document or {}),
+        document=_sans_bareme(dict(item.document or {})),
         answers=dict(item.answers or {}),
         duration_minutes=item.duration_minutes,
         attempt=attempt,

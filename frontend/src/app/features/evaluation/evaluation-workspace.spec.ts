@@ -90,6 +90,47 @@ describe('Évaluation — messages de résultat', () => {
     fixture.detectChanges();
   }
 
+  /**
+   * Rendu avec une garde bloquant l'ouverture d'une nouvelle épreuve — le cas
+   * d'un certificat déjà délivré. Un rapport déjà obtenu reste visible.
+   */
+  function renderAvecGardeFermee(result: EvaluationReport): void {
+    const fakeData = {
+      myRequestById: vi.fn().mockReturnValue(undefined),
+      myProgramFor: vi.fn().mockReturnValue(undefined),
+      myEvaluationFor: vi.fn().mockReturnValue(record),
+      myReportFor: vi.fn().mockReturnValue(result),
+      evaluationDraft: vi.fn().mockReturnValue({}),
+      myCertificateFor: vi.fn().mockReturnValue({
+        id: 'certificat-1',
+        requestId: record.requestId,
+        formationTitle: 'Angular — projet guidé',
+        score: 95,
+        levelBefore: 30,
+        levelAfter: 68,
+      }),
+      evaluationAttempts: vi.fn().mockReturnValue(1),
+      canEvaluate: vi.fn().mockReturnValue({
+        allowed: false,
+        reason:
+          'Un certificat a déjà été délivré pour cette formation : aucune nouvelle évaluation n’est nécessaire.',
+      }),
+      loading: signal(false),
+    };
+
+    TestBed.configureTestingModule({
+      imports: [EvaluationWorkspace],
+      providers: [
+        provideRouter([]),
+        { provide: DataService, useValue: fakeData },
+      ],
+    });
+
+    fixture = TestBed.createComponent(EvaluationWorkspace);
+    fixture.componentRef.setInput('requestId', record.requestId);
+    fixture.detectChanges();
+  }
+
   function text(): string {
     return (fixture.nativeElement as HTMLElement).textContent ?? '';
   }
@@ -113,5 +154,18 @@ describe('Évaluation — messages de résultat', () => {
     expect(text()).toContain('Exigence bloquante non satisfaite');
     expect(text()).toContain('Malgré ce score');
     expect(text()).toContain('Critère éliminatoire non satisfait');
+  });
+
+  it('conserve le rapport affiché quand le certificat est déjà délivré', () => {
+    // La garde bloque alors toute nouvelle épreuve : le résultat obtenu doit
+    // rester lisible, sinon le collaborateur perd son score et son certificat.
+    renderAvecGardeFermee(
+      report({ score: 95, decision: 'REUSSI', passScore: 75, levelBefore: 30, levelAfter: 68 }),
+    );
+
+    expect(text()).toContain('Maîtrise démontrée');
+    expect(text()).toContain('95');
+    expect(text()).toContain('Certificat délivré');
+    expect(text()).not.toContain('Évaluation indisponible');
   });
 });

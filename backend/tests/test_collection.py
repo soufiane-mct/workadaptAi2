@@ -26,6 +26,7 @@ client = TestClient(app)
 MOT_DE_PASSE = "Demo2026!"
 MOT_DE_PASSE_INSCRIPTION = "MotDePasse2026!"
 POSTE = "b76e47ece79d992d"
+POSTE_SECOND = "a1b2c3d4e5f60718"
 
 MAINTENANT = datetime.now(UTC)
 HIVER = (MAINTENANT - timedelta(days=1)).isoformat()
@@ -258,6 +259,93 @@ def test_ingestion_deduplique_un_rejeu(session) -> None:
     assert reponse.json()["accepted"] == 0
     assert reponse.json()["duplicates"] == 1
     assert len(releves_postes(session, 1)) == 1
+
+
+def test_deux_collaborateurs_ingerent_le_meme_lot(session, valider) -> None:
+    """La déduplication est propre à chaque collaborateur.
+
+    L'identifiant d'un relevé est calculé par le collecteur à partir du seul
+    contenu du fait observé (application, titre, instant) : ni le poste, ni la
+    personne n'y figurent. Deux collaborateurs peuvent donc produire le même
+    identifiant pour deux faits réellement distincts — aucun des deux ne doit
+    perdre ses observations.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion_employe()
+    jeton_poste = enregistrer_poste(entetes)
+
+    inscription = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "yanis.benali@workadapt.demo",
+            "password": MOT_DE_PASSE_INSCRIPTION,
+            "first_name": "Yanis",
+            "last_name": "Benali",
+            "role": "EMPLOYEE",
+        },
+    )
+    assert inscription.status_code == 201, inscription.text
+    valider("yanis.benali@workadapt.demo")
+    jeton_session = inscription.json()["access_token"]
+    entetes_second = {"Authorization": f"Bearer {jeton_session}"}
+    consentement = client.put(
+        "/api/v1/profil/consentements",
+        json={"collect": True, "reason": "Recette de test : collecte autorisée"},
+        headers=entetes_second,
+    )
+    assert consentement.status_code == 200, consentement.text
+    jeton_poste_second = enregistrer_poste(entetes_second, device_id=POSTE_SECOND)
+
+    # Le même fait observé par deux postes : l'identifiant du relevé ne
+    # dépend que du contenu observé, ni de la personne ni du poste.
+    charge = lot(evenement_collecteur(1), evenement_collecteur(2))
+    charge_second = lot(
+        evenement_collecteur(1, device_id=POSTE_SECOND),
+        evenement_collecteur(2, device_id=POSTE_SECOND),
+    )
+
+    premier = client.post(
+        "/api/v1/collecte/evenements",
+        json=charge,
+        headers={"Authorization": f"Bearer {jeton_poste}"},
+    )
+    second = client.post(
+        "/api/v1/collecte/evenements",
+        json=charge_second,
+        headers={"Authorization": f"Bearer {jeton_poste_second}"},
+    )
+
+    assert premier.status_code == 200, premier.text
+    assert second.status_code == 200, second.text
+    assert premier.json()["accepted"] == 2
+    assert second.json()["accepted"] == 2
+    assert second.json()["duplicates"] == 0
+    assert second.json()["rejected"] == 0
+
+    # Les deux faits existent, chacun pour son collaborateur.
+    session.expire_all()
+    evenements = releves_postes(session, 1, 2)
+    assert len(evenements) == 4
+    assert {evenement.employee_id for evenement in evenements} == {
+        EMPLOYEE_ID,
+        "emp-0002",
+    }
+
+    # Chaque collaborateur retrouve ses propres observations, et rien d'autre.
+    fil_premier = client.get("/api/v1/collecte/evenements", headers=entetes)
+    fil_second = client.get("/api/v1/collecte/evenements", headers=entetes_second)
+    assert fil_premier.status_code == 200
+    assert fil_second.status_code == 200
+    assert fil_second.json()
+
+    # Le rejeu reste un doublon, pour chacun.
+    rejeu = client.post(
+        "/api/v1/collecte/evenements",
+        json=charge_second,
+        headers={"Authorization": f"Bearer {jeton_poste_second}"},
+    )
+    assert rejeu.json()["accepted"] == 0
+    assert rejeu.json()["duplicates"] == 2
 
 
 def test_le_retrait_du_consentement_revoque_le_jeton_du_poste(session) -> None:

@@ -33,6 +33,7 @@ const API_BASE = (process.env.WORKADAPT_API_URL ?? 'http://127.0.0.1:8010/api/v1
   '',
 );
 const DEMO_EMAIL = process.env.WORKADAPT_DEMO_EMAIL ?? 'soufiane.mechta@workadapt.demo';
+const MANAGER_EMAIL = process.env.WORKADAPT_MANAGER_EMAIL ?? 'ahmed.elfellah@workadapt.demo';
 const RH_EMAIL = process.env.WORKADAPT_RH_EMAIL ?? 'kawtar.souiyah@workadapt.demo';
 const ADMIN_EMAIL = process.env.WORKADAPT_ADMIN_EMAIL ?? 'yassine.berrada@workadapt.demo';
 const DEMO_PASSWORD = process.env.WORKADAPT_SEED_PASSWORD ?? 'Demo2026!';
@@ -40,6 +41,8 @@ const DEMO_PASSWORD = process.env.WORKADAPT_SEED_PASSWORD ?? 'Demo2026!';
 let ok = 0;
 let ko = 0;
 const echecs = [];
+/** Messages des dialogues natifs rencontrés (confirmations de refus). */
+const dialogues = [];
 
 /** Affiche le résultat d'un contrôle et tient le décompte. */
 function etape(titre, condition, detail = '') {
@@ -60,7 +63,7 @@ function assert(condition, message) {
 }
 
 /** Remplit le formulaire de connexion et le soumet. */
-function connexion(email, motDePasse) {
+function scriptConnexion(email, motDePasse) {
   return `(() => {
     const inputs = document.querySelectorAll('input');
     const set = (input, value) => {
@@ -73,6 +76,29 @@ function connexion(email, motDePasse) {
     document.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     return true;
   })()`;
+}
+
+/**
+ * Le message de succès affiché par l'espace administrateur.
+ *
+ * Plusieurs blocs portent la classe `note--ok` : la file vide en affiche un
+ * aussi. La condition porte donc sur l'ensemble de ces blocs, et sur un
+ * fragment de texte propre au message de décision.
+ */
+function messageDeSucces(fragment) {
+  return `Array.from(document.querySelectorAll('.note--ok')).some((note) => note.textContent?.includes(${JSON.stringify(fragment)}) ?? false)`;
+}
+
+/** Ouvre une session depuis l'écran de connexion.
+ *
+ * L'écran de connexion est chargé à la demande : le formulaire peut ne pas
+ * être encore dans le document juste après la navigation. Remplir le
+ * formulaire avant son rendu lèverait une erreur de page — et ferait
+ * échouer la recette pour une raison étrangère au produit.
+ */
+async function connexion(page, email, motDePasse) {
+  await page.waitFor("document.querySelector('form') !== null", 'formulaire de connexion');
+  return page.evaluate(scriptConnexion(email, motDePasse));
 }
 
 /** Jeton d'accès de la session ouverte, lu dans le stockage du navigateur. */
@@ -223,6 +249,16 @@ await page.send('Page.enable');
 await page.send('Log.enable');
 await page.send('Network.enable');
 
+/*
+ * Les actions destructives passent par un dialogue natif de confirmation.
+ * Chrome bloque la page tant que le dialogue n'est pas traité : la recette
+ * l'accepte explicitement, et garde son message pour le contrôler.
+ */
+page.on('Page.javascriptDialogOpening', (params) => {
+  dialogues.push(String(params?.message ?? ''));
+  page.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => undefined);
+});
+
 /* ------------------------------------------------------------------ *
  * 1. L'écran de connexion serveur demande un mot de passe
  * ------------------------------------------------------------------ */
@@ -245,7 +281,7 @@ etape('Aucun choix de rôle hors connexion serveur', roles === 0, `${roles} rôl
 /* ------------------------------------------------------------------ *
  * 2. Un mot de passe erroné est refusé, sans message technique
  * ------------------------------------------------------------------ */
-await page.evaluate(connexion(DEMO_EMAIL, 'mauvais-mot-de-passe'));
+await connexion(page, DEMO_EMAIL, 'mauvais-mot-de-passe');
 await page.waitFor("document.querySelector('.server-error') !== null", 'message d’erreur de connexion');
 const messageErreur = await page.evaluate(
   "document.querySelector('.server-error')?.textContent?.trim() ?? ''",
@@ -259,7 +295,7 @@ etape(
 /* ------------------------------------------------------------------ *
  * 3. Le collaborateur du jeu de démonstration se connecte
  * ------------------------------------------------------------------ */
-await page.evaluate(connexion(DEMO_EMAIL, DEMO_PASSWORD));
+await connexion(page, DEMO_EMAIL, DEMO_PASSWORD);
 await page.waitFor("location.pathname.startsWith('/app')", 'espace collaborateur');
 etape('Connexion serveur réussie', true, await page.evaluate('location.pathname'));
 
@@ -364,7 +400,7 @@ etape(
  * 9. Un compte RH voit les agrégats, jamais l'identité des collaborateurs
  * ------------------------------------------------------------------ */
 await page.navigate(APP_ORIGIN, '/connexion');
-await page.evaluate(connexion(RH_EMAIL, DEMO_PASSWORD));
+await connexion(page, RH_EMAIL, DEMO_PASSWORD);
 await page.waitFor("location.pathname.startsWith('/app')", 'espace RH');
 await page.navigate(APP_ORIGIN, '/app/rh');
 // Les indicateurs sont calculés par le serveur : ils arrivent après le
@@ -422,7 +458,7 @@ etape(
 
 // L'administrateur racine de la plateforme prend le relais.
 await deconnexion();
-await page.evaluate(connexion(ADMIN_EMAIL, DEMO_PASSWORD));
+await connexion(page, ADMIN_EMAIL, DEMO_PASSWORD);
 await page.waitFor("location.pathname.startsWith('/app')", 'espace administrateur');
 await page.navigate(APP_ORIGIN, '/app/admin');
 await page.waitFor(
@@ -445,26 +481,18 @@ etape(
 
 // L'administrateur valide le rôle demandé, depuis l'interface.
 await page.evaluate(`(() => {
-  const ligne = Array.from(document.querySelectorAll('tbody tr')).find((tr) => tr.innerText.includes(${JSON.stringify(emailAttente)}));
-  const bouton = Array.from(ligne?.querySelectorAll('button') ?? []).find((b) => b.innerText.trim() === 'Valider');
+  const carte = Array.from(document.querySelectorAll('.approval__item')).find((item) => item.textContent.includes(${JSON.stringify(emailAttente)}));
+  const bouton = Array.from(carte?.querySelectorAll('button') ?? []).find((b) => b.innerText.trim() === 'Valider');
   bouton?.click();
   return true;
 })()`);
-await page.waitFor(
-  "document.querySelector('main')?.innerText.includes('est validé')",
-  'validation du rôle demandé',
-);
+await page.waitFor(messageDeSucces('est validé'), 'validation du rôle demandé');
 etape('L’administrateur valide le rôle demandé', true);
 
-const ligneValidee = await page.evaluate(`(() => {
-  const ligne = Array.from(document.querySelectorAll('tbody tr')).find((tr) => tr.innerText.includes(${JSON.stringify(emailAttente)}));
-  return ligne?.innerText ?? '';
+const encoreEnAttente = await page.evaluate(`(() => {
+  return Array.from(document.querySelectorAll('.approval__item')).some((item) => item.textContent.includes(${JSON.stringify(emailAttente)}));
 })()`);
-etape(
-  'Le compte validé quitte la file d’attente',
-  !ligneValidee.includes('En attente'),
-  ligneValidee.replace(/\s+/g, ' ').slice(0, 80),
-);
+etape('Le compte validé quitte la file d’attente', !encoreEnAttente);
 
 const profilApres = await profil(jetonAttente);
 etape(
@@ -520,14 +548,14 @@ await page.waitFor(
 
 // Le refus est décidé depuis l'espace administrateur, avec son motif.
 await page.evaluate(`(() => {
-  const ligne = Array.from(document.querySelectorAll('tbody tr')).find((tr) => tr.innerText.includes(${JSON.stringify(emailRefuse)}));
-  const bouton = Array.from(ligne?.querySelectorAll('button') ?? []).find((b) => b.innerText.trim() === 'Refuser');
+  const carte = Array.from(document.querySelectorAll('.approval__item')).find((item) => item.textContent.includes(${JSON.stringify(emailRefuse)}));
+  const bouton = Array.from(carte?.querySelectorAll('button') ?? []).find((b) => b.innerText.trim() === 'Refuser');
   bouton?.click();
   return true;
 })()`);
-await page.waitFor("document.querySelector('.refusal') !== null", 'saisie du motif');
+await page.waitFor("document.querySelector('.approval__refusal') !== null", 'saisie du motif');
 const motifSaisi = await page.evaluate(`(() => {
-  const champ = document.querySelector('.refusal input');
+  const champ = document.querySelector('.approval__refusal input');
   if (!champ) { return false; }
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   setter.call(champ, ${JSON.stringify(motif)});
@@ -536,15 +564,38 @@ const motifSaisi = await page.evaluate(`(() => {
 })()`);
 etape('Motif du refus saisi', motifSaisi);
 await page.evaluate(`(() => {
-  const bouton = Array.from(document.querySelectorAll('.refusal button')).find((b) => b.innerText.includes('Confirmer le refus'));
+  const bouton = Array.from(document.querySelectorAll('.approval__refusal button')).find((b) => b.innerText.includes('Confirmer le refus'));
   bouton?.click();
   return true;
 })()`);
-await page.waitFor(
-  "document.querySelector('main')?.innerText.includes('a été refusé')",
-  'refus du rôle demandé',
-);
+await page.waitFor(messageDeSucces('a été refusé'), 'refus du rôle demandé');
 etape('L’administrateur refuse le rôle demandé avec son motif', true);
+
+etape(
+  'Le refus demande une confirmation explicite',
+  dialogues.some((message) => message.includes('sera désactivé')),
+  dialogues[dialogues.length - 1] ?? 'aucun dialogue',
+);
+
+const carteRefusee = await page.evaluate(`(() => {
+  const carte = Array.from(document.querySelectorAll('.account-card')).find((c) => c.textContent.includes(${JSON.stringify(emailRefuse)}));
+  return carte?.innerText.replace(/\\s+/g, ' ') ?? '';
+})()`);
+// Le payload que le serveur renvoie pour ce compte : il distingue une
+// décision serveur non appliquée d'un simple défaut d'affichage.
+const compteRefuseServeur = await page.evaluate(`(async () => {
+  const jeton = JSON.parse(localStorage.getItem('workadapt.server.tokens') || '{}').accessToken || '';
+  const reponse = await fetch(${JSON.stringify(`${API_BASE}/admin/comptes`)}, {
+    headers: { Authorization: 'Bearer ' + jeton },
+  });
+  const comptes = await reponse.json();
+  return comptes.find((compte) => compte.email === ${JSON.stringify(emailRefuse)}) ?? null;
+})()`);
+etape(
+  'Le compte refusé est présenté comme « Refusé », avec son motif',
+  carteRefusee.includes('Refusé') && carteRefusee.includes(motif),
+  `${carteRefusee.slice(0, 120)} — serveur : ${JSON.stringify(compteRefuseServeur)}`,
+);
 
 const reponseLoginRefuse = await fetch(`${API_BASE}/auth/login`, {
   method: 'POST',
@@ -574,7 +625,7 @@ etape(
 
 // La personne refusée retrouve le motif à la connexion.
 await deconnexion();
-await page.evaluate(connexion(emailRefuse, motDePasseRecette));
+await connexion(page, emailRefuse, motDePasseRecette);
 await page.waitFor("document.querySelector('.server-error') !== null", 'message de refus');
 const messageRefus = await page.evaluate(
   "document.querySelector('.server-error')?.textContent?.trim() ?? ''",
@@ -583,6 +634,97 @@ etape(
   'Le motif du refus est affiché à la connexion',
   messageRefus === motif,
   messageRefus,
+);
+
+/* ------------------------------------------------------------------ *
+ * 12. L'espace encadrant lit les résultats de son équipe
+ * ------------------------------------------------------------------ */
+await page.navigate(APP_ORIGIN, '/connexion');
+await connexion(page, MANAGER_EMAIL, DEMO_PASSWORD);
+await page.waitFor("location.pathname.startsWith('/app')", 'espace encadrant');
+etape(
+  'Connexion de l’encadrant : accueil du pilotage d’équipe',
+  (await page.evaluate('location.pathname')).includes('/app/tableau-de-bord'),
+  await page.evaluate('location.pathname'),
+);
+
+await page.navigate(APP_ORIGIN, '/app/resultats');
+await page.waitFor("document.body.innerText.includes('Soufiane')", 'résultats de l’équipe');
+const texteResultats = await page.evaluate('document.body.innerText');
+etape(
+  'L’encadrant lit les résultats d’évaluation de son équipe',
+  texteResultats.includes('Seuil') && /\d+\/100/.test(texteResultats),
+  texteResultats.includes('Soufiane Mechta') ? 'collaborateur nommé' : 'nom absent',
+);
+etape(
+  'Aucun identifiant technique n’est présenté comme un titre',
+  !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(texteResultats),
+);
+etape(
+  'Les résultats d’équipe sont lus sur l’endpoint d’encadrement',
+  journalApi.some((ligne) => ligne.includes('200 /evaluations/equipe')),
+  journalApi.filter((ligne) => ligne.includes('/evaluations/equipe')).join(' | '),
+);
+
+/* ------------------------------------------------------------------ *
+ * 13. La file d'attente se rafraîchit sans recharger le navigateur
+ * ------------------------------------------------------------------ */
+// La session encadrante est fermée depuis l'interface : l'écran de
+// connexion n'est accessible qu'à un visiteur.
+await deconnexion();
+await page.navigate(APP_ORIGIN, '/connexion');
+await connexion(page, ADMIN_EMAIL, DEMO_PASSWORD);
+await page.waitFor("location.pathname.startsWith('/app')", 'espace administrateur');
+await page.navigate(APP_ORIGIN, '/app/admin');
+await page.waitFor(
+  "document.querySelector('.approval') !== null || document.querySelector('.note--ok') !== null",
+  'administration chargée',
+);
+
+const emailRecente = `recette.actualisation.${suffixe}@exemple.test`;
+await inscrire(emailRecente, 'EMPLOYEE', motDePasseRecette);
+const presentAvant = await page.evaluate(`(() => {
+  return Array.from(document.querySelectorAll('.approval__item')).some((item) => item.textContent.includes(${JSON.stringify(emailRecente)}));
+})()`);
+etape('La file affichée ignore encore l’inscription toute nouvelle', !presentAvant);
+
+await page.evaluate(`(() => {
+  // Le libellé du bouton contient aussi le glyphe de l'icône Material :
+  // une comparaison exacte ne trouverait jamais le bouton.
+  const bouton = Array.from(document.querySelectorAll('button')).find((b) => b.innerText.includes('Actualiser'));
+  bouton?.click();
+  return true;
+})()`);
+await page.waitFor(
+  `document.querySelector('.approval')?.textContent?.includes(${JSON.stringify(emailRecente)}) ?? false`,
+  'file d’attente actualisée',
+);
+const navigations = await page.evaluate("performance.getEntriesByType('navigation').length");
+etape('La file est actualisée sans recharger la page', navigations === 1, `${navigations} navigation(s)`);
+
+/* ------------------------------------------------------------------ *
+ * 14. Les sources de collecte sont celles du serveur
+ * ------------------------------------------------------------------ */
+const sources = await page.evaluate(`(() => {
+  const panneau = Array.from(document.querySelectorAll('section.panel')).find((section) => section.textContent.includes('État des sources de collecte'));
+  return panneau ? Array.from(panneau.querySelectorAll('tbody tr')).length : 0;
+})()`);
+etape('Le tableau des sources de collecte est alimenté par le serveur', sources > 0, `${sources} source(s)`);
+
+const compteurSources = await page.evaluate(`(() => {
+  const carte = Array.from(document.querySelectorAll('.stat')).find((stat) => stat.innerText.includes('Sources connectées'));
+  return carte?.innerText.replace(/\\s+/g, ' ').trim() ?? '';
+})()`);
+etape(
+  'Les sources connectées sont comptées par le serveur',
+  !/SOURCES CONNECTÉES 0 \/ 0/.test(compteurSources.toUpperCase()),
+  compteurSources,
+);
+
+const limites = await page.evaluate('document.body.innerText');
+etape(
+  'Les limites techniques décrivent le mode serveur réel',
+  limites.includes('PostgreSQL, côté serveur') && !limites.includes('Simulée dans le navigateur'),
 );
 
 etape(

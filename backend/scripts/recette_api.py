@@ -391,6 +391,84 @@ def principal() -> int:
         f"statut {statut}",
     )
 
+    # Le refus n'est pas seulement enregistré : il sort de la file et reste
+    # visible dans l'annuaire, avec son motif. C'est ce que voit l'interface
+    # quand elle rafraîchit la file d'attente.
+    statut, file_apres_refus = appel("GET", "/admin/comptes/en-attente", jeton=jeton_admin)
+    etape(
+        "Le compte refusé quitte la file d’attente",
+        statut == 200
+        and isinstance(file_apres_refus, dict)
+        and all(
+            compte.get("email") != email_refuse for compte in file_apres_refus.get("accounts", [])
+        ),
+        f"{file_apres_refus.get('total')} en attente" if isinstance(file_apres_refus, dict) else "",
+    )
+
+    statut, annuaire = appel("GET", "/admin/comptes", jeton=jeton_admin)
+    refuse_annuaire = (
+        next(
+            (
+                compte
+                for compte in annuaire
+                if isinstance(compte, dict) and compte.get("email") == email_refuse
+            ),
+            None,
+        )
+        if isinstance(annuaire, list)
+        else None
+    )
+    etape(
+        "L’annuaire présente le compte comme refusé, avec son motif",
+        statut == 200
+        and isinstance(refuse_annuaire, dict)
+        and refuse_annuaire.get("is_active") is False
+        and refuse_annuaire.get("role_rejection_reason") == motif,
+    )
+
+    # Le refus désactive le compte : le jeton délivré avant la décision ne
+    # vaut plus (401, identifiant invalide). Un compte en attente, lui, reste
+    # actif mais sans rôle validé (403). Les deux sont sans accès protégé,
+    # par deux chemins distincts.
+    statut, _ = appel("GET", "/profil/competences", jeton=paire_refuse["access_token"])
+    etape(
+        "Le compte refusé n’accède à aucun espace protégé",
+        statut == 401,
+        f"statut {statut} (compte désactivé)",
+    )
+
+    statut, paire_pendante = appel(
+        "POST",
+        "/auth/register",
+        {
+            "email": f"recette.api.pendant.{SUFFIXE}@exemple.test",
+            "password": "motdepasse2026",
+            "first_name": "Recette",
+            "last_name": "Attente",
+            "role": "EMPLOYEE",
+            "department": "Opérations",
+            "job_title": "Analyste",
+        },
+    )
+    if statut == 201 and isinstance(paire_pendante, dict):
+        statut, attente = appel("GET", "/profil/competences", jeton=paire_pendante["access_token"])
+        etape(
+            "Le compte en attente n’accède à aucun espace protégé",
+            statut == 403
+            and isinstance(attente, dict)
+            and "validation" in str(attente.get("detail", "")).lower(),
+            f"statut {statut}",
+        )
+
+    statut, sources_plateforme = appel("GET", "/admin/sources", jeton=jeton_admin)
+    etape(
+        "Les sources de collecte de la plateforme sont agrégées par le serveur",
+        statut == 200
+        and isinstance(sources_plateforme, list)
+        and all(isinstance(source, dict) and source.get("code") for source in sources_plateforme),
+        f"{len(sources_plateforme)} source(s)" if isinstance(sources_plateforme, list) else "",
+    )
+
     # Le collaborateur du jeu de démonstration porte les compétences et les
     # écarts : c'est son espace que l'interface consomme.
     statut, paire_demo = connexion(DEMO_EMAIL, DEMO_PASSWORD)
@@ -647,6 +725,78 @@ def principal() -> int:
         and profil_collaborateur.get("manager_id") == identifiant_gestion,
     )
 
+    # ------------------------------------------------------------------
+    # Espace d'encadrement : membres et compétences de l'équipe
+    # ------------------------------------------------------------------
+    # L'encadrant affecté vient de recevoir le collaborateur de
+    # démonstration : il doit lire son équipe, son identité professionnelle et
+    # ses compétences — sans que son voisin puisse les lire.
+    statut, membres = appel("GET", "/equipe/membres", jeton=jeton_gestion)
+    etape(
+        "L’encadrant lit les membres de son équipe",
+        statut == 200
+        and isinstance(membres, list)
+        and any(membre.get("employee_id") == employe for membre in membres),
+        f"{len(membres)} membre(s)" if isinstance(membres, list) else "",
+    )
+    etape(
+        "Chaque membre porte son identité professionnelle",
+        isinstance(membres, list)
+        and all(
+            isinstance(membre, dict)
+            and membre.get("employee_id")
+            and membre.get("full_name")
+            and membre.get("status")
+            for membre in membres
+        ),
+    )
+
+    statut, competences_equipe = appel("GET", "/equipe/competences", jeton=jeton_gestion)
+    etape(
+        "L’encadrant lit les compétences de son équipe",
+        statut == 200
+        and isinstance(competences_equipe, list)
+        and any(item.get("employee_id") == employe for item in competences_equipe),
+        f"{len(competences_equipe)} compétence(s)" if isinstance(competences_equipe, list) else "",
+    )
+    etape(
+        "Chaque compétence d’équipe porte son collaborateur et sa source",
+        isinstance(competences_equipe, list)
+        and all(
+            isinstance(item, dict)
+            and item.get("employee_id")
+            and item.get("code")
+            and item.get("source")
+            and "level" in item
+            and "evaluated" in item
+            for item in competences_equipe
+        ),
+    )
+    etape(
+        "Une compétence non évaluée n’expose aucun niveau",
+        isinstance(competences_equipe, list)
+        and all(
+            item.get("level") is None or item.get("evaluated") is True
+            for item in competences_equipe
+        ),
+    )
+
+    if jeton_encadrant_2:
+        statut, competences_voisine = appel("GET", "/equipe/competences", jeton=jeton_encadrant_2)
+        etape(
+            "Un autre encadrant ne lit pas les compétences de l’équipe voisine",
+            statut == 200
+            and isinstance(competences_voisine, list)
+            and not any(item.get("employee_id") == employe for item in competences_voisine),
+        )
+
+    statut, _ = appel("GET", "/equipe/competences", jeton=jeton)
+    etape(
+        "Le collaborateur n’accède pas aux compétences d’équipe",
+        statut == 403,
+        f"statut {statut}",
+    )
+
     # Cloisonnement : l'encadrant affected voit la demande, son voisin non.
     statut, file_equipe = appel("GET", "/formations/validations", jeton=jeton_gestion)
     etape(
@@ -875,6 +1025,53 @@ def principal() -> int:
     etape("Connexion du compte ressources humaines", statut == 200, f"statut {statut}")
     jeton_rh = paire_rh.get("access_token") if isinstance(paire_rh, dict) else None
 
+    # ------------------------------------------------------------------
+    # Espace d'encadrement : résultats d'équipe et certificats
+    # ------------------------------------------------------------------
+    statut, paire_manager = connexion(MANAGER_EMAIL, DEMO_PASSWORD)
+    etape("Connexion du compte encadrant", statut == 200, f"statut {statut}")
+    jeton_manager = paire_manager.get("access_token") if isinstance(paire_manager, dict) else None
+
+    if jeton_manager:
+        statut, resultats_equipe = appel("GET", "/evaluations/equipe", jeton=jeton_manager)
+        etape(
+            "L’encadrant lit les résultats d’évaluation de son équipe",
+            statut == 200 and isinstance(resultats_equipe, list),
+            f"{len(resultats_equipe)} résultat(s)" if isinstance(resultats_equipe, list) else "",
+        )
+        etape(
+            "Chaque résultat d’équipe porte son collaborateur et sa correction",
+            isinstance(resultats_equipe, list)
+            and all(
+                isinstance(resultat, dict)
+                and resultat.get("employee_id")
+                and resultat.get("employee_name")
+                and resultat.get("decision")
+                and resultat.get("score") is not None
+                for resultat in resultats_equipe
+            ),
+        )
+
+        statut, certificats_equipe = appel("GET", "/evaluations/certificats", jeton=jeton_manager)
+        etape(
+            "L’encadrant lit les certificats de son équipe",
+            statut == 200 and isinstance(certificats_equipe, list),
+            f"{len(certificats_equipe)} certificat(s)"
+            if isinstance(certificats_equipe, list)
+            else "",
+        )
+
+    statut, _ = appel("GET", "/evaluations/equipe", jeton=jeton)
+    etape("Le collaborateur n’accède pas aux résultats d’équipe", statut == 403, f"statut {statut}")
+
+    if jeton_rh:
+        statut, _ = appel("GET", "/evaluations/equipe", jeton=jeton_rh)
+        etape(
+            "Les ressources humaines n’accèdent pas aux résultats nominatifs",
+            statut == 403,
+            f"statut {statut}",
+        )
+
     if jeton_rh:
         statut, kpis = appel("GET", "/rh/kpi", jeton=jeton_rh)
         etape(
@@ -912,6 +1109,79 @@ def principal() -> int:
 
         statut, _ = appel("GET", "/audit", jeton=jeton_rh)
         etape("Journal d’audit refusé aux ressources humaines", statut == 403, f"statut {statut}")
+
+        # ------------------------------------------------------------------
+        # Compteurs de la boucle et certificats agrégés : des volumes réels,
+        # jamais l'espace personnel du compte connecté.
+        # ------------------------------------------------------------------
+        statut, boucle = appel("GET", "/rh/boucle", jeton=jeton_rh)
+        etape(
+            "Les compteurs de la boucle sont calculés par le serveur",
+            statut == 200
+            and isinstance(boucle, dict)
+            and all(
+                isinstance(boucle.get(cle), int) and boucle.get(cle, -1) >= 0
+                for cle in (
+                    "ecarts_detectes",
+                    "parcours_generes",
+                    "parcours_approuves",
+                    "formations_terminees",
+                    "evaluations_corrigees",
+                    "certificats_delivres",
+                )
+            ),
+            json.dumps(boucle, ensure_ascii=False) if isinstance(boucle, dict) else "",
+        )
+        etape(
+            "Les compteurs de la boucle ne sont pas vides après la recette",
+            isinstance(boucle, dict)
+            and boucle.get("parcours_generes", 0) >= 1
+            and boucle.get("certificats_delivres", 0) >= 1,
+        )
+        etape(
+            "La boucle ne nomme aucun collaborateur",
+            isinstance(boucle, dict)
+            and not any(
+                identite in json.dumps(boucle, ensure_ascii=False) for identite in identites
+            ),
+        )
+
+        statut, certifications = appel("GET", "/rh/certifications", jeton=jeton_rh)
+        etape(
+            "Les certificats sont agrégés par le serveur",
+            statut == 200
+            and isinstance(certifications, dict)
+            and isinstance(certifications.get("skills"), list)
+            and isinstance(certifications.get("methods"), list)
+            and isinstance(certifications.get("formats"), list)
+            and isinstance(certifications.get("timeline"), list),
+            f"{certifications.get('total')} certificat(s)"
+            if isinstance(certifications, dict)
+            else "",
+        )
+        etape(
+            "La vue des certificats ne contient aucun nom ni identifiant",
+            isinstance(certifications, dict)
+            and not any(
+                identite in json.dumps(certifications, ensure_ascii=False) for identite in identites
+            ),
+        )
+
+    for jeton_interdit in (jeton, jeton_manager):
+        if not jeton_interdit:
+            continue
+        statut, _ = appel("GET", "/rh/boucle", jeton=jeton_interdit)
+        etape(
+            "Les compteurs de la boucle sont réservés aux ressources humaines",
+            statut == 403,
+            f"statut {statut}",
+        )
+        statut, _ = appel("GET", "/rh/certifications", jeton=jeton_interdit)
+        etape(
+            "La vue agrégée des certificats est réservée aux ressources humaines",
+            statut == 403,
+            f"statut {statut}",
+        )
 
     # ------------------------------------------------------------------
     # Notifications et clôture de session

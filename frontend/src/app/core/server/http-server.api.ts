@@ -28,12 +28,16 @@ import {
   ServerProgram,
   ServerPurgeReport,
   ServerRemediation,
+  ServerRhBoucle,
+  ServerRhCertifications,
   ServerSkillsOverview,
   ServerSkillHistory,
   ServerSkillTrend,
   ServerStepEvidence,
   ServerStepEvidenceIn,
   ServerTeamEvaluation,
+  ServerTeamMember,
+  ServerTeamSkill,
   ServerTokenPair,
   ServerTrainingNeed,
   ServerTrainingProgress,
@@ -324,6 +328,14 @@ export class HttpServerApi extends ServerApi {
     return this.get('/evaluations/equipe');
   }
 
+  teamSkills(): Promise<ServerTeamSkill[]> {
+    return this.get('/equipe/competences');
+  }
+
+  teamMembers(): Promise<ServerTeamMember[]> {
+    return this.get('/equipe/membres');
+  }
+
   remediations(): Promise<ServerRemediation[]> {
     return this.get('/evaluations/remediations');
   }
@@ -362,6 +374,14 @@ export class HttpServerApi extends ServerApi {
 
   trainingNeeds(): Promise<ServerTrainingNeed[]> {
     return this.get('/rh/besoins');
+  }
+
+  rhBoucle(): Promise<ServerRhBoucle> {
+    return this.get('/rh/boucle');
+  }
+
+  rhCertifications(): Promise<ServerRhCertifications> {
+    return this.get('/rh/certifications');
   }
 
   skillTrends(mois = 6): Promise<ServerSkillTrend[]> {

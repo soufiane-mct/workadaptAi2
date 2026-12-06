@@ -15,6 +15,7 @@ from app.api.deps import employee_id_de, require_role, require_validated_account
 from app.core.db import get_db
 from app.models import (
     EmployeeProfile,
+    EvaluationRecord,
     Program,
     Skill,
     SkillGap,
@@ -68,6 +69,44 @@ def _employe(session: Session, employee_id: str) -> tuple[str, Domain]:
     return employee_id, Domain.DEV
 
 
+def _suivi_du_parcours(
+    session: Session, request: TrainingRequest
+) -> tuple[int, int, int, int, int | None, bool | None]:
+    """Suivi réel d'un parcours : avancement, unités, minutes, dernier score.
+
+    Le suivi affiché par l'encadrant doit venir de la **progression
+    enregistrée**, pas d'une estimation : un parcours terminé affiche 100 %,
+    ses unités terminées et le temps de curriculum validé. Le dernier score
+    est celui d'une épreuve **corrigée** : une épreuve en attente de
+    correction n'est pas un résultat.
+    """
+    progression = session.scalar(
+        select(TrainingProgress).where(TrainingProgress.request_id == request.id)
+    )
+    if progression is None:
+        return (0, 0, 0, 0, None, None)
+
+    unites = list(progression.units or [])
+    terminees = sum(1 for unite in unites if unite.get("status") == "DONE")
+    minutes = sum(int(unite.get("minutesSpent") or 0) for unite in unites)
+
+    score: int | None = None
+    reussi: bool | None = None
+    # Dernière épreuve **corrigée** de la demande : une épreuve ouverte ou en
+    # attente de correction n'est pas un résultat.
+    correction = session.scalar(
+        select(EvaluationRecord)
+        .where(EvaluationRecord.request_id == request.id)
+        .order_by(EvaluationRecord.corrected_at.desc())
+        .limit(1)
+    )
+    if correction is not None:
+        score = int(round(float(correction.score)))
+        reussi = bool(correction.passed)
+
+    return (int(progression.percent), terminees, len(unites), minutes, score, reussi)
+
+
 def _vers_schema(
     session: Session, request: TrainingRequest, progress: TrainingProgress | None = None
 ) -> TrainingRequestOut:
@@ -77,6 +116,14 @@ def _vers_schema(
     program = session.scalar(select(Program).where(Program.request_id == request.id))
     employee_name, domain = _employe(session, request.employee_id)
     skill_code = skill.code if skill is not None else ""
+    (
+        pourcent,
+        unites_terminees,
+        unites_total,
+        minutes,
+        score,
+        reussi,
+    ) = _suivi_du_parcours(session, request)
     return TrainingRequestOut(
         id=request.id,
         employee_id=request.employee_id,
@@ -100,7 +147,12 @@ def _vers_schema(
         started_at=request.started_at,
         completed_at=request.completed_at,
         program_id=program.id if program is not None else None,
-        progress_percent=progress.percent if progress is not None else 0,
+        progress_percent=progress.percent if progress is not None else pourcent,
+        units_done=unites_terminees,
+        units_total=unites_total,
+        minutes_spent=minutes,
+        evaluation_score=score,
+        evaluation_passed=reussi,
     )
 
 

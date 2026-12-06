@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import {
   DOMAIN_LABELS,
@@ -20,7 +20,7 @@ import { SkillBar } from '../../shared/ui/skill-bar';
   imports: [RouterLink, SkillBar],
   styleUrl: '../pages.scss',
   template: `
-    <div class="page">
+    <div class="page" (input)="saisi.set(true)">
       <header class="page-head">
         <div>
           <h1>Mon profil professionnel</h1>
@@ -423,9 +423,30 @@ export class ProfilePage {
   readonly newTrainingTitle = signal('');
   readonly newTrainingProvider = signal('');
 
+  /** Vrai dès que la personne a modifié le formulaire. */
+  readonly saisi = signal(false);
+
   readonly message = signal('');
   readonly saved = signal(true);
   readonly busy = signal(false);
+
+  constructor() {
+    // En mode serveur, le profil arrive **après** le premier rendu : le
+    // formulaire doit alors refléter les données du serveur. Sans ce
+    // remplissage, la page affichait un formulaire vide et l'enregistrement
+    // était refusé (« Prénom, nom et e-mail sont obligatoires ») alors que
+    // le compte portait déjà ces informations.
+    //
+    // Une saisie de la personne reste prioritaire : dès qu'elle corrige un
+    // champ, le formulaire n'est plus réécrit.
+    effect(() => {
+      const profil = this.data.profile();
+      if (this.saisi()) {
+        return;
+      }
+      this.remplirDepuisProfil(profil);
+    });
+  }
 
   /** Vrai quand le serveur est l'autorité des données du collaborateur. */
   readonly serverMode = this.data.serverMode;
@@ -533,8 +554,14 @@ export class ProfilePage {
     }
   }
 
-  reset(): void {
-    const profile = this.profile();
+  /**
+   * Remplit le formulaire depuis le profil du serveur.
+   *
+   * Les champs sont des signaux indépendants du profil : le remplissage est
+   * donc explicite, et jamais déclenché par le simple fait que la page
+   * s'affiche.
+   */
+  private remplirDepuisProfil(profile: OnboardingProfile): void {
     this.firstName.set(profile.firstName);
     this.lastName.set(profile.lastName);
     this.email.set(profile.email);
@@ -550,6 +577,10 @@ export class ProfilePage {
     this.consentCollect.set(profile.consent.collect);
     this.consentShare.set(profile.consent.shareWithSupervisor);
     this.pastTrainings.set([...profile.pastTrainings]);
+  }
+
+  reset(): void {
+    this.remplirDepuisProfil(this.profile());
     this.message.set('Modifications non enregistrées annulées.');
     this.saved.set(true);
   }

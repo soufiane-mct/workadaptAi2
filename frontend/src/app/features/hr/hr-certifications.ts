@@ -51,7 +51,7 @@ interface MethodAggregate {
       <div class="stat-grid">
         <div class="stat">
           <span>Certificats délivrés</span>
-          <strong>{{ certificates().length }}</strong>
+          <strong>{{ total() }}</strong>
           <small>Tous formats confondus</small>
         </div>
         <div class="stat">
@@ -335,18 +335,50 @@ export class HrCertificationsPage {
   readonly methods = EVALUATION_METHODS.map((method) => EVALUATION_METHOD_LABELS[method]);
   readonly formatLabels = FORMAT_LABELS;
 
+  /**
+   * Agrégat du serveur, quand il existe.
+   *
+   * Les ressources humaines n'ont pas de certificats personnels : la vue ne
+   * peut pas se calculer depuis l'espace du compte connecté. En mode serveur,
+   * elle lit donc l'agrégat calculé par l'API. La démonstration garde son
+   * propre calcul, à partir des certificats de démonstration.
+   */
+  private readonly agregat = this.data.certificationsAgregat;
+
+  readonly total = computed(() => this.agregat()?.total ?? this.certificates().length);
+
   readonly averageScore = computed(() => {
+    const agregat = this.agregat();
+    if (agregat) {
+      return Math.round(agregat.averageScore);
+    }
     const certificates = this.certificates();
     return certificates.length === 0
       ? 0
       : Math.round(certificates.reduce((sum, cert) => sum + cert.score, 0) / certificates.length);
   });
 
-  readonly usedMethods = computed(() => [
-    ...new Set(this.certificates().map((cert) => EVALUATION_METHOD_LABELS[cert.method])),
-  ]);
+  readonly usedMethods = computed(() => {
+    const agregat = this.agregat();
+    if (agregat) {
+      return agregat.methods.filter((item) => item.count > 0).map((item) => item.method);
+    }
+    return [
+      ...new Set(this.certificates().map((cert) => EVALUATION_METHOD_LABELS[cert.method])),
+    ];
+  });
 
   readonly skills = computed<SkillAggregate[]>(() => {
+    const agregat = this.agregat();
+    if (agregat) {
+      return agregat.skills.map((item) => ({
+        skill: item.skill,
+        count: item.count,
+        averageScore: Math.round(item.averageScore),
+        methods: item.methods,
+        formats: item.formats,
+      }));
+    }
     const grouped = new Map<string, Certificate[]>();
     for (const cert of this.certificates()) {
       grouped.set(cert.skillLabel, [...(grouped.get(cert.skillLabel) ?? []), cert]);
@@ -363,6 +395,19 @@ export class HrCertificationsPage {
   });
 
   readonly methodsByUse = computed<MethodAggregate[]>(() => {
+    const agregat = this.agregat();
+    if (agregat) {
+      return EVALUATION_METHODS.map((method) => {
+        const libelle = EVALUATION_METHOD_LABELS[method];
+        const trouve = agregat.methods.find((item) => item.method === libelle);
+        return {
+          method: libelle,
+          count: trouve?.count ?? 0,
+          averageScore: trouve ? Math.round(trouve.averageScore) : 0,
+          share: trouve?.share ?? 0,
+        };
+      });
+    }
     const total = Math.max(1, this.certificates().length);
     return EVALUATION_METHODS.map((method) => {
       const certs = this.certificates().filter((cert) => cert.method === method);
@@ -379,6 +424,19 @@ export class HrCertificationsPage {
   });
 
   readonly formatsByUse = computed(() => {
+    const agregat = this.agregat();
+    if (agregat) {
+      return TRAINING_FORMATS.map((format) => {
+        const libelle = FORMAT_LABELS[format];
+        const trouve = agregat.formats.find((item) => item.format === libelle);
+        return {
+          format,
+          label: libelle,
+          count: trouve?.count ?? 0,
+          share: trouve?.share ?? 0,
+        };
+      });
+    }
     const total = Math.max(1, this.certificates().length);
     return TRAINING_FORMATS.map((format) => {
       const count = this.certificates().filter((cert) => cert.format === format).length;
@@ -392,6 +450,19 @@ export class HrCertificationsPage {
   });
 
   readonly timeline = computed(() => {
+    const agregat = this.agregat();
+    if (agregat) {
+      return agregat.timeline.map((item) => ({
+        key: item.month,
+        label: new Date(`${item.month}-01`).toLocaleDateString('fr-FR', {
+          month: 'long',
+          year: 'numeric',
+        }),
+        count: item.count,
+        averageScore: Math.round(item.averageScore),
+        share: item.share,
+      }));
+    }
     const grouped = new Map<string, Certificate[]>();
     for (const cert of this.certificates()) {
       const key = cert.issuedAt.slice(0, 7);

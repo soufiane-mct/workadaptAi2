@@ -6,6 +6,7 @@ from app.api.v1 import (
     admin,
     auth,
     collection,
+    equipe,
     evaluation,
     notifications,
     pilotage,
@@ -27,5 +28,6 @@ router.include_router(profile.router)
 router.include_router(collection.router)
 router.include_router(training.router)
 router.include_router(evaluation.router)
+router.include_router(equipe.router)
 router.include_router(notifications.router)
 router.include_router(pilotage.router)

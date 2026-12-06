@@ -800,6 +800,19 @@ export interface TrainingRequest {
   certificateId?: string;
   origin?: 'GAP' | 'REMEDIATION';
   remediationOf?: string;
+  /**
+   * Suivi réel du parcours, calculé par le serveur.
+   *
+   * Ces compteurs viennent de la progression **enregistrée** : sans eux, un
+   * encadrant lit « 0 % », « 0 / 0 » et « 0 h » pour un parcours terminé.
+   */
+  unitsDone?: number;
+  unitsTotal?: number;
+  minutesSpent?: number;
+  /** Score de la dernière épreuve corrigée, quand elle existe. */
+  evaluationScore?: number;
+  /** Réussite de la dernière épreuve corrigée. */
+  evaluationPassed?: boolean;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1235,6 +1248,98 @@ export interface MemberSkill {
 }
 
 /**
+ * Compétence d'un membre de l'équipe.
+ *
+ * Elle porte son collaborateur : l'encadrant lit les compétences de son
+ * équipe, et chaque niveau reste rattaché à son propriétaire.
+ */
+export interface TeamMemberSkill extends MemberSkill {
+  employeeId: string;
+}
+
+/**
+ * Collaborateur direct d'un encadrant.
+ *
+ * L'identité professionnelle vient du serveur : l'interface ne la devine
+ * jamais à partir d'un résultat.
+ */
+export interface TeamMemberProfile {
+  employeeId: string;
+  name: string;
+  jobTitle: string;
+  department: string;
+  status: 'ACTIVE' | 'INVITED' | 'DISABLED';
+}
+
+/**
+ * Compteurs agrégés de la boucle de développement.
+ *
+ * Ils décrivent des volumes, jamais des personnes : c'est la lecture RH de
+ * la boucle écart → parcours → évaluation → certificat.
+ */
+export interface RhBoucle {
+  ecartsDetectes: number;
+  parcoursGeneres: number;
+  parcoursApprouves: number;
+  formationsTerminees: number;
+  evaluationsCorrigees: number;
+  certificatsDelivres: number;
+}
+
+/**
+ * Certificats délivrés, regroupés par compétence.
+ *
+ * `methods` et `formats` portent des **libellés** lisibles : la
+ * qualification vient du serveur, l'interface ne traduit pas un code
+ * technique.
+ */
+export interface RhCertificationSkill {
+  skill: string;
+  count: number;
+  averageScore: number;
+  methods: string[];
+  formats: string[];
+}
+
+/** Certificats délivrés par méthode d'évaluation. */
+export interface RhCertificationMethod {
+  method: string;
+  count: number;
+  averageScore: number;
+  share: number;
+}
+
+/** Certificats délivrés par format de formation. */
+export interface RhCertificationFormat {
+  format: string;
+  count: number;
+  share: number;
+}
+
+/** Certificats délivrés par mois. */
+export interface RhCertificationMonth {
+  month: string;
+  count: number;
+  averageScore: number;
+  share: number;
+}
+
+/**
+ * Vue agrégée des certificats, sans aucune donnée nominative.
+ *
+ * Les ressources humaines n'ont pas de certificats personnels : cette vue
+ * est donc calculée par le serveur sur l'ensemble des délivrances.
+ */
+export interface RhCertifications {
+  total: number;
+  averageScore: number;
+  skills: RhCertificationSkill[];
+  methods: RhCertificationMethod[];
+  formats: RhCertificationFormat[];
+  timeline: RhCertificationMonth[];
+}
+
+/**
  * Compte rendu d'une purge volontaire des données de collecte.
  *
  * `conservees` énumère ce que la purge a laissé en place : consentements,
@@ -1331,6 +1436,13 @@ export interface ReportExport {
   format: 'CSV' | 'PDF';
   generatedAt: string;
   records: number;
+  /**
+   * Nature de l'export : `KPI`, `NEEDS`, `CERTIFICATIONS`, `AUDIT`.
+   *
+   * Présent pour les exports proposés par le serveur : c'est ce type qui
+   * permet de retrouver le volume réel d'un export, sans l'estimer.
+   */
+  type?: string;
 }
 
 /* ------------------------------------------------------------------ *

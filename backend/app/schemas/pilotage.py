@@ -55,6 +55,75 @@ class KpiOut(BaseModel):
     direction: str
 
 
+class BoucleOut(BaseModel):
+    """Compteurs agrégés de la boucle de développement.
+
+    Ils décrivent le **volume** de la boucle : combien d'écarts ont été
+    détectés, combien de parcours produits, approuvés, terminés, combien
+    d'épreuves corrigées et combien de certificats délivrés. Aucun nom, aucun
+    identifiant : c'est une lecture de pilotage, pas un annuaire.
+    """
+
+    ecarts_detectes: int
+    parcours_generes: int
+    parcours_approuves: int
+    formations_terminees: int
+    evaluations_corrigees: int
+    certificats_delivres: int
+
+
+class CertificationSkillOut(BaseModel):
+    """Certificats délivrés pour une compétence."""
+
+    skill: str
+    count: int
+    average_score: float
+    methods: list[str] = Field(default_factory=list)
+    formats: list[str] = Field(default_factory=list)
+
+
+class CertificationMethodOut(BaseModel):
+    """Certificats délivrés pour une méthode d'évaluation."""
+
+    method: str
+    count: int
+    average_score: float
+    share: float
+
+
+class CertificationFormatOut(BaseModel):
+    """Certificats délivrés pour un format de formation."""
+
+    format: str
+    count: int
+    share: float
+
+
+class CertificationTimelineOut(BaseModel):
+    """Certificats délivrés par mois."""
+
+    month: str
+    count: int
+    average_score: float
+    share: float
+
+
+class CertificationsAgregatOut(BaseModel):
+    """Vue agrégée des certificats, sans aucune donnée nominative.
+
+    L'écran RH ne lit jamais l'espace personnel du compte connecté : les
+    ressources humaines n'ont pas de certificats, et l'administrateur n'a
+    pas de parcours. Ces volumes sont donc calculés par le serveur.
+    """
+
+    total: int
+    average_score: float
+    skills: list[CertificationSkillOut] = Field(default_factory=list)
+    methods: list[CertificationMethodOut] = Field(default_factory=list)
+    formats: list[CertificationFormatOut] = Field(default_factory=list)
+    timeline: list[CertificationTimelineOut] = Field(default_factory=list)
+
+
 class TrainingNeedOut(BaseModel):
     """Besoin de formation agrégé : aucun collaborateur n'y figure."""
 

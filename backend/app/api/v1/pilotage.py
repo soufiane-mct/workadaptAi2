@@ -18,6 +18,8 @@ from app.models import User
 from app.models.enums import Role
 from app.schemas.pilotage import (
     AuditEntryOut,
+    BoucleOut,
+    CertificationsAgregatOut,
     ExportContentOut,
     ExportOut,
     KpiCaptureOut,
@@ -64,6 +66,32 @@ def kpi(
     """Les 13 KPI du CDC, calculés sur les données enregistrées."""
     del current_user
     return [KpiOut(**kpi) for kpi in pilotage.kpis(session)]
+
+
+@router.get("/rh/boucle", response_model=BoucleOut)
+def boucle(
+    current_user: User = Depends(_rh_ou_admin),
+    session: Session = Depends(get_db),
+) -> BoucleOut:
+    """Compteurs agrégés de la boucle de développement."""
+    del current_user
+    return BoucleOut(**pilotage.boucle_de_developpement(session))
+
+
+@router.get("/rh/certifications", response_model=CertificationsAgregatOut)
+def certifications_agreges(
+    current_user: User = Depends(_rh_ou_admin),
+    session: Session = Depends(get_db),
+) -> CertificationsAgregatOut:
+    """Certificats délivrés, agrégés par compétence, méthode et format.
+
+    Cette vue ne lit **jamais** l'espace personnel du compte connecté : les
+    ressources humaines n'ont pas de certificats, l'administrateur n'a pas
+    de parcours. Les volumes sont donc calculés par le serveur, et restent
+    non nominatifs.
+    """
+    del current_user
+    return CertificationsAgregatOut(**pilotage.certifications_agreges(session))
 
 
 @router.get("/rh/besoins", response_model=list[TrainingNeedOut])

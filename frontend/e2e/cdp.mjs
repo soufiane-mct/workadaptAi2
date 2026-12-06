@@ -149,8 +149,14 @@ export async function connectPage(cdpOrigin) {
       returnByValue: true,
     });
     if (response.exceptionDetails) {
+      // `text` vaut souvent « Uncaught » : la cause utile est dans la
+      // description de l'exception. Sans elle, l'échec est inexploitable.
+      const description =
+        response.exceptionDetails.exception?.description ??
+        response.exceptionDetails.exception?.value ??
+        '';
       throw new Error(
-        `Erreur dans la page: ${response.exceptionDetails.text ?? 'exception inconnue'}\n${expression}`,
+        `Erreur dans la page: ${response.exceptionDetails.text ?? 'exception inconnue'}\n${description}\n${expression}`,
       );
     }
     return response.result?.value;
