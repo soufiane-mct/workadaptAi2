@@ -127,6 +127,35 @@ describe('État serveur', () => {
     expect(api.kpis).not.toHaveBeenCalled();
   });
 
+  it('attend la session avant de charger l’espace du rôle', async () => {
+    // Au rechargement de page, le rôle n'est pas encore connu : la session
+    // est restaurée de façon asynchrone. L'espace personnel ne doit pas
+    // rester vide pour autant.
+    let role: string | null = null;
+    const session = {
+      user: () => null,
+      role: () => role,
+      isAuthenticated: () => role !== null,
+      ready: async () => {
+        role = 'EMPLOYEE';
+        return null;
+      },
+    } as unknown as ServerSessionService;
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ServerApi, useValue: api },
+        { provide: ServerSessionService, useValue: session },
+        { provide: ServerDataService, useClass: ServerDataService },
+      ],
+    });
+
+    await data().load();
+
+    expect(api.profile).toHaveBeenCalled();
+    expect(api.collectionSources).toHaveBeenCalled();
+  });
+
   it('n’interroge ni le journal d’audit ni l’espace personnel pour les ressources humaines', async () => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
@@ -454,6 +483,7 @@ function sessionDeBase(role: 'EMPLOYEE' | 'MANAGER' | 'RH' | 'ADMIN'): ServerSes
     }),
     role: () => role,
     isAuthenticated: () => true,
+    ready: () => Promise.resolve(null),
   } as unknown as ServerSessionService;
 }
 

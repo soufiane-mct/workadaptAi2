@@ -192,8 +192,13 @@ export class ServerDataService {
   async load(): Promise<void> {
     this._loading.set(true);
     this._error.set('');
-    const role = this.session.role();
     try {
+      // La session est restaurée de façon asynchrone : le rôle du compte
+      // connecté n'est connu qu'ensuite. Sans cette attente, un simple
+      // rechargement de page laisserait l'espace vide, alors que le serveur
+      // conserve toutes les données.
+      await this.session.ready();
+      const role = this.session.role();
       await this.loadNotifications();
       if (role === 'EMPLOYEE') {
         await this.loadPersonal();

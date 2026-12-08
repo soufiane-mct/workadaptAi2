@@ -274,7 +274,7 @@ export class AuthService {
     if (!this.serverMode) {
       return;
     }
-    this.restorePromise ??= (this.serverSession?.restore() ?? Promise.resolve(null)).then(
+    this.restorePromise ??= (this.serverSession?.ready() ?? Promise.resolve(null)).then(
       () => undefined,
     );
     await this.restorePromise;

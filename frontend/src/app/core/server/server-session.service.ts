@@ -34,6 +34,8 @@ export class ServerSessionService {
 
   private readonly _user = signal<User | null>(null);
   private readonly _restored = signal(false);
+  /** Restauration en cours : elle n'est tentée qu'une fois par session. */
+  private restorePromise: Promise<User | null> | null = null;
 
   readonly user = this._user.asReadonly();
   readonly isAuthenticated = computed(() => this._user() !== null);
@@ -127,5 +129,17 @@ export class ServerSessionService {
     }
     this._restored.set(true);
     return this._user();
+  }
+
+  /**
+   * Attend que la session soit connue.
+   *
+   * La restauration n'est tentée qu'une fois : tous les appelants obtiennent
+   * le même verdict et la même identité. Le rôle du compte connecté n'est
+   * donc jamais lu « dans le vide », au milieu d'un rechargement de page.
+   */
+  ready(): Promise<User | null> {
+    this.restorePromise ??= this.restore();
+    return this.restorePromise;
   }
 }

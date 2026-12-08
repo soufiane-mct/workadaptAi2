@@ -51,12 +51,28 @@ export class Shell implements OnInit, OnDestroy {
       // En mode serveur, l'espace du rôle est chargé depuis l'API : le fil
       // de collecte est alimenté par le collecteur local, pas par le
       // navigateur.
-      void this.data.loadServerData();
+      void this.loadServerSpace();
       return;
     }
     // La collecte est permanente (CDC) : elle tourne dès que l'application
     // est ouverte, sans dépendre d'un clic sur un bouton.
     this.data.collectionService.startAutoCollection();
+  }
+
+  /**
+   * Charge l'espace du rôle connecté depuis le serveur.
+   *
+   * La session serveur est restaurée de façon asynchrone : le rôle n'est
+   * connu qu'après l'appel à `/auth/me`. Sans cette attente, un simple
+   * rechargement de page laisserait l'espace vide — profil, compétences,
+   * écarts, collecte et certificats — alors que le serveur conserve tout.
+   */
+  private async loadServerSpace(): Promise<void> {
+    await this.auth.ready();
+    if (!this.auth.isAuthenticated()) {
+      return;
+    }
+    await this.data.loadServerData();
   }
 
   ngOnDestroy(): void {
