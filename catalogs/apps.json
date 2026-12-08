@@ -43,6 +43,7 @@
     "cmd.exe": { "tool": "Command Prompt", "vendor": "Microsoft", "domains": ["development", "terminal"] },
     "git-bash.exe": { "tool": "Git Bash", "vendor": "Git", "domains": ["development", "terminal"] },
     "bash.exe": { "tool": "Bash", "vendor": "Git", "domains": ["development", "terminal"] },
+    "mintty.exe": { "tool": "Git Bash", "vendor": "Git", "domains": ["development", "terminal"] },
     "postman.exe": { "tool": "Postman", "vendor": "Postman", "domains": ["development", "api"] },
     "docker desktop.exe": { "tool": "Docker Desktop", "vendor": "Docker", "domains": ["development", "devops"] },
 
