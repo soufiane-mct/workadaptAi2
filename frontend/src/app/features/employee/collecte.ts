@@ -302,11 +302,11 @@ export class CollectePage {
   readonly events = this.data.collectionEvents;
   readonly runs = this.data.collectionRuns;
   readonly sources = this.data.dataSources;
-  readonly last24h = this.data.collectionService.last24h;
-  readonly connected = this.data.collectionService.connectedSources;
-  readonly lastRun = this.data.collectionService.lastRun;
+  readonly last24h = this.data.collectionLast24h;
+  readonly connected = this.data.collectionConnectedSources;
+  readonly lastRun = this.data.collectionLastRun;
   readonly running = this.data.collectionRunning;
-  readonly failed = this.data.collectionService.failed;
+  readonly failed = this.data.collectionFailed;
   readonly queuedGaps = this.data.queuedGaps;
   readonly Math = Math;
 

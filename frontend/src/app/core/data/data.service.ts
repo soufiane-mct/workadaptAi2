@@ -441,6 +441,49 @@ export class DataService {
     this.server ? this.server.dataSources() : this.collectionService.sources(),
   );
   readonly collectionRunning = this.workflow.collectionRunning;
+
+  /**
+   * Compteurs de la page Collecte.
+   *
+   * En mode serveur, ils sont calculés à partir des données réellement
+   * conservées : le jeu de démonstration ne doit jamais annoncer un
+   * compteur différent de celui que le serveur affiche.
+   */
+  readonly collectionLast24h = computed(() => {
+    if (!this.server) {
+      return this.collectionService.last24h();
+    }
+    const limite = Date.now() - 24 * 3600 * 1000;
+    return this.collectionEvents().filter(
+      (event) => new Date(event.at).getTime() >= limite,
+    ).length;
+  });
+
+  readonly collectionConnectedSources = computed(() => {
+    if (!this.server) {
+      return this.collectionService.connectedSources();
+    }
+    return this.dataSources().filter((source) => source.status === 'CONNECTED').length;
+  });
+
+  /** Dernière exécution de collecte réellement enregistrée. */
+  readonly collectionLastRun = computed(() => {
+    if (!this.server) {
+      return this.collectionService.lastRun();
+    }
+    return [...this.collectionRuns()].sort((a, b) =>
+      b.startedAt.localeCompare(a.startedAt),
+    )[0];
+  });
+
+  /** Vrai quand la dernière exécution réelle a échoué. */
+  readonly collectionFailed = computed(() => {
+    if (!this.server) {
+      return this.collectionService.failed();
+    }
+    return this.collectionLastRun()?.status === 'FAILED';
+  });
+
   readonly techSignals = this.techWatchService.signals;
   readonly notifications = computed(() =>
     this.server ? this.server.notifications() : this.notificationService.notifications(),
