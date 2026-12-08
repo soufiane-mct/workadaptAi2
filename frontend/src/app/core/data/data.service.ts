@@ -383,7 +383,15 @@ export class DataService {
     return this.myRequestById(requestId) ? this.progressFor(requestId) : undefined;
   }
 
+  /**
+   * Un écart précis du collaborateur connecté. En mode serveur, l'écart vient
+   * de la base et le collaborateur connecté n'en voit que les siens.
+   */
   myGapById(gapId: string): SkillGap | undefined {
+    if (this.server) {
+      const employeeId = this.profileService.employeeId();
+      return this.gaps().find((gap) => gap.id === gapId && gap.employeeId === employeeId);
+    }
     return this.gapService.byId(gapId, this.profileService.employeeId());
   }
 
@@ -487,7 +495,14 @@ export class DataService {
     return this.requests().find((request) => request.id === requestId);
   }
 
+  /**
+   * Un écart précis. En mode serveur, l'écart vient de la base : le détail
+   * d'un écart réel n'a jamais à être cherché dans le jeu de démonstration.
+   */
   gapById(gapId: string): SkillGap | undefined {
+    if (this.server) {
+      return this.gaps().find((gap) => gap.id === gapId);
+    }
     return this.gapService.byId(gapId);
   }
 
