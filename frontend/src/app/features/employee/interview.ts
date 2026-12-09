@@ -1,6 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { InterviewDiagnosticResult, InterviewMessage } from '../../core/models';
+import {
+  InterviewDiagnosticResult,
+  InterviewMessage,
+  InterviewSession,
+} from '../../core/models';
 import { DataService } from '../../core/data/data.service';
 
 interface ScriptStep {
@@ -14,6 +18,14 @@ interface ScriptStep {
 /** État d'un thème de l'entretien. */
 type InterviewStepStatus = 'EN_COURS' | 'RELANCE' | 'VALIDE' | 'PASSEE';
 
+/**
+ * Questionnaire de l'entretien, en mode démonstration.
+ *
+ * En mode serveur, c'est le serveur qui sert le questionnaire : cette copie
+ * n'est utilisée que lorsque l'application fonctionne sans serveur. Elle doit
+ * alors rester identique à celle du serveur — les deux décrivent les mêmes
+ * thèmes et les mêmes relances.
+ */
 const SCRIPT: ScriptStep[] = [
   {
     id: 'daily',
@@ -67,9 +79,9 @@ const SCRIPT: ScriptStep[] = [
         <div>
           <h1>Entretien de diagnostic</h1>
           <p>
-            Cet entretien complète la collecte technique. L’IA ne note pas votre personnalité :
-            elle cherche des faits vérifiables et repère les zones à confirmer par évaluation.
-            Vos réponses restent déclaratives jusqu’à preuve.
+            Cet entretien complète la collecte technique. Les questions sont fixes et les
+            relances reposent sur des mots-clés : le serveur repère les zones à confirmer par
+            évaluation. Vos réponses restent déclaratives jusqu’à preuve.
           </p>
         </div>
         <div class="page-head__actions">
@@ -79,7 +91,7 @@ const SCRIPT: ScriptStep[] = [
               Refaire l’entretien
             </button>
           } @else {
-            <span class="wa-chip wa-chip--info">{{ answeredCount() }} / {{ script.length }} réponses</span>
+            <span class="wa-chip wa-chip--info">{{ answeredCount() }} / {{ script().length }} réponses</span>
           }
         </div>
       </header>
@@ -97,6 +109,9 @@ const SCRIPT: ScriptStep[] = [
                 Score global {{ diagnostic.globalScore }}/100 · scénario {{ diagnostic.scenarioScore }}
                 · pratique {{ diagnostic.quizScore }}. Ce score est une estimation : seule une
                 évaluation peut le confirmer.
+                @if (savedByServer()) {
+                  Il a été calculé et conservé par le serveur.
+                }
               </p>
             </div>
           </div>
@@ -140,22 +155,22 @@ const SCRIPT: ScriptStep[] = [
         <section class="panel chat-panel">
           <div class="chat">
             <div class="bubble bubble--ai">
-              <span class="bubble__who">Agent d’entretien</span>
+              <span class="bubble__who">Questionnaire</span>
               <p>
-                Bonjour {{ firstName() }}. Je vais vous poser {{ script.length }} questions sur
+                Bonjour {{ firstName() }}. Je vais vous poser {{ script().length }} questions sur
                 vos pratiques réelles. Répondez avec des exemples concrets : je relance dès qu’une
                 réponse reste vague.
               </p>
             </div>
             @for (message of messages(); track message.id) {
               <div class="bubble" [class.bubble--me]="message.author === 'USER'">
-                <span class="bubble__who">{{ message.author === 'AI' ? 'Agent d’entretien' : 'Vous' }}</span>
+                <span class="bubble__who">{{ message.author === 'AI' ? 'Questionnaire' : 'Vous' }}</span>
                 <p>{{ message.text }}</p>
               </div>
             }
             @if (typing()) {
               <div class="bubble bubble--ai">
-                <span class="bubble__who">Agent d’entretien</span>
+                <span class="bubble__who">Questionnaire</span>
                 <p class="dots"><i></i><i></i><i></i></p>
               </div>
             }
@@ -204,10 +219,27 @@ const SCRIPT: ScriptStep[] = [
             </div>
           } @else {
             <div class="composer">
-              <p class="note note--ok" style="margin: 0">
-                Entretien terminé. Les réponses sont conservées comme données déclarées et
-                orientent le diagnostic, sans jamais créer de preuve de maîtrise.
-              </p>
+              @if (saveError()) {
+                <p class="note" style="margin: 0">
+                  <span class="material-symbols-outlined">error</span>
+                  {{ saveError() }}
+                </p>
+              } @else if (savedByServer()) {
+                <p class="note note--ok" style="margin: 0">
+                  Entretien terminé. Vos réponses sont conservées par le serveur comme données
+                  déclarées : elles orientent le diagnostic, sans jamais créer de preuve de
+                  maîtrise.
+                </p>
+              } @else if (serverMode) {
+                <p class="note" style="margin: 0">
+                  Entretien terminé. Enregistrement des réponses par le serveur…
+                </p>
+              } @else {
+                <p class="note" style="margin: 0">
+                  Entretien terminé. En mode démonstration, les réponses ne sont pas conservées
+                  par le serveur : ce diagnostic reste provisoire.
+                </p>
+              }
             </div>
           }
         </section>
@@ -220,7 +252,7 @@ const SCRIPT: ScriptStep[] = [
               troisième essai, la réponse est retenue telle quelle et signalée comme déclarative.
             </p>
             <div class="thread">
-              @for (step of script; track step.id; let i = $index) {
+              @for (step of script(); track step.id; let i = $index) {
                 <div
                   class="thread__item"
                   [class.thread__item--done]="statusOf(step.id) === 'VALIDE'"
@@ -439,8 +471,21 @@ const SCRIPT: ScriptStep[] = [
 export class InterviewPage {
   private readonly data = inject(DataService);
 
-  readonly script = SCRIPT;
+  /**
+   * Questionnaire de l'entretien.
+   *
+   * Le serveur est l'autorité : il sert les thèmes, les consignes et les
+   * mots-clés. La copie locale ne sert qu'au mode démonstration, où aucun
+   * serveur n'est disponible.
+   */
+  readonly script = computed<ScriptStep[]>(() => {
+    const servi = this.data.interviewScript();
+    return servi.length > 0 ? (servi as ScriptStep[]) : SCRIPT;
+  });
   readonly firstName = computed(() => this.data.profile().firstName);
+
+  /** Vrai quand le serveur est l'autorité des données du collaborateur. */
+  readonly serverMode = this.data.serverMode;
 
   /** Nombre maximal de relances avant d'accepter la réponse telle quelle. */
   readonly maxRelances = 2;
@@ -457,6 +502,33 @@ export class InterviewPage {
   /** Nombre de relances déjà adressées, par thème. */
   readonly relances = signal<Record<string, number>>({});
   readonly result = signal<InterviewDiagnosticResult | undefined>(undefined);
+  /** Vrai quand le diagnostic affiché est celui conservé par le serveur. */
+  readonly savedByServer = signal(false);
+  /** Message d'erreur du serveur, s'il refuse l'enregistrement. */
+  readonly saveError = signal('');
+
+  constructor() {
+    // Le questionnaire arrive du serveur : le premier message reprend le
+    // thème qu'il a servi, afin que la page ne pose jamais une question
+    // différente de celle qui sera conservée.
+    effect(() => {
+      const servi = this.data.interviewScript();
+      if (servi.length === 0 || this.answeredCount() > 0 || this.finished()) {
+        return;
+      }
+      this.messages.set([this.aiMessage(servi[0].prompt)]);
+    });
+
+    // Un entretien déjà conduit est relu : les réponses et le diagnostic
+    // conservés par le serveur survivent à un rechargement de page.
+    effect(() => {
+      const session = this.data.interview();
+      if (!session || this.answeredCount() > 0 || this.finished()) {
+        return;
+      }
+      this.restore(session);
+    });
+  }
 
   /**
    * Jeton de tour : toute action de l'employé (répondre, passer, relancer)
@@ -466,7 +538,10 @@ export class InterviewPage {
    */
   private turn = 0;
 
-  readonly current = computed(() => this.script[Math.min(this.index(), this.script.length - 1)]);
+  readonly current = computed(() => {
+    const script = this.script();
+    return script[Math.min(this.index(), script.length - 1)];
+  });
 
   readonly answeredCount = computed(() => Object.keys(this.answers()).length);
   readonly skippedCount = computed(
@@ -572,9 +647,10 @@ export class InterviewPage {
 
   /** Passe au thème suivant, ou clôture l’entretien. */
   private advance(): void {
+    const script = this.script();
     const next = this.index() + 1;
-    if (next >= this.script.length) {
-      this.index.set(this.script.length - 1);
+    if (next >= script.length) {
+      this.index.set(script.length - 1);
       this.finished.set(true);
       this.messages.update((list) => [
         ...list,
@@ -582,18 +658,96 @@ export class InterviewPage {
           'Merci. Je clos l’entretien et je produis un diagnostic provisoire. Il devra être confirmé par une évaluation pour compter comme preuve.',
         ),
       ]);
-      this.buildDiagnostic();
+      this.closeInterview();
       return;
     }
     this.index.set(next);
-    this.statuses.update((map) => ({ ...map, [this.script[next].id]: 'EN_COURS' }));
-    this.messages.update((list) => [...list, this.aiMessage(this.script[next].prompt)]);
+    this.statuses.update((map) => ({ ...map, [script[next].id]: 'EN_COURS' }));
+    this.messages.update((list) => [...list, this.aiMessage(script[next].prompt)]);
+  }
+
+  /**
+   * Clôt l'entretien et fait conserver les réponses par le serveur.
+   *
+   * Le diagnostic affiché est **celui du serveur** : il le recalcule à partir
+   * des réponses reçues. En mode démonstration, aucun serveur n'est
+   * disponible : le diagnostic local est alors produit, et l'interface le
+   * signale comme non conservé.
+   */
+  private closeInterview(): void {
+    this.buildDiagnostic();
+    if (!this.data.serverMode) {
+      return;
+    }
+    void Promise.resolve(
+      this.data.saveInterview({ answers: this.answers(), statuses: this.statuses() }),
+    )
+      .then((session) => {
+        if (session?.diagnostic) {
+          this.result.set(session.diagnostic);
+          this.savedByServer.set(true);
+          this.saveError.set('');
+          return;
+        }
+        this.saveError.set(
+          "Les réponses n'ont pas pu être conservées par le serveur : le diagnostic affiché est provisoire.",
+        );
+      })
+      .catch(() => {
+        this.saveError.set(
+          "Les réponses n'ont pas pu être conservées par le serveur : le diagnostic affiché est provisoire.",
+        );
+      });
+  }
+
+  /** Relit un entretien conservé par le serveur. */
+  private restore(session: InterviewSession): void {
+    const script = this.script();
+    this.answers.set({ ...session.answers });
+    this.statuses.set({ ...(session.statuses as Record<string, InterviewStepStatus>) });
+    const messages: InterviewMessage[] = [];
+    let index = 0;
+    for (const step of script) {
+      const reponse = session.answers[step.id];
+      const statut = session.statuses[step.id];
+      if (!reponse && !statut) {
+        break;
+      }
+      messages.push(this.aiMessage(step.prompt));
+      if (reponse) {
+        messages.push(this.userMessage(reponse));
+      } else {
+        messages.push(
+          this.aiMessage(
+            `« ${step.theme} » a été passée sans réponse : elle reste à confirmer.`,
+          ),
+        );
+      }
+      index += 1;
+    }
+    if (messages.length === 0) {
+      return;
+    }
+    if (index >= script.length) {
+      // L'entretien était terminé : le diagnostic du serveur est repris.
+      this.index.set(script.length - 1);
+      this.finished.set(true);
+      this.messages.set(messages);
+      if (session.diagnostic) {
+        this.result.set(session.diagnostic);
+        this.savedByServer.set(true);
+      }
+      return;
+    }
+    this.index.set(index);
+    this.messages.set([...messages, this.aiMessage(script[index].prompt)]);
+    this.statuses.update((map) => ({ ...map, [script[index].id]: 'EN_COURS' }));
   }
 
   restart(): void {
     this.turn++;
     this.typing.set(false);
-    this.messages.set([this.aiMessage(SCRIPT[0].prompt)]);
+    this.messages.set([this.aiMessage(this.script()[0].prompt)]);
     this.answers.set({});
     this.statuses.set({});
     this.relances.set({});
@@ -601,11 +755,14 @@ export class InterviewPage {
     this.index.set(0);
     this.finished.set(false);
     this.result.set(undefined);
+    this.savedByServer.set(false);
+    this.saveError.set('');
   }
 
   private buildDiagnostic(): void {
+    const script = this.script();
     const values = this.answers();
-    const perStep = this.script.map((step) => {
+    const perStep = script.map((step) => {
       const answer = values[step.id] ?? '';
       const hits = this.coverage(step, answer);
       const lengthScore = Math.min(60, Math.round(answer.trim().length / 4));
@@ -617,7 +774,7 @@ export class InterviewPage {
 
     const strengths: string[] = [];
     const watchpoints: string[] = [];
-    for (const step of this.script) {
+    for (const step of script) {
       if (this.statusOf(step.id) === 'PASSEE') {
         watchpoints.push(`${step.theme} : question passée sans réponse — zone à confirmer.`);
         continue;

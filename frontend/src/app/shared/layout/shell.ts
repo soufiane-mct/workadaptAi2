@@ -186,7 +186,7 @@ export class Shell implements OnInit, OnDestroy {
         title: 'Mon profil',
         items: [
           { label: 'Profil professionnel', icon: 'person', path: '/app/profil' },
-          { label: 'Entretien IA', icon: 'record_voice_over', path: '/app/entretien' },
+          { label: 'Entretien', icon: 'record_voice_over', path: '/app/entretien' },
           { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
           { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
         ],

@@ -393,7 +393,7 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
 
 export const DATA_SOURCES: DataSource[] = owned<DataSource>('emp-0001', [
   { code: 'CV', label: 'CV importé', description: 'Parcours, expériences et compétences déclarées.', status: 'CONNECTED', lastSync: day(-95), records: 1 },
-  { code: 'INTERVIEW', label: 'Entretien IA', description: 'Réponses au diagnostic conversationnel.', status: 'CONNECTED', lastSync: day(-95), records: 24 },
+  { code: 'INTERVIEW', label: 'Entretien', description: 'Réponses au diagnostic conversationnel.', status: 'CONNECTED', lastSync: day(-95), records: 24 },
   { code: 'COLLECTOR', label: 'Collecteur local', description: 'Applications actives, durées et fréquences.', status: 'CONNECTED', lastSync: day(0), records: 8421 },
   { code: 'CONNECTED_APP', label: 'GitHub / GitLab', description: 'Dépôts, commits et pull requests autorisés.', status: 'CONNECTED', lastSync: day(0), records: 312 },
   { code: 'PAST_TRAINING', label: 'Formations antérieures', description: 'Formations suivies et certifications obtenues.', status: 'PARTIAL', lastSync: day(-30), records: 2 },
@@ -1038,7 +1038,7 @@ export const INITIAL_COLLECTION_EVENTS: CollectionEvent[] = owned<CollectionEven
     at: day(-95),
     source: 'INTERVIEW',
     type: 'ASSESSMENT_DONE',
-    label: 'Entretien IA — 24 réponses',
+    label: 'Entretien — 24 réponses',
     detail:
       'Déclare savoir lancer des conteneurs, pas optimiser une image. Objectif : automatiser les livraisons.',
     skillCodes: ['docker', 'cicd', 'kubernetes'],

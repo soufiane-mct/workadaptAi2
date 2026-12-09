@@ -40,6 +40,9 @@ describe('État serveur', () => {
     adminAccounts: ReturnType<typeof vi.fn>;
     adminCollectionSources: ReturnType<typeof vi.fn>;
     pendingAccounts: ReturnType<typeof vi.fn>;
+    gaps: ReturnType<typeof vi.fn>;
+    interview: ReturnType<typeof vi.fn>;
+    saveInterview: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -100,6 +103,45 @@ describe('État serveur', () => {
       adminAccounts: vi.fn().mockResolvedValue([]),
       adminCollectionSources: vi.fn().mockResolvedValue([]),
       pendingAccounts: vi.fn().mockResolvedValue({ total: 0, accounts: [] }),
+      gaps: vi.fn().mockResolvedValue([]),
+      interview: vi.fn().mockResolvedValue({
+        script: [
+          {
+            id: 'daily',
+            theme: 'Pratiques quotidiennes',
+            prompt: 'Question servie par le serveur.',
+            hint: 'Indication.',
+            keywords: ['docker'],
+          },
+        ],
+        session: null,
+        diagnostic: null,
+        event_id: null,
+        declared_skills: [],
+      }),
+      saveInterview: vi.fn().mockResolvedValue({
+        script: [],
+        session: {
+          id: 'session-1',
+          at: '2026-12-09T08:00:00.000Z',
+          answers: { daily: 'une réponse' },
+          statuses: { daily: 'VALIDE' },
+          diagnostic: {
+            id: 'diag-1',
+            at: '2026-12-09T08:00:00.000Z',
+            quizScore: 61,
+            scenarioScore: 42,
+            globalScore: 54,
+            strengths: [],
+            watchpoints: [],
+            actions: [],
+          },
+          citations: [],
+        },
+        diagnostic: null,
+        event_id: 'evt-1',
+        declared_skills: ['docker'],
+      }),
     };
     TestBed.configureTestingModule({
       providers: [
@@ -156,8 +198,7 @@ describe('État serveur', () => {
     expect(api.collectionSources).toHaveBeenCalled();
   });
 
-  it('conserve l’analyse du CV renvoyée par le serveur', async () => {
-    // Le fichier transmis fait foi : le profil porte l'analyse du serveur,
+  it('conserve l’analyse du CV renvoyée par le serveur', async () => {    // Le fichier transmis fait foi : le profil porte l'analyse du serveur,
     // et les écarts sont relus, car la citation d'un CV peut en créer.
     (api as unknown as { uploadCv: ReturnType<typeof vi.fn> }).uploadCv = vi
       .fn()
@@ -193,6 +234,24 @@ describe('État serveur', () => {
     expect(data().profile()?.cv?.fileName).toBe('CV ANALYSE.pdf');
     // Les écarts sont relus : une citation dans le CV peut en créer.
     expect((api as unknown as { gaps: ReturnType<typeof vi.fn> }).gaps).toHaveBeenCalled();
+  });
+
+  it('conserve l’entretien du serveur et son diagnostic', async () => {
+    // Le questionnaire est servi par le serveur, et les réponses ne sont
+    // conservées que par lui : l'interface ne fabrique aucun diagnostic.
+    await data().load();
+    expect(data().interviewScript().length).toBe(1);
+    expect(data().interviewScript()[0].prompt).toBe('Question servie par le serveur.');
+
+    const session = await data().saveInterview({
+      answers: { daily: 'une réponse' },
+      statuses: { daily: 'VALIDE' },
+    });
+
+    expect(api.saveInterview).toHaveBeenCalledTimes(1);
+    expect(session?.answers['daily']).toBe('une réponse');
+    expect(session?.diagnostic?.globalScore).toBe(54);
+    expect(data().interview()?.diagnostic?.globalScore).toBe(54);
   });
 
   it('n’interroge ni le journal d’audit ni l’espace personnel pour les ressources humaines', async () => {

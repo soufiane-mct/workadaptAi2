@@ -344,7 +344,7 @@ export type CollectionSource =
 
 export const COLLECTION_SOURCE_LABELS: Record<CollectionSource, string> = {
   CV: 'CV',
-  INTERVIEW: 'Entretien IA',
+  INTERVIEW: 'Entretien',
   COLLECTOR: 'Collecteur local',
   CONNECTED_APP: 'Application connectée',
   PAST_TRAINING: 'Formation antérieure',
@@ -1238,6 +1238,41 @@ export interface InterviewMessage {
   author: 'AI' | 'USER';
   text: string;
   at: string;
+}
+
+/**
+ * Étape du questionnaire d'entretien.
+ *
+ * Le questionnaire est servi par le serveur : il décide des thèmes, des
+ * consignes et des mots-clés qui servent à relancer.
+ */
+export interface InterviewStep {
+  id: string;
+  theme: string;
+  prompt: string;
+  hint: string;
+  keywords: string[];
+}
+
+/** Compétence citée dans une réponse d'entretien, avec sa source vérifiable. */
+export interface InterviewCitation {
+  terme: string;
+  code: string;
+  libelle: string;
+  /** Thèmes de l'entretien où l'outil a été cité. */
+  themes: string[];
+  /** Lignes de la réponse où l terme apparaît. */
+  lignes: number[];
+}
+
+/** Entretien conservé par le serveur et relu après un rechargement. */
+export interface InterviewSession {
+  id: string;
+  at: string;
+  answers: Record<string, string>;
+  statuses: Record<string, string>;
+  diagnostic?: InterviewDiagnosticResult;
+  citations: InterviewCitation[];
 }
 
 export interface InterviewAction {

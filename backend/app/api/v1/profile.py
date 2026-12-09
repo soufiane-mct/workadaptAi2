@@ -1,6 +1,7 @@
 """Espace collaborateur : profil, consentements et compétences."""
 
 from datetime import UTC, datetime
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
@@ -13,13 +14,15 @@ from app.models.enums import CollectionEventType, CollectionSource
 from app.schemas.profile import (
     ConsentOut,
     ConsentUpdate,
+    InterviewIn,
+    InterviewOut,
     ProfileOut,
     ProfileUpdate,
     PurgeReportOut,
     SkillHistoryOut,
 )
 from app.schemas.skills import GapOut, SkillsOverview
-from app.services import analysis, collection, cv
+from app.services import analysis, collection, cv, interview
 from app.services.profile import (
     UnknownProfile,
     consentement_de,
@@ -158,6 +161,55 @@ async def deposer_cv(
     session.commit()
     session.refresh(profil)
     return _vers_schema(profil)
+
+
+@router.get("/entretien", response_model=InterviewOut)
+def lire_entretien(
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> InterviewOut:
+    """Questionnaire d'entretien et dernier entretien conservé.
+
+    Le questionnaire est servi par le serveur : c'est lui qui décide des
+    thèmes et des relances. Le dernier entretien est relu depuis la base, afin
+    qu'un rechargement de page ne fasse pas disparaître les réponses.
+    """
+    derniere = interview.derniere_session(session, employee_id)
+    citations = (derniere or {}).get("citations") or []
+    return InterviewOut(
+        script=interview.script_public(),
+        session=derniere,
+        diagnostic=(derniere or {}).get("diagnostic"),
+        event_id=UUID(str(derniere["id"])) if derniere else None,
+        declared_skills=[str(citation.get("code", "")) for citation in citations],
+    )
+
+
+@router.post("/entretien", response_model=InterviewOut)
+def enregistrer_entretien(
+    donnees: InterviewIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> InterviewOut:
+    """Conserve les réponses de l'entretien et produit son diagnostic.
+
+    Le diagnostic est **recalculé** par le serveur : un score transmis par le
+    navigateur n'est jamais repris tel quel. Les compétences citées dans les
+    réponses alimentent la boucle d'analyse comme des déclarations, avec la
+    source `INTERVIEW` : elles ne prouvent jamais une maîtrise.
+    """
+    evenement, compte = interview.enregistrer(
+        session, employee_id, donnees.answers, donnees.statuses
+    )
+    session.commit()
+    session.refresh(evenement)
+    return InterviewOut(
+        script=interview.script_public(),
+        session=interview.derniere_session(session, employee_id),
+        diagnostic=compte,
+        event_id=evenement.id,
+        declared_skills=[str(code) for code in evenement.skill_codes],
+    )
 
 
 @router.get("/consentements", response_model=ConsentOut)

@@ -18,6 +18,8 @@ import {
   EvaluationReport,
   FORMAT_LABELS,
   GAP_LIFECYCLE_LABELS,
+  InterviewSession,
+  InterviewStep,
   Kpi,
   OnboardingProfile,
   PurgeReport,
@@ -212,6 +214,19 @@ export class DataService {
   );
   readonly skillHistory = computed(() =>
     this.server ? this.server.skillHistory() : this.profileService.history(),
+  );
+  /**
+   * Questionnaire d'entretien, servi par le serveur.
+   *
+   * Vide en mode démonstration : la page conserve alors son questionnaire
+   * local, clairement identifié comme tel.
+   */
+  readonly interviewScript = computed<InterviewStep[]>(() =>
+    this.server ? this.server.interviewScript() : [],
+  );
+  /** Dernier entretien conservé par le serveur, avec son diagnostic. */
+  readonly interview = computed<InterviewSession | undefined>(() =>
+    this.server ? this.server.interview() : undefined,
   );
   readonly fullName = computed(() => {
     const profile = this.profile();
@@ -1388,6 +1403,23 @@ export class DataService {
   uploadCv(file: File): MaybePromise<CvExtraction | undefined> {
     if (this.server) {
       return this.server.uploadCv(file);
+    }
+    return Promise.resolve(undefined);
+  }
+
+  /**
+   * Transmet les réponses de l'entretien au serveur.
+   *
+   * Le serveur les conserve et recalcule le diagnostic : l'interface ne
+   * conserve que ce qu'il renvoie. En mode démonstration, aucune réponse
+   * n'est conservée et l'interface le signale.
+   */
+  saveInterview(payload: {
+    answers: Record<string, string>;
+    statuses: Record<string, string>;
+  }): MaybePromise<InterviewSession | undefined> {
+    if (this.server) {
+      return this.server.saveInterview(payload);
     }
     return Promise.resolve(undefined);
   }

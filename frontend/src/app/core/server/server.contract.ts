@@ -72,6 +72,24 @@ export interface ServerConsent {
   share_with_supervisor: boolean;
 }
 
+/** Étape du questionnaire d'entretien, décidée par le serveur. */
+export interface ServerInterviewStep {
+  id: string;
+  theme: string;
+  prompt: string;
+  hint: string;
+  keywords: string[];
+}
+
+/** Entretien conservé par le serveur, avec son diagnostic recalculé. */
+export interface ServerInterview {
+  script: ServerInterviewStep[];
+  session: Record<string, unknown> | null;
+  diagnostic: Record<string, unknown> | null;
+  event_id: string | null;
+  declared_skills: string[];
+}
+
 export interface ServerSkill {
   code: string;
   label: string;
@@ -586,6 +604,15 @@ export abstract class ServerApi {
 
   /** Transmet le CV réel ; le serveur en extrait le texte et l'analyse. */
   abstract uploadCv(file: File): Promise<ServerProfile>;
+
+  /** Questionnaire d'entretien et dernier entretien conservé. */
+  abstract interview(): Promise<ServerInterview>;
+
+  /** Transmet les réponses ; le serveur les conserve et recalcule le diagnostic. */
+  abstract saveInterview(payload: {
+    answers: Record<string, string>;
+    statuses: Record<string, string>;
+  }): Promise<ServerInterview>;
 
   abstract consent(): Promise<ServerConsent>;
 

@@ -18,6 +18,7 @@ import {
   ServerExportContent,
   ServerFinalization,
   ServerGap,
+  ServerInterview,
   ServerKpi,
   ServerKpiCapture,
   ServerNotification,
@@ -168,6 +169,29 @@ export class HttpServerApi extends ServerApi {
     const donnees = new FormData();
     donnees.append('fichier', file, file.name);
     return this.post<ServerProfile>('/profil/cv', donnees);
+  }
+
+  /**
+   * Questionnaire d'entretien et dernier entretien conservé.
+   *
+   * Le questionnaire vient du serveur : il décide des thèmes et des
+   * relances. L'interface ne l'invente pas.
+   */
+  interview(): Promise<ServerInterview> {
+    return this.get('/profil/entretien');
+  }
+
+  /**
+   * Transmet les réponses de l'entretien.
+   *
+   * Le serveur les conserve et **recalcule** le diagnostic : aucun score
+   * calculé dans le navigateur n'est repris tel quel.
+   */
+  saveInterview(payload: {
+    answers: Record<string, string>;
+    statuses: Record<string, string>;
+  }): Promise<ServerInterview> {
+    return this.post('/profil/entretien', payload);
   }
 
   consent(): Promise<ServerConsent> {

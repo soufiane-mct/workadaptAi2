@@ -50,6 +50,30 @@ class ConsentOut(BaseModel):
     share_with_supervisor: bool
 
 
+class InterviewIn(BaseModel):
+    """Réponses d'un entretien de diagnostic, transmises au serveur.
+
+    Le navigateur n'est pas une autorité : le serveur ne conserve que les
+    réponses portant sur un thème du questionnaire, et **recalcule** le
+    diagnostic à partir de ces réponses.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    answers: dict[str, str] = Field(default_factory=dict)
+    statuses: dict[str, str] = Field(default_factory=dict)
+
+
+class InterviewOut(BaseModel):
+    """Entretien servi par le serveur et diagnostic qu'il en tire."""
+
+    script: list[dict[str, Any]] = Field(default_factory=list)
+    session: dict[str, Any] | None = None
+    diagnostic: dict[str, Any] | None = None
+    event_id: UUID | None = None
+    declared_skills: list[str] = Field(default_factory=list)
+
+
 class SkillHistoryOut(BaseModel):
     """Trace d'une évolution de niveau, telle que l'interface la restitue."""
 

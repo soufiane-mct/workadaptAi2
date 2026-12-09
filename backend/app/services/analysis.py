@@ -444,6 +444,7 @@ def declarer(
     outils: list[str],
     *,
     moment: datetime | None = None,
+    source: str = CollectionSource.CV.value,
 ) -> ResultatAnalyse:
     """Enregistre les compétences déclarées par le collaborateur.
 
@@ -453,6 +454,10 @@ def declarer(
 
     Elle ne modifie jamais une estimation déjà observée, évaluée ou
     certifiée : elle n'ajoute que ce qui manque.
+
+    `source` identifie le document déclaratif à l'origine de la citation —
+    un CV, un entretien. Sans cela, l'écart porterait toujours la mention du
+    CV, alors que la citation vient d'un autre document.
     """
     resultat = ResultatAnalyse()
     instant = moment or datetime.now(UTC)
@@ -505,7 +510,7 @@ def declarer(
             priority=_priorite(max(0, estimation.target - estimation.level)),
             confidence=CONFIANCE_DECLARATION,
             inference=INFERENCE_DECLARATION,
-            sources=[CollectionSource.CV.value],
+            sources=[source],
             recommended_formats=formats_recommandes(code),
             status=GapLifecycle.NOUVEAU,
             detected_at=instant,

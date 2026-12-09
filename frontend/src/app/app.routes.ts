@@ -130,7 +130,7 @@ export const routes: Routes = [
       {
         path: 'entretien',
         canActivate: [roleGuard(['EMPLOYEE'])],
-        title: 'Entretien IA — WorkAdapt AI',
+        title: 'Entretien de diagnostic — WorkAdapt AI',
         loadComponent: () => import('./features/employee/interview').then((m) => m.InterviewPage),
       },
       {

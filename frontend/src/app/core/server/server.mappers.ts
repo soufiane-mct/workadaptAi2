@@ -19,6 +19,9 @@ import {
   GapBasis,
   GapLifecycle,
   GapPriority,
+  InterviewCitation,
+  InterviewDiagnosticResult,
+  InterviewSession,
   Kpi,
   KpiUnit,
   OnboardingProfile,
@@ -257,6 +260,61 @@ export function toCvExtraction(dto: Record<string, unknown>): CvExtraction {
     text: typeof dto['text'] === 'string' ? dto['text'] : undefined,
     texteTronque: dto['texteTronque'] === true,
   };
+}
+
+/**
+ * Entretien conservé par le serveur.
+ *
+ * Le diagnostic affiché est celui du serveur : le navigateur ne le recalcule
+ * pas et ne l'invente pas.
+ */
+export function toInterviewSession(dto: Record<string, unknown>): InterviewSession | undefined {
+  if (!dto) {
+    return undefined;
+  }
+  const answers = dossierTexte(dto['answers']);
+  const statuses = dossierTexte(dto['statuses']);
+  const citations: InterviewCitation[] = Array.isArray(dto['citations'])
+    ? dto['citations']
+        .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+        .map((item) => ({
+          terme: typeof item['terme'] === 'string' ? item['terme'] : '',
+          code: typeof item['code'] === 'string' ? item['code'] : '',
+          libelle: typeof item['libelle'] === 'string' ? item['libelle'] : '',
+          themes: Array.isArray(item['themes'])
+            ? item['themes'].filter((theme): theme is string => typeof theme === 'string')
+            : [],
+          lignes: Array.isArray(item['lignes'])
+            ? item['lignes'].filter((ligne): ligne is number => typeof ligne === 'number')
+            : [],
+        }))
+    : [];
+  const diagnostic = dto['diagnostic'];
+  return {
+    id: typeof dto['id'] === 'string' ? dto['id'] : '',
+    at: typeof dto['at'] === 'string' ? dto['at'] : '',
+    answers,
+    statuses,
+    diagnostic:
+      diagnostic && typeof diagnostic === 'object'
+        ? (diagnostic as unknown as InterviewDiagnosticResult)
+        : undefined,
+    citations,
+  };
+}
+
+/** Extrait un dossier de chaînes d'une charge utile serveur. */
+function dossierTexte(source: unknown): Record<string, string> {
+  if (!source || typeof source !== 'object') {
+    return {};
+  }
+  const resultat: Record<string, string> = {};
+  for (const [cle, valeur] of Object.entries(source as Record<string, unknown>)) {
+    if (typeof valeur === 'string') {
+      resultat[cle] = valeur;
+    }
+  }
+  return resultat;
 }
 
 export function toProfile(dto: ServerProfile, consent: ServerConsent): OnboardingProfile {

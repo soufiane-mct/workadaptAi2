@@ -11,6 +11,8 @@ import {
   EvaluationMethod,
   EvaluationRecord,
   EvaluationReport,
+  InterviewSession,
+  InterviewStep,
   Kpi,
   OnboardingProfile,
   PendingAccounts,
@@ -41,6 +43,7 @@ import {
   toEvaluation,
   toGap,
   toHistoryEntry,
+  toInterviewSession,
   toKpi,
   toMemberSkill,
   toNotification,
@@ -95,6 +98,10 @@ export class ServerDataService {
   private readonly session = inject(ServerSessionService);
 
   private readonly _profile = signal<OnboardingProfile | undefined>(undefined);
+  /** Questionnaire d'entretien, servi par le serveur. */
+  private readonly _interviewScript = signal<InterviewStep[]>([]);
+  /** Dernier entretien conservé par le serveur, avec son diagnostic. */
+  private readonly _interview = signal<InterviewSession | undefined>(undefined);
   private readonly _skills = signal<SkillEstimate[]>([]);
   private readonly _history = signal<SkillHistoryEntry[]>([]);
   private readonly _gaps = signal<SkillGap[]>([]);
@@ -130,6 +137,10 @@ export class ServerDataService {
   private readonly _error = signal('');
 
   readonly profile = this._profile.asReadonly();
+  /** Questionnaire d'entretien : c'est le serveur qui décide des thèmes. */
+  readonly interviewScript = this._interviewScript.asReadonly();
+  /** Dernier entretien conservé, relu après un rechargement de page. */
+  readonly interview = this._interview.asReadonly();
   readonly skills = this._skills.asReadonly();
   readonly skillHistory = this._history.asReadonly();
   readonly gaps = this._gaps.asReadonly();
@@ -232,18 +243,29 @@ export class ServerDataService {
   /** Espace personnel du collaborateur : profil, compétences, collecte, parcours. */
   async loadPersonal(): Promise<void> {
     const employeeId = this.employeeId();
-    const [profil, consent, competences, historique, evenements, executions, sources, demandes, certificats] =
-      await Promise.all([
-        this.api.profile(),
-        this.api.consent(),
-        this.api.skills(),
-        this.api.skillHistory(),
-        this.api.collectionEvents(),
-        this.api.collectionRuns(),
-        this.api.collectionSources(),
-        this.api.trainingRequests(),
-        this.api.certificates(),
-      ]);
+    const [
+      profil,
+      consent,
+      competences,
+      historique,
+      evenements,
+      executions,
+      sources,
+      demandes,
+      certificats,
+      entretien,
+    ] = await Promise.all([
+      this.api.profile(),
+      this.api.consent(),
+      this.api.skills(),
+      this.api.skillHistory(),
+      this.api.collectionEvents(),
+      this.api.collectionRuns(),
+      this.api.collectionSources(),
+      this.api.trainingRequests(),
+      this.api.certificates(),
+      this.api.interview(),
+    ]);
 
     this._profile.set(toProfile(profil, consent));
     this._skills.set(competences.skills.map((skill) => toSkill(skill, employeeId)));
@@ -264,6 +286,18 @@ export class ServerDataService {
     );
     this._certificates.set(
       certificats.map((certificat) => toCertificate(certificat, this.employeeName())),
+    );
+    this._interviewScript.set(
+      entretien.script.map((etape) => ({
+        id: etape.id,
+        theme: etape.theme,
+        prompt: etape.prompt,
+        hint: etape.hint,
+        keywords: [...etape.keywords],
+      })),
+    );
+    this._interview.set(
+      entretien.session ? toInterviewSession(entretien.session as Record<string, unknown>) : undefined,
     );
 
     await this.loadTrainingDetails(demandes.map(toTrainingRequest));
@@ -717,6 +751,25 @@ export class ServerDataService {
     );
     await this.refreshGaps();
     return this.profile()?.cv;
+  }
+
+  /**
+   * Transmet les réponses de l'entretien et conserve le diagnostic du serveur.
+   *
+   * Le serveur recalcule le diagnostic : l'interface ne conserve que ce qu'il
+   * renvoie. Les compétences citées dans les réponses peuvent créer un écart :
+   * les écarts sont donc relus.
+   */
+  async saveInterview(payload: {
+    answers: Record<string, string>;
+    statuses: Record<string, string>;
+  }): Promise<InterviewSession | undefined> {
+    const reponse = await this.api.saveInterview(payload);
+    this._interview.set(
+      reponse.session ? toInterviewSession(reponse.session as Record<string, unknown>) : undefined,
+    );
+    await this.refreshGaps();
+    return this._interview();
   }
 
   /** Suspend ou rétablit un consentement ; la trace est conservée côté serveur. */

@@ -2,14 +2,14 @@ import { TestBed } from '@angular/core/testing';
 import { InterviewPage } from './interview';
 
 /**
- * Non-régression : l'entretien IA ne doit jamais rester bloqué.
+ * Non-régression : l'entretien ne doit jamais rester bloqué.
  *
  * - une relance ne bloque pas la question ;
  * - après deux relances, la réponse est retenue telle quelle ;
  * - le bouton « Passer cette question » ne peut pas faire sauter un thème ;
  * - l'entretien se termine même si toutes les questions sont passées.
  */
-describe('Entretien IA — jamais bloqué', () => {
+describe('Entretien — jamais bloqué', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({});
   });
@@ -75,7 +75,7 @@ describe('Entretien IA — jamais bloqué', () => {
 
   it('termine l’entretien et produit un diagnostic même si tout est passé', () => {
     const interview = page();
-    for (const _step of interview.script) {
+    for (const _step of interview.script()) {
       interview.skip();
     }
 
