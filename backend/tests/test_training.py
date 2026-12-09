@@ -550,6 +550,60 @@ def test_le_temps_credite_est_la_duree_du_curriculum(session) -> None:
     assert corps["units"][1]["status"] == "AVAILABLE"
 
 
+def test_les_notes_libres_sont_conservees_par_le_serveur(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    demande = demander(entetes)
+    client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/decision",
+        json={"decision": "APPROVE", "note": "Validé."},
+        headers=entetes_manager(),
+    )
+    client.post(f"/api/v1/formations/demandes/{demande['id']}/demarrer", headers=entetes)
+    premiere = unites(demande, entetes)[0]
+
+    reponse = client.put(
+        f"/api/v1/formations/demandes/{demande['id']}/unites/{premiere['id']}/notes",
+        json={"notes": "Le cache npm reste froid : revérifier l’ordre des COPY."},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["units"][0]["notes"] == (
+        "Le cache npm reste froid : revérifier l’ordre des COPY."
+    )
+
+    # Les notes relisent à la prochaine ouverture du parcours.
+    relecture = client.get(
+        f"/api/v1/formations/demandes/{demande['id']}/progression", headers=entetes
+    )
+    assert relecture.status_code == 200, relecture.text
+    assert relecture.json()["units"][0]["notes"] == (
+        "Le cache npm reste froid : revérifier l’ordre des COPY."
+    )
+
+
+def test_les_notes_libres_sont_reservees_a_leur_collaborateur(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    demande = demander(entetes)
+    client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/decision",
+        json={"decision": "APPROVE", "note": "Validé."},
+        headers=entetes_manager(),
+    )
+    client.post(f"/api/v1/formations/demandes/{demande['id']}/demarrer", headers=entetes)
+    premiere = unites(demande, entetes)[0]
+
+    reponse = client.put(
+        f"/api/v1/formations/demandes/{demande['id']}/unites/{premiere['id']}/notes",
+        json={"notes": "Note d'un autre compte."},
+        headers=entetes_manager(),
+    )
+
+    assert reponse.status_code == 403, reponse.text
+
+
 def test_une_demande_appartient_a_un_seul_collaborateur(session, valider) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()

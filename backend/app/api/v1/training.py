@@ -34,6 +34,7 @@ from app.schemas.training import (
     TrainingProgressOut,
     TrainingRequestIn,
     TrainingRequestOut,
+    UnitNotesIn,
 )
 from app.services import equipe as equipe_service
 from app.services import training
@@ -525,6 +526,45 @@ def terminer_unite(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Le parcours n’est pas démarré ou cette étape n’existe pas.",
+        ) from error
+    return _progression(session, request_id)
+
+
+@router.put("/demandes/{request_id}/unites/{unit_id}/notes", response_model=TrainingProgressOut)
+def enregistrer_notes_unite(
+    request_id: uuid.UUID,
+    unit_id: str,
+    donnees: UnitNotesIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TrainingProgressOut:
+    """Enregistre les notes libres du collaborateur sur une unité.
+
+    Les notes sont conservées par le serveur : elles relivent à la prochaine
+    ouverture du parcours. Elles ne disent rien du niveau de la compétence.
+    """
+    try:
+        training.enregistrer_notes_unite(
+            session,
+            request_id=request_id,
+            employee_id=employee_id,
+            unit_id=unit_id,
+            notes=donnees.notes,
+        )
+    except NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le parcours n’est pas démarré ou cette unité n’existe pas.",
         ) from error
     return _progression(session, request_id)
 

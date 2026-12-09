@@ -1035,24 +1035,46 @@ export class DataService {
     };
   }
 
+  /**
+   * Verdicts des preuves d'étape d'un parcours.
+   *
+   * En mode serveur, l'historique des verdicts vient de la base : le
+   * collaborateur relit exactement ce que l'agent a réellement écrit sur
+   * ses preuves.
+   */
   stepVerifications(requestId: string): StepVerification[] {
+    if (!this.server) {
+      const employeeId = this.profileService.employeeId();
+      return this.stepVerificationService.forRequestFor(requestId, employeeId);
+    }
+    const format = this.requestById(requestId)?.format ?? ('PRACTICAL' as TrainingFormat);
     const employeeId = this.profileService.employeeId();
-    return this.stepVerificationService.forRequestFor(requestId, employeeId);
+    return (this.server.stepEvidenceByRequest()[requestId] ?? [])
+      .map((preuve) => this.serverStepVerdict(requestId, preuve.unit_id, format, preuve))
+      .sort((a, b) => b.at.localeCompare(a.at));
   }
 
   lastStepVerification(requestId: string, unitId: string): StepVerification | undefined {
     return this.stepVerifications(requestId).find((item) => item.unitId === unitId);
   }
 
+  /**
+   * Enregistre les notes libres du collaborateur sur une unité.
+   *
+   * En mode serveur, les notes sont conservées par la progression : elles
+   * relisent à la prochaine ouverture du parcours.
+   */
   saveTrainingNotes(requestId: string, unitId: string, notes: string): MaybePromise<void> {
     if (this.server) {
-      // Les notes libres sont conservées par le serveur dans la progression ;
-      // l'interface les relit au prochain chargement.
-      return Promise.resolve();
+      return this.server
+        .saveUnitNotes(requestId, unitId, notes)
+        .then(() => undefined)
+        .catch(() => undefined);
     }
     if (this.myRequestById(requestId)) {
       this.trainingService.saveNotes(requestId, unitId, notes);
     }
+    return undefined;
   }
 
   submitCapstone(requestId: string, proof: string): MaybePromise<{ ok: boolean; message: string }> {

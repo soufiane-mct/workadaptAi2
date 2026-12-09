@@ -273,6 +273,39 @@ def preuves_de_unite(session: Session, request_id: uuid.UUID, unit_id: str) -> l
     )
 
 
+def enregistrer_notes_unite(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    employee_id: str,
+    unit_id: str,
+    notes: str,
+) -> TrainingProgress:
+    """Enregistre les notes libres du collaborateur sur une unité.
+
+    Les notes sont conservées par le serveur, dans la progression : elles
+    relivent à la prochaine ouverture du parcours. Elles ne disent rien du
+    niveau de la compétence : seules les preuves d'un agent les font.
+    """
+    request = demande_du_collaborateur(session, request_id, employee_id)
+    if request.status not in (TrainingRequestStatus.IN_PROGRESS, TrainingRequestStatus.COMPLETED):
+        raise InvalidTransition()
+
+    progress = progression(session, request.id)
+    items = [dict(item) for item in (progress.units or [])]
+    index = next(
+        (position for position, item in enumerate(items) if item["unitId"] == unit_id), None
+    )
+    if index is None:
+        raise InvalidTransition()
+
+    items[index]["notes"] = notes
+    progress.units = items
+    session.commit()
+    session.refresh(progress)
+    return progress
+
+
 # --- Génération -------------------------------------------------------------
 
 

@@ -104,6 +104,8 @@ export class ServerDataService {
   private readonly _validationQueue = signal<TrainingRequest[]>([]);
   private readonly _programs = signal<TrainingProgram[]>([]);
   private readonly _progresses = signal<TrainingProgress[]>([]);
+  /** Preuves déposées par parcours, avec le verdict du serveur. */
+  private readonly _stepEvidence = signal<Record<string, ServerStepEvidence[]>>({});
   private readonly _evaluations = signal<EvaluationRecord[]>([]);
   private readonly _reports = signal<EvaluationReport[]>([]);
   private readonly _certificates = signal<Certificate[]>([]);
@@ -138,6 +140,8 @@ export class ServerDataService {
   readonly validationQueue = this._validationQueue.asReadonly();
   readonly programs = this._programs.asReadonly();
   readonly progresses = this._progresses.asReadonly();
+  /** Preuves déposées par parcours, avec le verdict du serveur. */
+  readonly stepEvidenceByRequest = this._stepEvidence.asReadonly();
   readonly evaluations = this._evaluations.asReadonly();
   readonly evaluationReports = this._reports.asReadonly();
   readonly certificates = this._certificates.asReadonly();
@@ -276,6 +280,7 @@ export class ServerDataService {
     const progressions: TrainingProgress[] = [];
     const evaluations: EvaluationRecord[] = [];
     const reports: EvaluationReport[] = [];
+    const preuves: Record<string, ServerStepEvidence[]> = {};
     const role = this.session.role();
 
     for (const demande of demandes) {
@@ -305,6 +310,10 @@ export class ServerDataService {
         // pas multiplier des appels doomed to fail.
         continue;
       }
+      // Les preuves d'étape appartiennent au collaborateur : l'historique
+      // des verdicts affiché dans le parcours vient du serveur.
+      preuves[demande.id] =
+        (await this.tryOrUndefined(() => this.api.stepEvidence(demande.id))) ?? [];
       const epreuves = await this.tryOrUndefined(() =>
         this.api.evaluationsForRequest(demande.id),
       );
@@ -328,6 +337,7 @@ export class ServerDataService {
     if (role === 'EMPLOYEE') {
       this._evaluations.set(evaluations);
       this._reports.set(reports);
+      this._stepEvidence.set(preuves);
     }
   }
 
@@ -551,6 +561,23 @@ export class ServerDataService {
     },
   ): Promise<ServerStepEvidence> {
     return this.api.submitStepEvidence(requestId, evidence);
+  }
+
+  /**
+   * Preuves déposées sur un parcours, avec le verdict du serveur.
+   *
+   * Les preuves sont lues sur l'endpoint du parcours : l'historique des
+   * verdicts affichés au collaborateur vient donc de la base, jamais du jeu
+   * de démonstration.
+   */
+  async stepEvidence(requestId: string): Promise<ServerStepEvidence[]> {
+    return this.api.stepEvidence(requestId);
+  }
+
+  /** Enregistre les notes libres du collaborateur sur une unité. */
+  async saveUnitNotes(requestId: string, unitId: string, notes: string): Promise<void> {
+    const progression = await this.api.saveUnitNotes(requestId, unitId, notes);
+    this.replaceProgress(progression);
   }
 
   /** Termine une unité ; le temps crédité est calculé par le serveur. */

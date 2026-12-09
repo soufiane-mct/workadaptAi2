@@ -263,6 +263,18 @@ export class HttpServerApi extends ServerApi {
     return this.post(`/formations/demandes/${requestId}/preuves`, evidence);
   }
 
+  stepEvidence(requestId: string): Promise<ServerStepEvidence[]> {
+    return this.get(`/formations/demandes/${requestId}/preuves`);
+  }
+
+  saveUnitNotes(
+    requestId: string,
+    unitId: string,
+    notes: string,
+  ): Promise<ServerTrainingProgress> {
+    return this.put(`/formations/demandes/${requestId}/unites/${unitId}/notes`, { notes });
+  }
+
   completeTrainingUnit(
     requestId: string,
     unitId: string,

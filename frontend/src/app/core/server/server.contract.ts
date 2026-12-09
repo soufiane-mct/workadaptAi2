@@ -645,6 +645,16 @@ export abstract class ServerApi {
     evidence: ServerStepEvidenceIn,
   ): Promise<ServerStepEvidence>;
 
+  /** Preuves déposées sur un parcours, avec le verdict du serveur. */
+  abstract stepEvidence(requestId: string): Promise<ServerStepEvidence[]>;
+
+  /** Enregistre les notes libres du collaborateur sur une unité. */
+  abstract saveUnitNotes(
+    requestId: string,
+    unitId: string,
+    notes: string,
+  ): Promise<ServerTrainingProgress>;
+
   abstract completeTrainingUnit(
     requestId: string,
     unitId: string,

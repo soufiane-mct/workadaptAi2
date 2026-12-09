@@ -142,3 +142,11 @@ class StepEvidenceOut(BaseModel):
     gaps: list[str] = Field(default_factory=list)
     feedback: str
     created_at: datetime
+
+
+class UnitNotesIn(BaseModel):
+    """Notes libres du collaborateur sur une unité."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    notes: str = Field(default="", max_length=8000)
