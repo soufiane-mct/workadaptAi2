@@ -26,7 +26,7 @@ export class DemoWorkAdaptApi extends WorkAdaptApi {
     if (!profile.consent.collect) {
       return {
         accepted: false,
-        summary: 'Le consentement de collecte est requis avant tout envoi à l’IA.',
+        summary: 'Le consentement de collecte est requis avant toute transmission.',
       };
     }
     return this.data.profileService.submitToAi();

@@ -31,7 +31,9 @@ describe('Port API', () => {
       const result = await api.submitProfile(profile);
 
       expect(result.accepted).toBe(true);
-      expect(result.summary).toContain('Agent d’analyse des compétences');
+      // En mode démonstration, la transmission est simulée : le résumé ne
+      // doit pas laisser croire qu'un serveur ou un modèle a été contacté.
+      expect(result.summary).toContain('transmission simulée localement');
     });
 
     it('refuse la transmission sans consentement de collecte', async () => {

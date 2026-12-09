@@ -316,18 +316,26 @@ export class ProfileService {
     return this.history().filter((entry) => entry.skillCode === code);
   }
 
-  /** Simule l'envoi du profil à l'IA (Learning Planner / Skill Intelligence). */
+  /**
+   * Simule la transmission du profil (mode démonstration).
+   *
+   * Aucun serveur et aucun modèle ne reçoivent le profil dans ce mode : la
+   * fonction rend compte de ce qui **aurait** été transmis, sans le faire.
+   */
   submitToAi(): { accepted: boolean; summary: string } {
     const profile = this.profile();
     if (!profile.consent.collect) {
       return {
         accepted: false,
-        summary: 'Le consentement de collecte est requis avant tout envoi à l’IA.',
+        summary: 'Le consentement de collecte est requis avant toute transmission.',
       };
     }
     return {
       accepted: true,
-      summary: `Profil ${profile.domain} · ${profile.tools.length} outils · ${profile.objectives.length} objectifs transmis au Agent d’analyse des compétences.`,
+      summary:
+        `Profil ${profile.domain} · ${profile.tools.length} outils · ` +
+        `${profile.objectives.length} objectifs : transmission simulée localement ` +
+        '(mode démonstration).',
     };
   }
 

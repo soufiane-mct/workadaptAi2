@@ -315,14 +315,14 @@ import { SkillBar } from '../../shared/ui/skill-bar';
             </section>
 
             <section class="panel">
-              <h2>Transmission à l’IA</h2>
+              <h2>Transmission du profil (démonstration)</h2>
               <p class="panel__sub" style="margin-bottom: 10px">
-                Le profil est envoyé au Agent d’analyse des compétences à chaque enregistrement. La
-                réponse dépend du consentement.
+                En mode démonstration, la transmission est simulée dans le navigateur : ni
+                serveur ni modèle ne reçoivent le profil. La réponse dépend du consentement.
               </p>
               <button class="btn" type="button" [disabled]="busy()" (click)="sendToAi()">
                 <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'send' }}</span>
-                {{ busy() ? 'Transmission…' : 'Envoyer le profil à l’IA' }}
+                {{ busy() ? 'Transmission…' : 'Simuler la transmission du profil' }}
               </button>
             </section>
           } @else {
@@ -570,7 +570,7 @@ export class ProfilePage {
       this.saved.set(send.accepted);
       this.message.set(
         send.accepted
-          ? 'Profil enregistré et transmis au Agent d’analyse des compétences. Le diagnostic sera recalculé.'
+          ? 'Profil enregistré. En mode démonstration, la transmission est simulée localement : aucun serveur ni modèle ne reçoit le profil.'
           : send.summary,
       );
     } catch (error) {

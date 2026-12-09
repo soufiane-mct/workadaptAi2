@@ -3,9 +3,9 @@
     <h1>{{ isEmployee() ? 'Profil professionnel' : 'Bienvenue dans votre espace' }}</h1>
     @if (isEmployee()) {
       <p>
-        Ces informations alimentent le diagnostic initial. Elles sont enregistrées, transmises
-        à l’IA et restent modifiables à tout moment. La collecte permanente commence après
-        votre consentement.
+        Ces informations alimentent le diagnostic initial. Elles sont
+        {{ destinationProfil() }} et restent modifiables à tout moment. La collecte permanente
+        commence après votre consentement.
       </p>
     } @else {
       <p>
@@ -222,7 +222,7 @@
       <div class="actions">
         <button class="primary" type="submit" [disabled]="busy()">
           <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'save' }}</span>
-          {{ busy() ? 'Enregistrement et transmission…' : 'Enregistrer et transmettre à l’IA' }}
+          {{ busy() ? 'Enregistrement et transmission…' : libelleEnregistrement() }}
         </button>
         <a class="ghost" routerLink="/app/tableau-de-bord">Annuler</a>
       </div>

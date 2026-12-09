@@ -59,6 +59,20 @@ export class Onboarding {
   private readonly api = inject(WorkAdaptApi);
 
   readonly isEmployee = computed(() => this.auth.role() === 'EMPLOYEE');
+  /** Vrai quand le serveur est l'autorité des données du collaborateur. */
+  readonly serverMode = this.data.serverMode;
+  /** Où sont réellement enregistrées les informations du profil. */
+  readonly destinationProfil = computed(() =>
+    this.serverMode
+      ? 'enregistrées et transmises au serveur'
+      : 'enregistrées dans ce navigateur (mode démonstration)',
+  );
+  /** Libellé du bouton d'enregistrement, selon le mode réel. */
+  readonly libelleEnregistrement = computed(() =>
+    this.serverMode
+      ? 'Enregistrer et transmettre au serveur'
+      : 'Enregistrer (mode démonstration)',
+  );
   readonly role = computed<Role>(() => this.auth.role() ?? 'EMPLOYEE');
   readonly roleLabel = computed(() => ROLE_LABELS[this.role()]);
   readonly roleDescription = computed(() => ROLE_DESCRIPTIONS[this.role()]);
