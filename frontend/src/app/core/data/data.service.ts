@@ -7,6 +7,7 @@ import {
   Certificate,
   CollectionEvent,
   CollectionRun,
+  CvExtraction,
   DataSource,
   EVALUATION_METHOD_INFO,
   EVALUATION_METHOD_LABELS,
@@ -1048,7 +1049,6 @@ export class DataService {
       return this.stepVerificationService.forRequestFor(requestId, employeeId);
     }
     const format = this.requestById(requestId)?.format ?? ('PRACTICAL' as TrainingFormat);
-    const employeeId = this.profileService.employeeId();
     return (this.server.stepEvidenceByRequest()[requestId] ?? [])
       .map((preuve) => this.serverStepVerdict(requestId, preuve.unit_id, format, preuve))
       .sort((a, b) => b.at.localeCompare(a.at));
@@ -1376,6 +1376,20 @@ export class DataService {
       return this.server.updateProfile(this.profilePayload(profile));
     }
     this.profileService.saveProfile(profile);
+  }
+
+  /**
+   * Transmet le CV réel au serveur.
+   *
+   * Le serveur est l'autorité : il extrait le texte du document, relève les
+   * termes cités et conserve l'analyse dans le profil. En mode
+   * démonstration, le fichier n'est pas conservé — l'interface le signale.
+   */
+  uploadCv(file: File): MaybePromise<CvExtraction | undefined> {
+    if (this.server) {
+      return this.server.uploadCv(file);
+    }
+    return Promise.resolve(undefined);
   }
 
   updateProfile(patch: Partial<OnboardingProfile>): MaybePromise<void> {

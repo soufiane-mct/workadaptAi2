@@ -244,4 +244,41 @@ describe('Adaptateur HTTP serveur', () => {
 
     await expect(promesse).resolves.toBeUndefined();
   });
+
+  it('renouvelle la session et rejoue le dépôt du CV après un refus d’accès', async () => {
+    // Le dépôt du CV est le seul appel en formulairemultipart : il doit
+    // suivre le même chemin que les autres, sinon il échoue en 401 au
+    // bout de quelques minutes d'inactivité.
+    sessionComplete();
+    const fichier = new File(['contenu du cv'], 'CV.pdf', { type: 'application/pdf' });
+
+    const promesse = api().uploadCv(fichier);
+
+    const premiere = controller().expectOne((candidat) => chemin(candidat.url) === '/profil/cv');
+    expect(premiere.request.body).toBeInstanceOf(FormData);
+    premiere.flush({ detail: 'Session expirée.' }, { status: 401, statusText: 'Unauthorized' });
+
+    await tick();
+
+    const renouvellement = controller().expectOne(
+      (candidat) => chemin(candidat.url) === '/auth/refresh',
+    );
+    renouvellement.flush({
+      access_token: 'access-2',
+      refresh_token: 'refresh-2',
+      token_type: 'bearer',
+      expires_in: 900,
+    });
+
+    await tick();
+
+    const rejeu = controller().expectOne((candidat) => chemin(candidat.url) === '/profil/cv');
+    expect(rejeu.request.headers.get('Authorization')).toBe('Bearer access-2');
+    // Le fichier est renvoyé tel quel : le serveur en fait foi.
+    expect((rejeu.request.body as FormData).get('fichier')).toBeInstanceOf(File);
+    rejeu.flush({ employee_id: 'emp-1' });
+
+    await promesse;
+    expect(jetons().accessToken()).toBe('access-2');
+  });
 });

@@ -5,6 +5,8 @@ import {
   CollectionEvent,
   CollectionRun,
   CollectionSource,
+  CvExtraction,
+  CvMention,
   DataSource,
   Domain,
   EVALUATION_METHOD_LABELS,
@@ -212,6 +214,51 @@ export function toPendingAccounts(dto: ServerPendingAccounts): PendingAccounts {
 /* Profil                                                                      */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Analyse d'un CV conservée par le serveur.
+ *
+ * Le document fait foi : les compétences citées sont celles que le serveur a
+ * relevées dans le texte, avec leurs lignes. Les expériences, certifications
+ * et projets restent vides tant qu'aucun agent ne les exploite : l'interface
+ * ne les invente pas.
+ */
+export function toCvExtraction(dto: Record<string, unknown>): CvExtraction {
+  const competences = Array.isArray(dto['competences']) ? dto['competences'] : [];
+  const mentions: CvMention[] = competences
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((item) => ({
+      terme: typeof item['terme'] === 'string' ? item['terme'] : '',
+      code: typeof item['code'] === 'string' ? item['code'] : '',
+      libelle: typeof item['libelle'] === 'string' ? item['libelle'] : '',
+      lignes: Array.isArray(item['lignes'])
+        ? item['lignes'].filter((ligne): ligne is number => typeof ligne === 'number')
+        : [],
+    }))
+    .filter((mention) => mention.terme.length > 0);
+  const textes = (champ: string): string[] =>
+    Array.isArray(dto[champ])
+      ? dto[champ].filter((item): item is string => typeof item === 'string')
+      : [];
+  return {
+    fileName: typeof dto['fileName'] === 'string' ? dto['fileName'] : 'cv',
+    uploadedAt: typeof dto['uploadedAt'] === 'string' ? dto['uploadedAt'] : '',
+    skills: Array.isArray(dto['skills'])
+      ? dto['skills'].filter((item): item is string => typeof item === 'string')
+      : [],
+    tools: Array.isArray(dto['tools'])
+      ? dto['tools'].filter((item): item is string => typeof item === 'string')
+      : [],
+    experiences: textes('experiences'),
+    certifications: textes('certifications'),
+    projects: textes('projects'),
+    nature: typeof dto['nature'] === 'string' ? dto['nature'] : undefined,
+    size: typeof dto['size'] === 'number' ? dto['size'] : undefined,
+    mentions,
+    text: typeof dto['text'] === 'string' ? dto['text'] : undefined,
+    texteTronque: dto['texteTronque'] === true,
+  };
+}
+
 export function toProfile(dto: ServerProfile, consent: ServerConsent): OnboardingProfile {
   const preferences = dto.preferences ?? {};
   const formats = Array.isArray(preferences['formats'])
@@ -243,7 +290,7 @@ export function toProfile(dto: ServerProfile, consent: ServerConsent): Onboardin
       shareWithSupervisor: consent.share_with_supervisor,
       at: dto.onboarding_completed_at ?? new Date().toISOString(),
     },
-    cv: dto.cv ? (dto.cv as unknown as OnboardingProfile['cv']) : undefined,
+    cv: dto.cv ? toCvExtraction(dto.cv) : undefined,
     pastTrainings,
     updatedAt: dto.onboarding_completed_at ?? new Date().toISOString(),
   };

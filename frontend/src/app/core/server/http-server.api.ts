@@ -153,6 +153,23 @@ export class HttpServerApi extends ServerApi {
     return this.patch('/profil', patch);
   }
 
+  /**
+   * Transmet le CV réel au serveur.
+   *
+   * Le fichier est envoyé tel quel : le serveur en extrait le texte et
+   * conserve l'analyse. L'interface ne devine jamais le contenu d'un CV.
+   *
+   * L'envoi passe par le même chemin que les autres appels authentifiés :
+   * un jeton d'accès expiré est renouvelé, puis la demande est rejouée.
+   * Sans cela, le dépôt du CV échouerait en 401 au bout de quelques
+   * minutes d'inactivité, alors que le reste de l'espace fonctionne.
+   */
+  uploadCv(file: File): Promise<ServerProfile> {
+    const donnees = new FormData();
+    donnees.append('fichier', file, file.name);
+    return this.post<ServerProfile>('/profil/cv', donnees);
+  }
+
   consent(): Promise<ServerConsent> {
     return this.get('/profil/consentements');
   }

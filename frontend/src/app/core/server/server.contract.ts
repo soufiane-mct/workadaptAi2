@@ -584,6 +584,9 @@ export abstract class ServerApi {
 
   abstract updateProfile(patch: Record<string, unknown>): Promise<ServerProfile>;
 
+  /** Transmet le CV réel ; le serveur en extrait le texte et l'analyse. */
+  abstract uploadCv(file: File): Promise<ServerProfile>;
+
   abstract consent(): Promise<ServerConsent>;
 
   abstract updateConsent(patch: {

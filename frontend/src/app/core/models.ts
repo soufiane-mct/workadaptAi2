@@ -129,6 +129,18 @@ export interface Consent {
   at: string;
 }
 
+/** Une occurrence d'un outil connu, relevée dans le texte du CV. */
+export interface CvMention {
+  /** Terme cité dans le document, tel qu'il y figure. */
+  terme: string;
+  /** Compétence suivie correspondante. */
+  code: string;
+  /** Libellé de la compétence suivie. */
+  libelle: string;
+  /** Numéros de ligne où le terme apparaît. */
+  lignes: number[];
+}
+
 export interface CvExtraction {
   fileName: string;
   uploadedAt: string;
@@ -137,6 +149,16 @@ export interface CvExtraction {
   tools: string[];
   certifications: string[];
   projects: string[];
+  /** Nature du document lu par le serveur : « pdf » ou « texte ». */
+  nature?: string;
+  /** Taille du document transmis, en octets. */
+  size?: number;
+  /** Mentions relevées dans le document, avec leurs lignes. */
+  mentions?: CvMention[];
+  /** Texte extrait du document, tronqué par le serveur au-delà d'une limite. */
+  text?: string;
+  /** Vrai quand le texte conservé a été tronqué. */
+  texteTronque?: boolean;
 }
 
 export interface PastTraining {

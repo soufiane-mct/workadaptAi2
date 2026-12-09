@@ -219,27 +219,54 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                 <span class="material-symbols-outlined">description</span>
                 <div>
                   <strong>{{ file.fileName }}</strong>
-                  <small>Importé le {{ when(file.uploadedAt) }} · extraction simulée</small>
+                  <small>
+                    Importé le {{ when(file.uploadedAt) }} · texte extrait et analysé par le
+                    serveur
+                  </small>
                 </div>
               </div>
-              <h3 class="sub">Compétences extraites</h3>
+              <h3 class="sub">Compétences citées dans le document</h3>
               <div class="chips">
                 @for (skill of file.skills; track skill) {
                   <span class="wa-chip wa-chip--neutral">{{ skill }}</span>
                 }
               </div>
+              @if (file.mentions?.length) {
+                <ul class="bullets">
+                  @for (mention of file.mentions; track mention.code) {
+                    <li>
+                      « {{ mention.terme }} » — ligne{{ mention.lignes.length > 1 ? 's' : '' }}
+                      {{ mention.lignes.join(', ') }}
+                    </li>
+                  }
+                </ul>
+              }
               <h3 class="sub">Expériences</h3>
-              <ul class="bullets">
-                @for (item of file.experiences; track item) {
-                  <li>{{ item }}</li>
-                }
-              </ul>
+              @if (file.experiences.length) {
+                <ul class="bullets">
+                  @for (item of file.experiences; track item) {
+                    <li>{{ item }}</li>
+                  }
+                </ul>
+              } @else {
+                <p class="wa-small wa-muted">
+                  Non extraites : elles exigent une lecture du document, pas une recherche de
+                  termes. Elles restent à établir.
+                </p>
+              }
               <h3 class="sub">Certifications</h3>
-              <ul class="bullets">
-                @for (item of file.certifications; track item) {
-                  <li>{{ item }}</li>
-                }
-              </ul>
+              @if (file.certifications.length) {
+                <ul class="bullets">
+                  @for (item of file.certifications; track item) {
+                    <li>{{ item }}</li>
+                  }
+                </ul>
+              } @else {
+                <p class="wa-small wa-muted">
+                  Non extraites : elles exigent une lecture du document, pas une recherche de
+                  termes. Elles restent à établir.
+                </p>
+              }
             } @else {
               <p class="empty">Aucun CV importé.</p>
             }

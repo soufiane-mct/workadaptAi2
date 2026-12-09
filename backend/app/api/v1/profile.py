@@ -1,12 +1,15 @@
 """Espace collaborateur : profil, consentements et compétences."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import employee_id_de
 from app.core.db import get_db
 from app.models import Skill, SkillEstimateHistory
+from app.models.enums import CollectionEventType, CollectionSource
 from app.schemas.profile import (
     ConsentOut,
     ConsentUpdate,
@@ -16,6 +19,7 @@ from app.schemas.profile import (
     SkillHistoryOut,
 )
 from app.schemas.skills import GapOut, SkillsOverview
+from app.services import analysis, collection, cv
 from app.services.profile import (
     UnknownProfile,
     consentement_de,
@@ -80,6 +84,79 @@ def modifier_le_profil(
 
     modifications = donnees.model_dump(exclude_none=True)
     profil = modifier_profil(session, profil, modifications)
+    return _vers_schema(profil)
+
+
+@router.post("/cv", response_model=ProfileOut)
+async def deposer_cv(
+    fichier: UploadFile = File(...),
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> ProfileOut:
+    """Enregistre le CV transmis et l'analyse côté serveur.
+
+    Le fichier reçu fait foi : le serveur en extrait le texte, relève les
+    termes qu'il contient et conserve cette analyse dans le profil. Les
+    compétences citées alimentent ensuite la boucle d'analyse comme des
+    **déclarations** : un CV ne prouve jamais la maîtrise.
+    """
+    try:
+        profil, _compte = profil_complet(session, employee_id)
+    except UnknownProfile as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profil introuvable.",
+        ) from error
+
+    contenu = await fichier.read()
+    if not contenu:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Le fichier transmis est vide.",
+        )
+    if len(contenu) > cv.TAILLE_MAX:
+        maximum = cv.TAILLE_MAX // (1024 * 1024)
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Le CV dépasse la taille maximale de {maximum} Mo.",
+        )
+
+    nom = (fichier.filename or "cv").strip() or "cv"
+    try:
+        analyse = cv.analyser(contenu, nom, fichier.content_type)
+    except cv.CvIllisible as erreur:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(erreur),
+        ) from erreur
+
+    analyse["uploadedAt"] = datetime.now(UTC).isoformat()
+    profil.cv = analyse
+    session.flush()
+
+    competences = sorted({str(item["code"]) for item in analyse["competences"]})
+    collection.enregistrer_source_documentaire(
+        session,
+        employee_id,
+        code=CollectionSource.CV,
+        label="CV",
+        description="Document déclaratif transmis par le collaborateur",
+        event_type=CollectionEventType.PROFILE_UPDATE,
+        titre=f"CV transmis — {nom}",
+        detail=(
+            f"{len(competences)} compétence(s) citée(s) dans le document : "
+            f"{', '.join(competences) if competences else 'aucune'}."
+        ),
+        preuve=f"Document {nom} ({len(contenu)} octets), conservé dans le profil",
+        skill_codes=competences,
+        confiance=0.6,
+        payload={"fileName": nom, "competences": analyse["competences"]},
+    )
+    # Le CV est une déclaration : elle produit une estimation prudente et un
+    # écart vérifié, jamais un niveau évalué.
+    analysis.declarer(session, employee_id, [str(item["terme"]) for item in analyse["competences"]])
+    session.commit()
+    session.refresh(profil)
     return _vers_schema(profil)
 
 

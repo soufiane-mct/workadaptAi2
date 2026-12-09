@@ -141,25 +141,36 @@
 
       <section class="wa-card">
         <h2 class="wa-card__title">CV et formations antérieures</h2>
-        <p class="wa-card__subtitle">PDF ou DOCX. L’extraction est simulée et reste vérifiable.</p>
+        <p class="wa-card__subtitle">
+          PDF ou fichier texte. Le document est transmis au serveur, qui en extrait le texte et
+          relève les termes qu’il contient réellement.
+        </p>
 
         <label class="upload">
           <span class="material-symbols-outlined">upload_file</span>
           <span>
             <strong>Importer un CV</strong>
-            <small>PDF ou DOCX · analyse simulée</small>
+            <small>PDF ou TXT · analyse par le serveur</small>
           </span>
-          <input type="file" accept=".pdf,.docx" (change)="onFile($event)" />
+          <input type="file" accept=".pdf,.txt,.md,.csv" (change)="onFile($event)" />
         </label>
 
         @if (cv(); as document) {
           <div class="extraction">
-            <p><strong>{{ document.fileName }}</strong> — {{ document.skills.length }} compétences détectées</p>
+            <p>
+              <strong>{{ document.fileName }}</strong> — {{ document.skills.length }} compétence(s)
+              citée(s) dans le document, relevée(s) par le serveur.
+            </p>
             <div class="chips">
               @for (skill of document.skills; track skill) {
                 <span class="wa-chip wa-chip--info">{{ skill }}</span>
               }
             </div>
+            @if (document.mentions?.length) {
+              <p class="wa-small wa-muted">
+                Chaque mention est repérée dans le texte : elle est vérifiable ligne par ligne.
+              </p>
+            }
           </div>
         }
 

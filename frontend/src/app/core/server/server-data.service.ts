@@ -6,6 +6,7 @@ import {
   Certificate,
   CollectionEvent,
   CollectionRun,
+  CvExtraction,
   DataSource,
   EvaluationMethod,
   EvaluationRecord,
@@ -690,6 +691,32 @@ export class ServerDataService {
           : { employee_id: this.employeeId(), collect: true, share_with_supervisor: true },
       ),
     );
+  }
+
+  /**
+   * Transmet le CV réel et conserve l'analyse du serveur.
+   *
+   * Le fichier est envoyé tel quel : le serveur en extrait le texte, relève
+   * les termes cités et conserve le résultat dans le profil. L'interface ne
+   * devine jamais le contenu d'un CV.
+   */
+  async uploadCv(file: File): Promise<CvExtraction | undefined> {
+    const profil = await this.api.uploadCv(file);
+    const consent = this.profile()?.consent;
+    this._profile.set(
+      toProfile(
+        profil,
+        consent
+          ? {
+              employee_id: this.employeeId(),
+              collect: consent.collect,
+              share_with_supervisor: consent.shareWithSupervisor,
+            }
+          : { employee_id: this.employeeId(), collect: true, share_with_supervisor: true },
+      ),
+    );
+    await this.refreshGaps();
+    return this.profile()?.cv;
   }
 
   /** Suspend ou rétablit un consentement ; la trace est conservée côté serveur. */

@@ -10,6 +10,7 @@ import secrets
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -356,6 +357,68 @@ def _mettre_a_jour_source(
     source.status = DataSourceStatus.CONNECTED
 
 
+def enregistrer_source_documentaire(
+    session: Session,
+    employee_id: str,
+    *,
+    code: CollectionSource,
+    label: str,
+    description: str,
+    event_type: CollectionEventType,
+    titre: str,
+    detail: str,
+    preuve: str,
+    skill_codes: list[str],
+    confiance: float,
+    payload: dict[str, Any],
+) -> CollectionEvent:
+    """Enregistre un document declaratif comme événement de collecte.
+
+    Un CV, un entretien ou une formation antérieure sont des **sources
+    déclaratives** : ils sont conservés dans le même fil que les faits
+    observés, avec leur propre source, leur propre confiance et une preuve
+    qui permet de les relire. Ils ne sont jamais présentés comme des
+    observations.
+    """
+    moment = datetime.now(UTC)
+    evenement = CollectionEvent(
+        employee_id=employee_id,
+        event_id=f"{code.value.lower()}-{uuid.uuid4().hex[:16]}",
+        source=code,
+        event_type=event_type,
+        occurred_at=moment,
+        label=titre,
+        detail=detail,
+        skill_codes=list(skill_codes),
+        observed=False,
+        confidence=confiance,
+        proof=preuve,
+        payload=payload,
+    )
+    session.add(evenement)
+    session.flush()
+
+    source = session.scalar(
+        select(DataSource).where(
+            DataSource.employee_id == employee_id,
+            DataSource.code == code,
+        )
+    )
+    if source is None:
+        source = DataSource(
+            employee_id=employee_id,
+            code=code,
+            label=label,
+            description=description,
+            status=DataSourceStatus.CONNECTED,
+        )
+        session.add(source)
+    source.last_sync = moment
+    source.records = (source.records or 0) + 1
+    source.status = DataSourceStatus.CONNECTED
+    return evenement
+
+
 def agreger_observations(
     session: Session, employee_id: str, jours: int = 30, maximum: int = 50
 ) -> list[Observation]:
@@ -429,14 +492,18 @@ def agreger_observations(
     return observations[:maximum]
 
 
-def faits_de_formation(
+def faits_declaratifs(
     session: Session, employee_id: str, jours: int = 30, maximum: int = 50
 ) -> list[Observation]:
-    """Faits de formation réinjectés dans la collecte permanente.
+    """Faits déclaratifs et de formation réinjectés dans la collecte permanente.
 
     Une preuve d'étape vérifiée et une fin de parcours sont des observations
     à part entière : le collaborateur les relit dans son fil, et le superviseur
     retrouve la trace de ce qui a été fait.
+
+    Un document déclaratif — un CV transmis — relève de la même logique : il
+    est daté, sourcé et **déclaratif**, jamais observé. S'il était absent du
+    fil, le collaborateur ne verrait jamais la trace de ce qu'il a déposé.
     """
     debut = datetime.now(UTC) - timedelta(days=jours)
     evenements = session.scalars(
@@ -448,6 +515,8 @@ def faits_de_formation(
                     CollectionSource.TRAINING_STEP,
                     CollectionSource.TRAINING_COMPLETION,
                     CollectionSource.EVALUATION_RESULT,
+                    CollectionSource.CV,
+                    CollectionSource.INTERVIEW,
                 )
             ),
             CollectionEvent.occurred_at >= debut,

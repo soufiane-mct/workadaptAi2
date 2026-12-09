@@ -7,6 +7,7 @@ from app.db.seed import EMPLOYEE_ID, seed
 from app.main import app
 from app.models import (
     AuditEntry,
+    CollectionEvent,
     Consent,
     ConsentEvent,
     EmployeeProfile,
@@ -14,6 +15,7 @@ from app.models import (
     SkillEstimate,
     SkillGap,
 )
+from app.models.enums import CollectionSource
 
 client = TestClient(app)
 
@@ -136,6 +138,101 @@ def test_changement_de_consentement_produit_un_evenement_et_un_audit(session) ->
     assert evenement.employee_id == EMPLOYEE_ID
     assert evenement.reason == "Demande du collaborateur"
     assert entree is not None
+
+
+def test_le_cv_transmis_est_analyse_et_conserve_par_le_serveur(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    contenu = (
+        "Curriculum vitae de Soufiane Mechta\n"
+        "Développeur backend.\n"
+        "Docker : construction d'images multi-étapes et docker compose pour les tests.\n"
+        "Git et GitLab CI pour l'intégration continue.\n"
+        "Tests automatisés avec pytest et Cypress.\n"
+    ).encode()
+
+    reponse = client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", contenu, "text/plain")},
+        headers=connexion(),
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    analyse = reponse.json()["cv"]
+    assert analyse is not None
+    assert analyse["fileName"] == "cv.txt"
+    # Les compétences citées sont celles que le texte contient réellement.
+    assert "Docker" in analyse["skills"]
+    assert "Git" in analyse["skills"]
+    assert "CI/CD" in analyse["skills"]
+    lignes = {item["code"]: item["lignes"] for item in analyse["competences"]}
+    assert lignes["docker"] == [3]
+
+    # Le profil conserve l'analyse, et le fil de collecte porte le document.
+    session.expire_all()
+    profil = session.scalar(select(EmployeeProfile))
+    assert profil is not None
+    assert profil.cv is not None
+    assert profil.cv["fileName"] == "cv.txt"
+
+    evenements = session.scalars(
+        select(CollectionEvent).where(CollectionEvent.source == CollectionSource.CV)
+    ).all()
+    assert len(evenements) == 1
+    assert evenements[0].observed is False
+    assert "docker" in evenements[0].skill_codes
+
+
+def test_le_cv_transmis_apparait_dans_le_fil_de_collecte(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    contenu = (
+        "Curriculum vitae de Soufiane Mechta\n"
+        "Docker : construction d'images multi-étapes.\n"
+        "Git et GitLab CI pour l'intégration continue.\n"
+    ).encode()
+
+    client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", contenu, "text/plain")},
+        headers=connexion(),
+    )
+
+    reponse = client.get("/api/v1/collecte/evenements?jours=30", headers=connexion())
+
+    assert reponse.status_code == 200, reponse.text
+    evenements = reponse.json()
+    cv = next((evenement for evenement in evenements if evenement["source"] == "CV"), None)
+    # Le document déposé est visible dans le fil : sans cela, le collaborateur
+    # ne verrait jamais la trace de ce qu'il a transmis.
+    assert cv is not None
+    assert cv["label"] == "CV transmis — cv.txt"
+    # Une déclaration n'est jamais présentée comme un fait observé.
+    assert cv["observed"] is False
+    assert "docker" in cv["skill_codes"]
+
+
+def test_un_cv_illisible_est_refuse_explicitement(session) -> None:
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.docx", b"PK\x03\x04 contenu opaque", "application/vnd.ms-word")},
+        headers=connexion(),
+    )
+
+    assert reponse.status_code == 422, reponse.text
+    assert "non pris en charge" in reponse.json()["detail"]
+
+
+def test_le_cv_ne_peut_pas_etre_depose_par_un_encadrant(session) -> None:
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", b"Docker", "text/plain")},
+        headers=connexion("ahmed.elfellah@workadapt.demo"),
+    )
+
+    assert reponse.status_code == 403, reponse.text
 
 
 def test_competences_et_ecarts_du_collaborateur(session) -> None:

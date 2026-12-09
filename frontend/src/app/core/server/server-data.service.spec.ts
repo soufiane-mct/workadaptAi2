@@ -156,6 +156,45 @@ describe('État serveur', () => {
     expect(api.collectionSources).toHaveBeenCalled();
   });
 
+  it('conserve l’analyse du CV renvoyée par le serveur', async () => {
+    // Le fichier transmis fait foi : le profil porte l'analyse du serveur,
+    // et les écarts sont relus, car la citation d'un CV peut en créer.
+    (api as unknown as { uploadCv: ReturnType<typeof vi.fn> }).uploadCv = vi
+      .fn()
+      .mockResolvedValue({
+        ...profilDeBase(),
+        cv: {
+          fileName: 'CV ANALYSE.pdf',
+          uploadedAt: '2026-12-09T08:00:00.000Z',
+          nature: 'pdf',
+          size: 42137,
+          skills: ['Docker'],
+          tools: ['docker'],
+          competences: [
+            { terme: 'docker', code: 'docker', libelle: 'Docker', lignes: [4, 9] },
+          ],
+          text: 'Curriculum vitae…',
+          texteTronque: false,
+          experiences: [],
+          certifications: [],
+          projects: [],
+        },
+      });
+    (api as unknown as { gaps: ReturnType<typeof vi.fn> }).gaps = vi
+      .fn()
+      .mockResolvedValue([]);
+
+    await data().load();
+    const analyse = await data().uploadCv(new File(['contenu'], 'CV ANALYSE.pdf'));
+
+    expect(analyse?.fileName).toBe('CV ANALYSE.pdf');
+    expect(analyse?.skills).toEqual(['Docker']);
+    expect(analyse?.mentions?.[0].lignes).toEqual([4, 9]);
+    expect(data().profile()?.cv?.fileName).toBe('CV ANALYSE.pdf');
+    // Les écarts sont relus : une citation dans le CV peut en créer.
+    expect((api as unknown as { gaps: ReturnType<typeof vi.fn> }).gaps).toHaveBeenCalled();
+  });
+
   it('n’interroge ni le journal d’audit ni l’espace personnel pour les ressources humaines', async () => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({

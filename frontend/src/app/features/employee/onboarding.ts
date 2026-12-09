@@ -91,6 +91,8 @@ export class Onboarding {
   readonly consentShare = signal(false);
   readonly pastTrainings = signal<PastTraining[]>([]);
   readonly cv = signal<CvExtraction | undefined>(undefined);
+  /** Fichier réel choisi par le collaborateur, en attente d'envoi au serveur. */
+  readonly cvFile = signal<File | undefined>(undefined);
   readonly message = signal('');
   readonly error = signal('');
   readonly busy = signal(false);
@@ -141,26 +143,25 @@ export class Onboarding {
     return this.preferences().includes(format);
   }
 
+  /**
+   * Choix du CV par le collaborateur.
+   *
+   * Le fichier est **retenu tel quel** : aucune analyse n'est inventée à
+   * partir de son nom. Le document part au serveur, qui en extrait le texte
+   * et relève les termes qu'il contient réellement.
+   */
   onFile(event: Event): void {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) {
       return;
     }
-    const technologies = file.name.toLowerCase().includes('docker')
-      ? ['Docker', 'CI/CD', 'Git']
-      : ['Docker', 'Git', 'Angular'];
-    this.cv.set({
-      fileName: file.name,
-      uploadedAt: new Date().toISOString(),
-      experiences: ['Expérience extraite automatiquement — à confirmer'],
-      skills: technologies,
-      tools: technologies,
-      certifications: [],
-      projects: [],
-    });
+    this.cvFile.set(file);
+    this.cv.set(undefined);
+    this.error.set('');
     this.message.set(
-      `CV « ${file.name} » analysé : ${technologies.length} compétences détectées. Vérifiez et corrigez avant envoi.`,
+      `CV « ${file.name} » prêt (${Math.round(file.size / 1024)} Ko). ` +
+        'Il sera transmis au serveur lors de l’enregistrement du profil.',
     );
   }
 
@@ -241,16 +242,30 @@ export class Onboarding {
 
     this.busy.set(true);
     try {
-      await this.data.saveProfile(profile);
-      await this.data.setConsent({
-        collect: this.consentCollect(),
-        shareWithSupervisor: this.consentShare(),
-      });
       if (this.data.serverMode) {
+        // Le CV part avant le profil : son analyse peut alimenter la boucle
+        // d'analyse des compétences.
+        const fichier = this.cvFile();
+        if (fichier) {
+          const analyse = await this.data.uploadCv(fichier);
+          this.cv.set(analyse);
+          this.cvFile.set(undefined);
+        }
+        await this.data.saveProfile(profile);
+        await this.data.setConsent({
+          collect: this.consentCollect(),
+          shareWithSupervisor: this.consentShare(),
+        });
         // Le serveur applique le profil et les consentements : le fil de
         // collecte réel alimente ensuite le diagnostic.
+        const competencies = this.cv()?.skills.length ?? 0;
         this.message.set(
-          'Profil enregistré. Le serveur applique vos consentements et continue la collecte : vos écarts se précisent au fil des observations.',
+          competencies > 0
+            ? `Profil enregistré. CV analysé par le serveur : ${competencies} compétence(s) ` +
+                'citée(s) dans le document. La collecte continue et vos écarts se précisent ' +
+                'au fil des observations.'
+            : 'Profil enregistré. Le serveur applique vos consentements et continue la ' +
+                'collecte : vos écarts se précisent au fil des observations.',
         );
         return;
       }

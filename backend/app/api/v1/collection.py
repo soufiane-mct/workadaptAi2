@@ -25,7 +25,7 @@ from app.services.collection import (
     CollectionNotAllowed,
     DeviceAlreadyRegistered,
     agreger_observations,
-    faits_de_formation,
+    faits_declaratifs,
     ingest_batch,
     register_device,
 )
@@ -128,11 +128,12 @@ def lister_observations(
     """Fil des observations du collaborateur, regroupées par outil et par jour.
 
     Les faits de formation — preuves d'étape, fin de parcours, résultat
-    d'évaluation — sont réinjectés dans la même collecte et apparaissent donc
-    dans ce fil, avec leur propre source.
+    d'évaluation — et les documents déclaratifs — un CV transmis — sont
+    réinjectés dans la même collecte et apparaissent donc dans ce fil, avec
+    leur propre source.
     """
     observations = agreger_observations(session, employee_id, jours=jours)
-    observations.extend(faits_de_formation(session, employee_id, jours=jours))
+    observations.extend(faits_declaratifs(session, employee_id, jours=jours))
     observations.sort(key=lambda observation: observation.at, reverse=True)
     return [
         CollectionEventOut(

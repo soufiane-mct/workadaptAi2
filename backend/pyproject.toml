@@ -13,6 +13,8 @@ dependencies = [
   "pydantic-settings>=2.6,<3",
   "argon2-cffi>=23.1,<26",
   "pyjwt>=2.9,<3",
+  "pypdf>=5.1,<8",
+  "python-multipart>=0.0.20,<1",
 ]
 
 [project.optional-dependencies]
@@ -39,7 +41,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.ruff.lint.flake8-bugbear]
 # `Depends(...)` dans les valeurs par défaut est l'idiome de FastAPI.
-extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.File"]
 
 [tool.ruff.lint.per-file-ignores]
 "migrations/versions/*" = ["E501"]
