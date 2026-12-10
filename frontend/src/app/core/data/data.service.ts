@@ -9,6 +9,8 @@ import {
   CollectionRun,
   CvExtraction,
   DataSource,
+  DrillQuestion,
+  DrillVerdict,
   EVALUATION_METHOD_INFO,
   EVALUATION_METHOD_LABELS,
   EVALUATION_METHODS,
@@ -960,6 +962,84 @@ export class DataService {
       return { ok: false, message: 'Parcours introuvable dans votre espace.' };
     }
     return this.trainingService.completeUnit(requestId, unitId, { minutes });
+  }
+
+  /**
+   * Corrige les réponses d'un deck de drills.
+   *
+   * En mode serveur, la correction est faite par le serveur : le navigateur
+   * n'envoie que les index choisis et reçoit le verdict. En mode
+   * démonstration, la correction est locale et déterministe : elle porte sur
+   * le jeu de données embarqué, pas sur une inference.
+   */
+  submitDrillAnswers(
+    requestId: string,
+    deckId: string,
+    answers: Record<string, number[]>,
+  ): MaybePromise<DrillVerdict> {
+    if (this.server) {
+      return this.server.submitDrillAnswers(requestId, deckId, answers);
+    }
+    return this.localDrillVerdict(requestId, deckId, answers);
+  }
+
+  /**
+   * Correction déterministe locale, réservée au mode démonstration.
+   *
+   * Elle applique exactement les règles du serveur : une question libre
+   * sort du calcul de maîtrise, une question à choix multiples n'est juste
+   * que si les index attendus sont exactement ceux retenus.
+   */
+  private localDrillVerdict(
+    requestId: string,
+    deckId: string,
+    answers: Record<string, number[]>,
+  ): DrillVerdict {
+    const program = this.programFor(requestId) as unknown as
+      | {
+          drillSets?: {
+            id: string;
+            masteryThreshold?: number;
+            drills?: DrillQuestion[];
+          }[];
+        }
+      | undefined;
+    const deck = program?.drillSets?.find((item) => item.id === deckId);
+    if (!deck) {
+      throw new Error('Deck de drills introuvable dans votre espace.');
+    }
+    const results = (deck.drills ?? []).map((question) => {
+      const attendus = [...(question.correctIndexes ?? [])].sort((a, b) => a - b);
+      const retenus = [...(answers[question.id] ?? [])].sort((a, b) => a - b);
+      const gradable = attendus.length > 0;
+      const correct =
+        gradable &&
+        retenus.length === attendus.length &&
+        retenus.every((value) => attendus.includes(value));
+      return {
+        id: question.id,
+        correct,
+        answered: retenus.length > 0,
+        gradable,
+        picked: retenus,
+        correctIndexes: attendus,
+        explanation: question.explanation ?? '',
+      };
+    });
+    const gradables = results.filter((resultat) => resultat.gradable);
+    const justes = gradables.filter((resultat) => resultat.correct).length;
+    const repondues = gradables.filter((resultat) => resultat.answered).length;
+    const score = gradables.length === 0 ? 0 : Math.round((justes / gradables.length) * 100);
+    const threshold = deck.masteryThreshold ?? 80;
+    return {
+      deckId,
+      score,
+      threshold,
+      passed: gradables.length > 0 && repondues === gradables.length && score >= threshold,
+      answered: repondues,
+      total: gradables.length,
+      results,
+    };
   }
 
   /** Transmet la preuve d'une étape à l'agent d'analyse et renvoie son verdict. */

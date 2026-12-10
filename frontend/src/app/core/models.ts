@@ -546,7 +546,7 @@ export interface DrillSet {
   title: string;
   notion: string;
   cards: { front: string; back: string }[];
-  drills: ExamQuestion[];
+  drills: DrillQuestion[];
   masteryThreshold: number;
   spacedReview: string[];
   estimatedMinutes: number;
@@ -555,7 +555,7 @@ export interface DrillSet {
 export interface InteractiveProgram extends ProgramBase {
   format: 'INTERACTIVE';
   drillSets: DrillSet[];
-  finalChallenge: { title: string; rules: string[]; questions: ExamQuestion[] };
+  finalChallenge: { title: string; rules: string[]; questions: DrillQuestion[] };
 }
 
 /** Un lab pratique : consignes, environnement, étapes, critères, validation. */
@@ -935,6 +935,40 @@ export interface ExamSection {
   title: string;
   objective: string;
   questions: ExamQuestion[];
+}
+
+/**
+ * Question de drill.
+ *
+ * Le barème (`correctIndexes`, `explanation`) ne sort du serveur qu'**après**
+ * la soumission des réponses, dans le verdict de correction. Il est donc
+ * absent du programme servi au navigateur, et présent seulement en mode
+ * démonstration, où le jeu de données est local par construction.
+ */
+export type DrillQuestion = Omit<ExamQuestion, 'correctIndexes' | 'explanation'> &
+  Partial<Pick<ExamQuestion, 'correctIndexes' | 'explanation'>>;
+
+/** Verdict de correction d'une question de drill, calculé par le serveur. */
+export interface DrillQuestionVerdict {
+  id: string;
+  correct: boolean;
+  answered: boolean;
+  /** Une question libre n'a pas de barème : elle sort du calcul de maîtrise. */
+  gradable: boolean;
+  picked: number[];
+  correctIndexes: number[];
+  explanation: string;
+}
+
+/** Verdict de correction d'un deck de drills. */
+export interface DrillVerdict {
+  deckId: string;
+  score: number;
+  threshold: number;
+  passed: boolean;
+  answered: number;
+  total: number;
+  results: DrillQuestionVerdict[];
 }
 
 export interface KnowledgeTestDocument {

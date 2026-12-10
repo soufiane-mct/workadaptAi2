@@ -9,6 +9,7 @@ import {
   CvMention,
   DataSource,
   Domain,
+  DrillVerdict,
   EVALUATION_METHOD_LABELS,
   EvaluationDocument,
   EvaluationMethod,
@@ -56,6 +57,7 @@ import {
   ServerCollectionRun,
   ServerConsent,
   ServerDataSource,
+  ServerDrillVerdict,
   ServerEvaluation,
   ServerEvaluationRecord,
   ServerExport,
@@ -540,6 +542,32 @@ export function toProgram(dto: { id: string; request_id: string; content: Record
     ...(dto.content as unknown as TrainingProgram),
     id: dto.id,
     requestId: dto.request_id,
+  };
+}
+
+/**
+ * Verdict de correction d'un deck de drills.
+ *
+ * La conversion porte sur le seul verdict : le programme lui-même ne porte
+ * jamais de barème, le serveur ne l'envoie pas.
+ */
+export function toDrillVerdict(dto: ServerDrillVerdict): DrillVerdict {
+  return {
+    deckId: dto.deck_id,
+    score: dto.score,
+    threshold: dto.threshold,
+    passed: dto.passed,
+    answered: dto.answered,
+    total: dto.total,
+    results: (dto.results ?? []).map((resultat) => ({
+      id: resultat.id,
+      correct: resultat.correct,
+      answered: resultat.answered,
+      gradable: resultat.gradable,
+      picked: resultat.picked ?? [],
+      correctIndexes: resultat.correct_indexes ?? [],
+      explanation: resultat.explanation ?? '',
+    })),
   };
 }
 

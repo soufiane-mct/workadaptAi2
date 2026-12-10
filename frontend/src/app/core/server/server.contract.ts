@@ -303,6 +303,33 @@ export interface ServerStepEvidenceIn {
   outputs?: string[];
 }
 
+/** Verdict de correction d'une question de drill, calculé par le serveur. */
+export interface ServerDrillQuestionVerdict {
+  id: string;
+  correct: boolean;
+  answered: boolean;
+  gradable: boolean;
+  picked: number[];
+  correct_indexes: number[];
+  explanation: string;
+}
+
+/**
+ * Verdict de correction d'un deck de drills.
+ *
+ * Le barème du deck ne sort du serveur qu'ici, c'est-à-dire **après** la
+ * soumission des réponses : c'est le retour de correction, pas une fuite.
+ */
+export interface ServerDrillVerdict {
+  deck_id: string;
+  score: number;
+  threshold: number;
+  passed: boolean;
+  answered: number;
+  total: number;
+  results: ServerDrillQuestionVerdict[];
+}
+
 /* -------------------------------------------------------------------------- */
 /* Évaluation et certification                                                 */
 /* -------------------------------------------------------------------------- */
@@ -677,6 +704,18 @@ export abstract class ServerApi {
 
   /** Preuves déposées sur un parcours, avec le verdict du serveur. */
   abstract stepEvidence(requestId: string): Promise<ServerStepEvidence[]>;
+
+  /**
+   * Corrige les réponses d'un deck de drills.
+   *
+   * Le navigateur n'envoie que les index choisis : la correction, le score et
+   * le seuil sont appliqués par le serveur.
+   */
+  abstract submitDrillAnswers(
+    requestId: string,
+    deckId: string,
+    answers: Record<string, number[]>,
+  ): Promise<ServerDrillVerdict>;
 
   /** Enregistre les notes libres du collaborateur sur une unité. */
   abstract saveUnitNotes(

@@ -64,6 +64,42 @@ class CapstoneIn(BaseModel):
     proof: str = Field(min_length=20, max_length=4000)
 
 
+class DrillAnswersIn(BaseModel):
+    """Réponses du collaborateur à un deck de drills.
+
+    Le barème n'est jamais transmis : le client ne renvoie que les index
+    choisis, le serveur corrige.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    answers: dict[str, list[int]] = Field(default_factory=dict)
+
+
+class DrillQuestionVerdictOut(BaseModel):
+    """Verdict de correction d'une question de drill."""
+
+    id: str
+    correct: bool
+    answered: bool
+    gradable: bool
+    picked: list[int] = Field(default_factory=list)
+    correct_indexes: list[int] = Field(default_factory=list)
+    explanation: str = ""
+
+
+class DrillVerdictOut(BaseModel):
+    """Verdict de correction d'un deck de drills, calculé par le serveur."""
+
+    deck_id: str
+    score: int
+    threshold: int
+    passed: bool
+    answered: int
+    total: int
+    results: list[DrillQuestionVerdictOut] = Field(default_factory=list)
+
+
 class TrainingRequestOut(BaseModel):
     """Demande de formation, telle que le frontend la consomme."""
 

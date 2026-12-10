@@ -12,6 +12,7 @@ import {
   ServerCollectionRun,
   ServerConsent,
   ServerDataSource,
+  ServerDrillVerdict,
   ServerEvaluation,
   ServerEvaluationRecord,
   ServerExport,
@@ -306,6 +307,20 @@ export class HttpServerApi extends ServerApi {
 
   stepEvidence(requestId: string): Promise<ServerStepEvidence[]> {
     return this.get(`/formations/demandes/${requestId}/preuves`);
+  }
+
+  /**
+   * Corrige les réponses d'un deck de drills.
+   *
+   * Le navigateur n'envoie que les index choisis : le barème reste côté
+   * serveur, qui renvoie le verdict et la maîtrise atteinte.
+   */
+  submitDrillAnswers(
+    requestId: string,
+    deckId: string,
+    answers: Record<string, number[]>,
+  ): Promise<ServerDrillVerdict> {
+    return this.post(`/formations/demandes/${requestId}/drills/${deckId}/reponses`, { answers });
   }
 
   saveUnitNotes(

@@ -8,6 +8,7 @@ import {
   CollectionRun,
   CvExtraction,
   DataSource,
+  DrillVerdict,
   EvaluationMethod,
   EvaluationRecord,
   EvaluationReport,
@@ -40,6 +41,7 @@ import {
   toCollectionEvent,
   toCollectionRun,
   toDataSource,
+  toDrillVerdict,
   toEvaluation,
   toGap,
   toHistoryEntry,
@@ -607,6 +609,20 @@ export class ServerDataService {
    */
   async stepEvidence(requestId: string): Promise<ServerStepEvidence[]> {
     return this.api.stepEvidence(requestId);
+  }
+
+  /**
+   * Corrige les réponses d'un deck de drills.
+   *
+   * La correction, la maîtrise atteinte et le seuil sont appliqués par le
+   * serveur : l'interface ne les recalcule jamais.
+   */
+  async submitDrillAnswers(
+    requestId: string,
+    deckId: string,
+    answers: Record<string, number[]>,
+  ): Promise<DrillVerdict> {
+    return toDrillVerdict(await this.api.submitDrillAnswers(requestId, deckId, answers));
   }
 
   /** Enregistre les notes libres du collaborateur sur une unité. */

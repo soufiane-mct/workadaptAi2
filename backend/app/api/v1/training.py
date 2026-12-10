@@ -27,6 +27,9 @@ from app.models import (
 from app.models.enums import Domain, Role
 from app.schemas.training import (
     CapstoneIn,
+    DrillAnswersIn,
+    DrillQuestionVerdictOut,
+    DrillVerdictOut,
     ProgramOut,
     StepEvidenceIn,
     StepEvidenceOut,
@@ -36,12 +39,14 @@ from app.schemas.training import (
     TrainingRequestOut,
     UnitNotesIn,
 )
+from app.services import drill_scoring, training
 from app.services import equipe as equipe_service
-from app.services import training
+from app.services.drill_scoring import DeckIntrouvable
 from app.services.training import (
     ConsentSuspended,
     DuplicateRequest,
     InvalidTransition,
+    MasteryNotReached,
     MissingUnits,
     NotInTeam,
     NotRequestOwner,
@@ -315,7 +320,12 @@ def lire_programme(
     session: Session = Depends(get_db),
     current_user: User = Depends(require_validated_account),
 ) -> ProgramOut:
-    """Curriculum complet du parcours, format compris."""
+    """Curriculum complet du parcours, format compris.
+
+    Le curriculum est servi **sans son barème** : les bonnes réponses et
+    leurs explications restent côté serveur. Le collaborateur reçoit les
+    questions, jamais la correction.
+    """
     request = _lire_demande(session, request_id, current_user)
     program = training.programme(session, request.id)
     return ProgramOut(
@@ -325,9 +335,75 @@ def lire_programme(
         title=program.title,
         pass_score=program.pass_score,
         duration_minutes=program.duration_minutes,
-        content=dict(program.content),
+        content=drill_scoring.sans_bareme(dict(program.content)),
         completion=dict(program.completion),
         version=program.version,
+    )
+
+
+@router.post(
+    "/demandes/{request_id}/drills/{deck_id}/reponses",
+    response_model=DrillVerdictOut,
+)
+def deposer_reponses_drill(
+    request_id: uuid.UUID,
+    deck_id: str,
+    donnees: DrillAnswersIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> DrillVerdictOut:
+    """Corrige les réponses d'un deck de drills : la correction est serveur.
+
+    Le navigateur n'envoie que les index choisis ; le serveur compare au
+    barème conservé en base et renvoie le verdict, question par question.
+    """
+    try:
+        verdict = training.deposer_reponses_drill(
+            session,
+            request_id=request_id,
+            employee_id=employee_id,
+            deck_id=deck_id,
+            reponses=donnees.answers,
+        )
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except DeckIntrouvable as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Deck de drills introuvable dans ce parcours.",
+        ) from error
+    except InvalidTransition as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Le parcours n’est pas en cours : les drills ne peuvent pas être corrigés.",
+        ) from error
+    return DrillVerdictOut(
+        deck_id=verdict.deck_id,
+        score=verdict.score,
+        threshold=verdict.threshold,
+        passed=verdict.passed,
+        answered=verdict.answered,
+        total=verdict.total,
+        results=[
+            DrillQuestionVerdictOut(
+                id=resultat.id,
+                correct=resultat.correct,
+                answered=resultat.answered,
+                gradable=resultat.gradable,
+                picked=list(resultat.picked),
+                correct_indexes=list(resultat.correct_indexes),
+                explanation=resultat.explanation,
+            )
+            for resultat in verdict.results
+        ],
     )
 
 
@@ -520,6 +596,14 @@ def terminer_unite(
             detail=(
                 "La preuve de cette étape n’a pas été validée : "
                 "transmettez des traces vérifiables avant de la terminer."
+            ),
+        ) from error
+    except MasteryNotReached as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Maîtrise insuffisante sur ce deck : {error.score} % pour un seuil "
+                f"de {error.seuil} %. Les drills doivent être corrigés par le serveur."
             ),
         ) from error
     except InvalidTransition as error:

@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
 import {
+  DrillQuestion,
+  DrillQuestionVerdict,
   DrillSet,
-  ExamQuestion,
+  DrillVerdict,
   InteractiveProgram,
   StepEvidence,
 } from '../../core/models';
@@ -118,8 +120,8 @@ import { WorkspaceBase } from './workspace-base';
                       type="button"
                       class="option"
                       [class.option--picked]="picked(question.id).includes(optionIndex)"
-                      [class.option--right]="revealed()[question.id] && question.correctIndexes.includes(optionIndex)"
-                      [class.option--wrong]="revealed()[question.id] && picked(question.id).includes(optionIndex) && !question.correctIndexes.includes(optionIndex)"
+                      [class.option--right]="revealed()[question.id] && correctIndexes(question.id).includes(optionIndex)"
+                      [class.option--wrong]="revealed()[question.id] && picked(question.id).includes(optionIndex) && !correctIndexes(question.id).includes(optionIndex)"
                       [disabled]="!editable() || revealed()[question.id]"
                       (click)="toggleOption(question, optionIndex)"
                     >
@@ -129,7 +131,7 @@ import { WorkspaceBase } from './workspace-base';
                   }
                 </div>
                 @if (revealed()[question.id]) {
-                  <p class="wa-small wa-muted" style="margin: 8px 0 0">{{ question.explanation }}</p>
+                  <p class="wa-small wa-muted" style="margin: 8px 0 0">{{ explanation(question.id) }}</p>
                 } @else {
                   <button
                     class="btn"
@@ -145,9 +147,12 @@ import { WorkspaceBase } from './workspace-base';
             <section class="ws-panel">
               <h2>Validation du deck</h2>
               <p class="ws-panel__sub">
-                Seuil {{ current.masteryThreshold }} %. Répondez à tous les drills pour calculer
-                la maîtrise réelle.
+                Seuil {{ current.masteryThreshold }} %. La correction et la maîtrise sont calculées
+                par le serveur : le navigateur ne les décide pas.
               </p>
+              @if (correctionError()) {
+                <p class="wa-small" style="color: var(--wa-danger)">{{ correctionError() }}</p>
+              }
               <div class="ws-actions">
                 <button
                   class="btn btn--primary"
@@ -376,18 +381,26 @@ export class InteractiveWorkspace extends WorkspaceBase {
   readonly revealed = signal<Record<string, boolean>>({});
   /** Cartes effectivement retournées, par deck. */
   readonly flippedCards = signal<Record<string, number[]>>({});
+  /**
+   * Verdict de correction renvoyé par le serveur, question par question.
+   *
+   * Le navigateur ne calcule plus rien : il affiche ce que le serveur a
+   * corrigé. Avant cette correction serveur, la maîtrise était calculée
+   * dans le navigateur à partir d'une clé de correction réceptionnée avec
+   * le programme — un score qui ne prouvait rien.
+   */
+  readonly verdicts = signal<Record<string, DrillQuestionVerdict>>({});
+  /** Verdict de correction du deck affiché, tel que calculé par le serveur. */
+  readonly deckVerdict = signal<DrillVerdict | undefined>(undefined);
+  /** Erreur de correction affichée à l'écran, le cas échéant. */
+  readonly correctionError = signal('');
 
   readonly answered = computed(
     () => this.deck()?.drills.filter((question) => this.revealed()[question.id]).length ?? 0,
   );
 
-  readonly mastery = computed(() => {
-    const drills = this.deck()?.drills ?? [];
-    if (drills.length === 0) {
-      return 0;
-    }
-    return Math.round((drills.filter((question) => this.isCorrect(question)).length / drills.length) * 100);
-  });
+  /** Maîtrise du deck : c'est le score du serveur, pas un calcul local. */
+  readonly mastery = computed(() => this.deckVerdict()?.score ?? 0);
 
   protected override restoreUnitState(_unitId: string): void {
     this.mode.set('cards');
@@ -395,6 +408,9 @@ export class InteractiveWorkspace extends WorkspaceBase {
     this.flipped.set(false);
     this.pickedMap.set({});
     this.revealed.set({});
+    this.verdicts.set({});
+    this.deckVerdict.set(undefined);
+    this.correctionError.set('');
   }
 
   openDeck(unitId: string): void {
@@ -437,7 +453,7 @@ export class InteractiveWorkspace extends WorkspaceBase {
     return this.pickedMap()[questionId] ?? [];
   }
 
-  toggleOption(question: ExamQuestion, index: number): void {
+  toggleOption(question: DrillQuestion, index: number): void {
     const current = this.picked(question.id);
     const multi = question.type === 'MULTI';
     const next = multi
@@ -448,16 +464,55 @@ export class InteractiveWorkspace extends WorkspaceBase {
     this.pickedMap.update((map) => ({ ...map, [question.id]: next }));
   }
 
-  reveal(questionId: string): void {
-    this.revealed.update((map) => ({ ...map, [questionId]: true }));
+  /**
+   * Demande au serveur de corriger les réponses du deck.
+   *
+   * Le navigateur n'envoie que les index retenus : la bonne réponse et son
+   * explication ne lui parviennent qu'en retour, une fois la soumission faite.
+   */
+  async reveal(questionId: string): Promise<void> {
+    const deck = this.deck();
+    if (!deck) {
+      return;
+    }
+    this.correctionError.set('');
+    try {
+      const verdict = await this.data.submitDrillAnswers(
+        this.request().id,
+        deck.id,
+        this.pickedMap(),
+      );
+      this.deckVerdict.set(verdict);
+      this.verdicts.set(
+        Object.fromEntries(verdict.results.map((resultat) => [resultat.id, resultat])),
+      );
+      this.revealed.update((map) => ({ ...map, [questionId]: true }));
+    } catch (error: unknown) {
+      this.correctionError.set(
+        error instanceof Error
+          ? error.message
+          : 'La correction du drill par le serveur est indisponible.',
+      );
+    }
   }
 
-  isCorrect(question: ExamQuestion): boolean {
-    const picked = this.picked(question.id);
-    return (
-      picked.length === question.correctIndexes.length &&
-      picked.every((value) => question.correctIndexes.includes(value))
-    );
+  /** Verdict de correction d'une question, tel que renvoyé par le serveur. */
+  verdictQuestion(questionId: string): DrillQuestionVerdict | undefined {
+    return this.verdicts()[questionId];
+  }
+
+  /** Index attendus, connus du serveur seulement après la correction. */
+  correctIndexes(questionId: string): number[] {
+    return this.verdictQuestion(questionId)?.correctIndexes ?? [];
+  }
+
+  /** Explication de la bonne réponse, connue du serveur après la correction. */
+  explanation(questionId: string): string {
+    return this.verdictQuestion(questionId)?.explanation ?? '';
+  }
+
+  isCorrect(question: DrillQuestion): boolean {
+    return this.verdictQuestion(question.id)?.correct === true;
   }
 
   masteryFor(unitId: string): number {
@@ -489,12 +544,12 @@ export class InteractiveWorkspace extends WorkspaceBase {
       })),
       criteria: drills.map((question) => ({
         label: question.prompt,
-        done: this.revealed()[question.id] === true,
+        done: this.isCorrect(question),
         detail: `Réponse : ${this.picked(question.id)
           .map((index) => question.options[index] ?? '')
-          .join(' | ')} — corrigé : ${this.isCorrect(question) ? 'oui' : 'non'}`,
+          .join(' | ')} — corrigé par le serveur : ${this.isCorrect(question) ? 'oui' : 'non'}`,
       })),
-      narrative: `Drills vérifiés : ${this.answered()}/${drills.length}. Maîtrise calculée : ${this.mastery()} % (seuil ${deck.masteryThreshold} %). Notions du deck : ${deck.notion}. Notes : ${this.notes().trim() || 'aucune'}.`,
+      narrative: `Drills vérifiés par le serveur : ${this.answered()}/${drills.length}. Maîtrise calculée par le serveur : ${this.mastery()} % (seuil ${deck.masteryThreshold} %). Notions du deck : ${deck.notion}. Notes : ${this.notes().trim() || 'aucune'}.`,
       durationMinutes: this.minutesOn(deckId),
       expectedMinutes: deck.estimatedMinutes,
     };

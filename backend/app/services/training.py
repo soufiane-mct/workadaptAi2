@@ -14,6 +14,7 @@ Le serveur est l'autorité du domaine Formation :
 """
 
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -48,8 +49,9 @@ from app.models.enums import (
     TrainingFormat,
     TrainingRequestStatus,
 )
-from app.services import audit, notifications
+from app.services import audit, drill_scoring, notifications
 from app.services import equipe as equipe_service
+from app.services.drill_scoring import VerdictDeck
 from app.services.knowledge import knowledge_for
 from app.services.training_content import (
     BuildContext,
@@ -59,7 +61,12 @@ from app.services.training_content import (
     program_units,
     unit_notions,
 )
-from app.services.verification import StepEvidenceInput, verify_step
+from app.services.verification import (
+    EvidenceItem,
+    StepEvidenceInput,
+    VerificationResult,
+    verify_step,
+)
 
 # Sujet de formation par compétence : il donne le fil concret du parcours.
 SUBJETS: dict[str, str] = {
@@ -109,6 +116,15 @@ class InvalidTransition(Exception):
 
 class StepNotValidated(Exception):
     """La preuve de l'étape n'a pas été validée par l'agent."""
+
+
+class MasteryNotReached(Exception):
+    """La maîtrise du deck, calculée par le serveur, est sous le seuil."""
+
+    def __init__(self, score: int, seuil: int) -> None:
+        super().__init__(f"Maîtrise insuffisante : {score} % pour un seuil de {seuil} %.")
+        self.score = score
+        self.seuil = seuil
 
 
 class MissingUnits(Exception):
@@ -689,6 +705,136 @@ def demarrer_formation(
     return progress
 
 
+def deposer_reponses_drill(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    employee_id: str,
+    deck_id: str,
+    reponses: Mapping[str, Any],
+) -> VerdictDeck:
+    """Corrige les réponses d'un deck de drills et conserve le verdict.
+
+    La correction est **serveur** : le barème du curriculum reste en base et
+    ne part jamais dans le navigateur. Le verdict conservé fait autorité
+    pour la preuve de l'étape : le collaborateur ne peut pas déclarer une
+    réponse juste que le serveur n'a pas validée.
+    """
+    request = demande_du_collaborateur(session, request_id, employee_id)
+    if request.status != TrainingRequestStatus.IN_PROGRESS:
+        raise InvalidTransition()
+
+    program = programme(session, request.id)
+    verdict = drill_scoring.score_deck(dict(program.content), deck_id, reponses)
+
+    progress = progression(session, request.id)
+    notes = dict(progress.notes or {})
+    resultats = dict(notes.get("drillResults") or {})
+    resultats[verdict.deck_id] = verdict.as_dict()
+    notes["drillResults"] = resultats
+    progress.notes = notes
+
+    audit.journaliser(
+        session,
+        actor="Serveur de correction",
+        action="Correction d’un deck de drills",
+        target=str(request.id),
+        detail=(
+            f"Deck {verdict.deck_id} — {verdict.score} % pour un seuil de "
+            f"{verdict.threshold} % ({verdict.answered}/{verdict.total} drills corrigés)."
+        ),
+        employee_id=employee_id,
+    )
+
+    session.commit()
+    session.refresh(progress)
+    return verdict
+
+
+def _preuve_de_drill(
+    session: Session,
+    request_id: uuid.UUID,
+    deck: dict[str, Any],
+    evidence: StepEvidenceInput,
+) -> StepEvidenceInput:
+    """Remplace les critères d'un deck par le verdict de correction serveur.
+
+    Les critères transmis par le collaborateur sont écartés : seul compte
+    ce que le serveur a effectivement corrigé. Une réponse fausse n'est pas
+    couverte, donc elle ne crédite aucun point de critère.
+    """
+    progress = progression(session, request_id)
+    verdict = drill_scoring.resultat_conserve(progress.notes, str(deck.get("id")))
+    if verdict is None:
+        raise InvalidTransition()
+
+    resultats = {
+        str(item.get("id")): item for item in verdict.get("results") or [] if isinstance(item, dict)
+    }
+    questions = {
+        str(item.get("id")): item
+        for item in deck.get("drills") or []
+        if isinstance(item, dict)
+    }
+
+    criteres: list[EvidenceItem] = []
+    for identifiant, resultat in resultats.items():
+        if not resultat.get("gradable"):
+            continue
+        question = questions.get(identifiant, {})
+        correct = bool(resultat.get("correct"))
+        explanation = str(resultat.get("explanation") or "")
+        criteres.append(
+            EvidenceItem(
+                label=str(question.get("prompt") or identifiant),
+                done=correct,
+                detail=(
+                    f"Réponse validée par le serveur de correction. {explanation}".strip()
+                    if correct
+                    else ""
+                ),
+            )
+        )
+    if not criteres:
+        raise InvalidTransition()
+
+    return StepEvidenceInput(
+        narrative=evidence.narrative,
+        expected_minutes=evidence.expected_minutes,
+        duration_minutes=evidence.duration_minutes,
+        steps=evidence.steps,
+        criteria=criteres,
+        decisions=evidence.decisions,
+        commands=evidence.commands,
+        outputs=evidence.outputs,
+        kind=evidence.kind,
+    )
+
+
+def _verdict_sous_seuil(
+    verification: VerificationResult,
+    score: int,
+    seuil: int,
+) -> VerificationResult:
+    """Verdict d'une étape dont la maîtrise server-side est sous le seuil."""
+    return VerificationResult(
+        verdict="INCOMPLET",
+        score=verification.score,
+        confidence=verification.confidence,
+        checked=verification.checked,
+        gaps=[
+            *verification.gaps,
+            f"Maîtrise du deck insuffisante : {score} % pour un seuil de {seuil} %.",
+        ],
+        feedback=(
+            f"Maîtrise insuffisante : {score} % pour un seuil de {seuil} %. "
+            "Reprenez les drills manqués avant de déposer une nouvelle preuve."
+        ),
+        reviewed=verification.reviewed,
+        agent=verification.agent,
+    )
+
+
 def deposer_preuve(
     session: Session,
     *,
@@ -709,11 +855,27 @@ def deposer_preuve(
 
     # Le temps attendu est celui du curriculum : le client ne peut pas l'inflater.
     evidence.expected_minutes = int(unite["minutes"])
+
+    # Un deck de drills se prouve par la correction **serveur** : les
+    # critères transmis par le collaborateur sont remplacés par le verdict
+    # conservé. Sans correction serveur, aucune preuve n'est recevable.
+    deck = drill_scoring.deck(dict(program.content), unit_id)
+    if deck is not None:
+        evidence = _preuve_de_drill(session, request.id, deck, evidence)
+
     verification = verify_step(
         unit_title=unite["title"],
         notions=unit_notions(program.content, unit_id),
         evidence=evidence,
     )
+
+    if deck is not None:
+        progress = progression(session, request.id)
+        verdict = drill_scoring.resultat_conserve(progress.notes, unit_id) or {}
+        score = int(verdict.get("score") or 0)
+        seuil = int(verdict.get("threshold") or drill_scoring.SEUIL_DEFAUT)
+        if score < seuil:
+            verification = _verdict_sous_seuil(verification, score, seuil)
 
     trace = StepEvidence(
         request_id=request.id,
@@ -818,6 +980,16 @@ def terminer_unite(
         raise InvalidTransition()
     if items[index].get("status") == "DONE":
         return progress
+
+    # Un deck de drills n'est terminé que si le serveur a corrigé les
+    # réponses **et** que la maîtrise atteinte dépasse le seuil du deck.
+    deck = drill_scoring.deck(dict(program.content), unit_id)
+    if deck is not None:
+        verdict = drill_scoring.resultat_conserve(progress.notes, unit_id) or {}
+        score = int(verdict.get("score") or 0)
+        seuil = int(verdict.get("threshold") or drill_scoring.SEUIL_DEFAUT)
+        if not bool(verdict.get("passed")):
+            raise MasteryNotReached(score, seuil)
 
     preuves = preuves_de_unite(session, request.id, unit_id)
     if not preuves or not preuves[0].verified:
