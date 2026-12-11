@@ -381,7 +381,14 @@ def test_l_api_expose_un_niveau_non_evalue_pour_une_exposition(session) -> None:
 
 
 def test_l_api_expose_les_niveaux_verifies_tels_ils_sont(session) -> None:
-    """Un niveau observé reste un niveau : il n'est jamais masqué."""
+    """Un niveau observé reste affiché, mais il n'est pas compté comme évalué.
+
+    Correction du constat C6 : le niveau du seed est `OBSERVED`, pas
+    `ASSESSED`. Il reste affiché tel qu'il est — jamais masqué — mais
+    `evaluated` doit dire faux : une observation n'a jamais vérifié une
+    maîtrise, et l'interface ne doit pas présenter un niveau observé comme
+    un niveau validé par une épreuve.
+    """
     seed(session, MOT_DE_PASSE)
 
     from app.services.skills import competences_du_collaborateur
@@ -389,7 +396,8 @@ def test_l_api_expose_les_niveaux_verifies_tels_ils_sont(session) -> None:
     services = competences_du_collaborateur(session, EMPLOYEE_ID)
     docker = next(skill for skill in services if skill.code == "docker")
     assert docker.level == 45
-    assert docker.evaluated is True
+    assert docker.source == SkillSource.OBSERVED
+    assert docker.evaluated is False
 
 
 def test_une_exposition_ne_permet_pas_de_demander_une_formation(session) -> None:

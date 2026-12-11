@@ -156,6 +156,7 @@ describe('Conversion des charges utiles serveur', () => {
       basis: 'VERIFIED',
       evaluated: true,
       priority: 'HIGH',
+      priority_updated_at: '2026-11-03T10:00:00Z',
       confidence: 0.8,
       inference: 'Écart déduit d’une observation.',
       sources: ['OBSERVED'],
@@ -168,6 +169,9 @@ describe('Conversion des charges utiles serveur', () => {
 
     expect(converti.gap).toBe(23);
     expect(converti.priority).toBe('HIGH');
+    // La date du recalcul de priorité vient du serveur : elle n'est pas
+    // recalculée dans le navigateur.
+    expect(converti.priorityUpdatedAt).toBe('2026-11-03T10:00:00Z');
     // Un format inconnu ne doit jamais atteindre l'écran.
     expect(converti.recommendedFormats).toEqual(['PRACTICAL']);
   });
@@ -200,6 +204,7 @@ describe('Conversion des charges utiles serveur', () => {
       basis: 'EXPOSITION',
       evaluated: false,
       priority: 'LOW',
+      priority_updated_at: '2026-11-03T10:00:00Z',
       confidence: 0,
       inference: 'Activité observée : le niveau n’est pas évalué.',
       sources: ['COLLECTOR'],
@@ -215,6 +220,36 @@ describe('Conversion des charges utiles serveur', () => {
     expect(ecart.gap).toBe(0);
   });
 
+  it('ne déduit jamais « évalué » de la base de l’écart', () => {
+    // Un écart créé par une déclaration est `VERIFIED` — ce n'est pas une
+    // simple exposition — mais son niveau n'a jamais été vérifié par une
+    // épreuve. Le serveur tranche, le navigateur ne redérive rien.
+    const gap: ServerGap = {
+      id: 'gap-4',
+      skill_code: 'DOCKER',
+      skill_label: 'Docker',
+      current_level: 30,
+      target_level: 80,
+      gap: 50,
+      basis: 'VERIFIED',
+      evaluated: false,
+      priority: 'HIGH',
+      priority_updated_at: '2026-11-03T10:00:00Z',
+      confidence: 0.5,
+      inference: 'Analyse déterministe (aucune inférence automatique) : compétence déclarée.',
+      sources: ['DECLARED'],
+      recommended_formats: [],
+      observed_facts: [],
+      status: 'NOUVEAU',
+      detected_at: '2026-11-03T10:00:00Z',
+    };
+
+    const ecart = toGap(gap, 'emp-1');
+
+    expect(ecart.basis).toBe('VERIFIED');
+    expect(ecart.evaluated).toBe(false);
+  });
+
   it('expose les faits observés venus du serveur, sans les recalculer', () => {
     const gap: ServerGap = {
       id: 'gap-3',
@@ -226,6 +261,7 @@ describe('Conversion des charges utiles serveur', () => {
       basis: 'EXPOSITION',
       evaluated: false,
       priority: 'LOW',
+      priority_updated_at: '2026-11-03T23:05:02Z',
       confidence: 0,
       inference: '1 activité(s) observée(s) sur Angular : le niveau reste « non évalué ».',
       sources: ['COLLECTOR'],

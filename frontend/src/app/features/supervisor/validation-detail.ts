@@ -22,8 +22,10 @@ import { capstoneOf, programUnits } from '../../core/data/training/helpers';
             </a>
             <h1 style="margin-top: 6px">{{ program()?.title ?? req.subject }}</h1>
             <p>
-              {{ req.employeeName }} · {{ formatLabels[req.format] }} ·
-              {{ req.skillLabel }} · niveau {{ req.levelFrom }} → {{ req.levelTo }}/100
+              {{ req.employeeName }}
+              <span class="wa-ident" [title]="'Identifiant technique du collaborateur'">{{ req.employeeId }}</span>
+              · {{ formatLabels[req.format] }} · {{ req.skillLabel }} · niveau
+              {{ req.levelFrom }} → {{ req.levelTo }}/100
             </p>
           </div>
           <div class="page-head__actions">
@@ -339,6 +341,15 @@ import { capstoneOf, programUnits } from '../../core/data/training/helpers';
         font-size: 12.5px;
         line-height: 1.65;
         color: var(--wa-ink-soft);
+      }
+      .wa-ident {
+        font-family: var(--wa-mono, monospace);
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 6px;
+        background: var(--wa-surface-3);
+        color: var(--wa-ink-faint);
+        white-space: nowrap;
       }
       .units {
         display: flex;

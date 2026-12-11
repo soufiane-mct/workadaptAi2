@@ -136,6 +136,9 @@ class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     priority: Mapped[GapPriority] = mapped_column(
         enum_type(GapPriority, "gap_priority"), nullable=False
     )
+    priority_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
     inference: Mapped[str] = mapped_column(Text, nullable=False)
     sources: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)

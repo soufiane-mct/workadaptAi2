@@ -5,6 +5,7 @@ import {
   CollectionEvent,
   CollectionRun,
   CollectionSource,
+  CvCatalogueTool,
   CvExtraction,
   CvMention,
   DataSource,
@@ -244,6 +245,19 @@ export function toCvExtraction(dto: Record<string, unknown>): CvExtraction {
     Array.isArray(dto[champ])
       ? dto[champ].filter((item): item is string => typeof item === 'string')
       : [];
+  const catalogue: CvCatalogueTool[] = (
+    Array.isArray(dto['catalogue']) ? dto['catalogue'] : []
+  )
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((item) => ({
+      terme: typeof item['terme'] === 'string' ? item['terme'] : '',
+      libelle: typeof item['libelle'] === 'string' ? item['libelle'] : '',
+      famille: typeof item['famille'] === 'string' ? item['famille'] : '',
+      lignes: Array.isArray(item['lignes'])
+        ? item['lignes'].filter((ligne): ligne is number => typeof ligne === 'number')
+        : [],
+    }))
+    .filter((item) => item.terme.length > 0);
   return {
     fileName: typeof dto['fileName'] === 'string' ? dto['fileName'] : 'cv',
     uploadedAt: typeof dto['uploadedAt'] === 'string' ? dto['uploadedAt'] : '',
@@ -259,6 +273,7 @@ export function toCvExtraction(dto: Record<string, unknown>): CvExtraction {
     nature: typeof dto['nature'] === 'string' ? dto['nature'] : undefined,
     size: typeof dto['size'] === 'number' ? dto['size'] : undefined,
     mentions,
+    catalogue,
     text: typeof dto['text'] === 'string' ? dto['text'] : undefined,
     texteTronque: dto['texteTronque'] === true,
   };
@@ -371,6 +386,9 @@ export function toSkill(dto: ServerSkill, employeeId: string): SkillEstimate {
     confidence: dto.confidence,
     trend: dto.trend,
     source: oneOf(dto.source, SKILL_SOURCES, 'OBSERVED'),
+    // Le serveur est l'autorité : c'est lui qui décide si un niveau est
+    // vérifié. Une déclaration n'est jamais comptée comme évaluée.
+    evaluated: dto.evaluated,
     evidence: [],
     lastAssessed: dto.last_assessed_at ?? undefined,
     updatedAt: dto.last_assessed_at ?? new Date().toISOString(),
@@ -388,7 +406,10 @@ export function toGap(dto: ServerGap, employeeId: string): SkillGap {
     targetLevel: dto.target_level,
     gap: dto.gap,
     basis,
-    evaluated: basis === 'VERIFIED',
+    // Le serveur tranche : « évalué » signifie « niveau issu d'une épreuve ».
+    // La base de l'écart ne le dit pas — un écart créé par une déclaration
+    // est `VERIFIED` sans être évalué.
+    evaluated: dto.evaluated,
     priority: oneOf(dto.priority, PRIORITIES, 'LOW'),
     confidence: dto.confidence,
     // Les faits observés viennent du serveur : l'interface ne les invente pas,
@@ -411,6 +432,7 @@ export function toGap(dto: ServerGap, employeeId: string): SkillGap {
     ),
     status: oneOf(dto.status, GAP_STATUSES, 'NOUVEAU'),
     detectedAt: dto.detected_at,
+    priorityUpdatedAt: dto.priority_updated_at,
   };
 }
 

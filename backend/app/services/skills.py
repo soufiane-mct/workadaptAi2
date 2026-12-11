@@ -13,12 +13,35 @@ from app.schemas.skills import GapOut, ObservedFactOut, SkillOut, TeamSkillOut
 from app.services import analysis
 
 
+def _cle_de_tri(skill: Skill, estimation: SkillEstimate) -> tuple[int, int, str]:
+    """Clé de tri des compétences, par source puis par déficit.
+
+    L'ordre est **dérivé** et déterministe :
+
+    1. les compétences **évaluées** d'abord — ce qui repose sur une épreuve
+       est plus solide que ce qui repose sur une parole ;
+    2. à l'intérieur d'un groupe, le plus grand déficit d'abord : c'est
+       l'ordre d'action ;
+    3. puis l'ordre alphabétique, pour que deux appels au serveur rendent
+       toujours la même liste.
+
+    Une compétence déclarée n'est **jamais filtrée** : elle reste visible,
+    avec sa source. La masquer serait exactement le reproche fait à
+    l'exposition — cacher une donnée au lieu de la qualifier.
+    """
+    deficit = max(0, estimation.target - estimation.level)
+    return (0 if analysis.est_evalue(estimation) else 1, -deficit, skill.label)
+
+
 def competences_du_collaborateur(session: Session, employee_id: str) -> list[SkillOut]:
     """Compétences suivies et niveau estimé du collaborateur.
 
     Une compétence qui n'a pas été évaluée n'a pas de niveau : l'API renvoie
     alors `level = None` et `evaluated = False`, pour que l'interface affiche
     « Niveau non évalué » plutôt que le 0 technique.
+
+    Un niveau observé ou déclaré reste affiché : il porte simplement sa
+    source, et `evaluated` dit qu'il n'a pas été vérifié par une épreuve.
     """
     lignes = session.execute(
         select(Skill, SkillEstimate)
@@ -40,7 +63,9 @@ def competences_du_collaborateur(session: Session, employee_id: str) -> list[Ski
             evaluated=analysis.est_evalue(estimation),
             last_assessed_at=estimation.last_assessed_at,
         )
-        for skill, estimation in lignes
+        for skill, estimation in sorted(
+            lignes, key=lambda ligne: _cle_de_tri(ligne[0], ligne[1])
+        )
     ]
 
 
@@ -55,6 +80,11 @@ def competences_de_l_equipe(session: Session, employee_ids: list[str] | None) ->
 
     Le contrat est celui du collaborateur : une compétence déclarée mais non
     évaluée est renvoyée avec `level = None` et `evaluated = False`.
+
+    Le tri est le même que pour le collaborateur : à l'intérieur du bloc d'un
+    collaborateur, les compétences évaluées d'abord, puis par déficit
+    décroissant, puis par ordre alphabétique. Les collaborateurs restent
+    groupés : une décision d'encadrement se prend personne par personne.
     """
     requete = (
         select(SkillEstimate.employee_id, Skill, SkillEstimate)
@@ -95,6 +125,11 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
     évaluation, le niveau repose sur l'épreuve (0,95) et non plus sur la
     seule déclaration (0,50). Afficher l'ancienne valeur ferait passer une
     maîtrise certifiée pour une simple déclaration.
+
+    `evaluated` suit la même règle que les compétences : seul un niveau
+    issu d'une épreuve (`ASSESSED` / `CERTIFIED`) est évalué. Un écart
+    créé par une déclaration est `VERIFIED` — ce n'est pas une exposition —
+    mais son niveau n'a jamais été vérifié, et l'interface doit le dire.
     """
     lignes = session.execute(
         select(SkillGap, Skill)
@@ -133,7 +168,11 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
                 target_level=ecart.target_level,
                 gap=ecart.gap,
                 basis=ecart.basis,
+                # Le niveau courant de l'écart n'est évalué que s'il repose
+                # sur une épreuve : la base de l'écart ne suffit pas.
+                evaluated=estimation is not None and analysis.est_evalue(estimation),
                 priority=ecart.priority,
+                priority_updated_at=ecart.priority_updated_at,
                 confidence=confiance,
                 inference=ecart.inference,
                 sources=list(ecart.sources or []),

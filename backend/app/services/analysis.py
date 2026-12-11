@@ -4,7 +4,7 @@ Ce module relie les faits collectés au référentiel des compétences. Il
 respecte une règle simple et non négociable : **une activité observée ne
 prouve rien**.
 
-Quatre origines sont distinguées, et jamais confondues :
+Cinq origines sont distinguées, et jamais confondues :
 
 - `EXPOSITION` : un outil a été observé sur le poste. C'est un placeholder
   technique : le niveau reste à 0, la confiance à 0, la date d'évaluation est
@@ -13,9 +13,16 @@ Quatre origines sont distinguées, et jamais confondues :
 - `DECLARED` : le collaborateur a lui-même déclaré cette compétence dans son
   profil. Le niveau retenu est prudent et daté, mais ce n'est toujours pas
   une évaluation ;
+- `OBSERVED` : une formation a été suivie, ou l'activité a été consolidée.
+  Le niveau progresse, mais **une formation ne vérifie pas une maîtrise** :
+  seule l'épreuve le fait ;
 - `ASSESSED` : une évaluation a été passée. C'est le seul mécanisme qui
   vérifie une maîtrise ;
 - `CERTIFIED` : une évaluation a été réussie et un certificat a été délivré.
+
+Une compétence n'est donc **évaluée** que si sa source est `ASSESSED` ou
+`CERTIFIED` (`est_evalue`). Une déclaration ou une observation affichent un
+niveau, jamais un niveau vérifié.
 
 Deux règles de protection s'appliquent sans exception :
 
@@ -32,6 +39,7 @@ l'historique décrit une évolution vérifiée, pas la présence d'un outil.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -53,7 +61,7 @@ from app.models.enums import (
     GapPriority,
     SkillSource,
 )
-from app.services import knowledge, notifications
+from app.services import catalogue, knowledge, notifications
 
 # Placeholder technique d'une compétence exposée : il ne dit rien de la
 # maîtrise et n'est jamais présenté comme un niveau.
@@ -72,37 +80,17 @@ CONFIANCE_DECLARATION = 0.5
 CONFIANCE_EXPOSITION = 0.0
 
 # Correspondance entre un outil observé ou déclaré et une compétence suivie.
-# Seules les correspondances explicites sont retenues : toute correspondance
-# implicite resterait une supposition.
-OUTILS_VERSES: dict[str, str] = {
-    "docker desktop": "docker",
-    "docker": "docker",
-    "podman": "docker",
-    "git bash": "git",
-    "github": "git",
-    "gitlab": "git",
-    "bitbucket": "git",
-    "git": "git",
-    "github actions": "cicd",
-    "gitlab ci": "cicd",
-    "jenkins": "cicd",
-    "circleci": "cicd",
-    "angular": "angular",
-    "angularjs": "angular",
-    "jest": "tests",
-    "junit": "tests",
-    "pytest": "tests",
-    "cypress": "tests",
-    "playwright": "tests",
-    "selenium": "tests",
-    "tests": "tests",
-    "test": "tests",
-    "kubernetes": "kubernetes",
-    "k8s": "kubernetes",
-    "minikube": "kubernetes",
-    "helm": "kubernetes",
-    "openshift": "kubernetes",
-}
+#
+# La table vit dans `app/data/outils.json` : elle est **versionnée** et
+# modifiable sans toucher au code. Seules les correspondances explicites y
+# sont déclarées : toute correspondance implicite resterait une supposition,
+# et une supposition ne peut pas créer un niveau.
+#
+# Les outils connus du produit mais sans compétence suivie correspondante
+# (« VS Code », « PostgreSQL »…) sont tracés comme **propositions de
+# catalogue** : ils ne sont jamais rattachés à une compétence, et ils ne
+# sont plus ignorés en silence.
+OUTILS_VERSES: Mapping[str, str] = catalogue.correspondances()
 
 # Formats de formation recommandés par compétence.
 #
@@ -139,11 +127,62 @@ INFERENCE_EXPOSITION = (
     "une évaluation reste nécessaire."
 )
 
-# Inférence affichée pour un écart issu d'une déclaration.
+# Repli déterministe de l'inférence d'un écart vérifié.
+#
+# Aucun agent n'est encore branché sur ce crochet : le texte rendu est donc
+# **explicitement étiqueté** comme une analyse déterministe. Il ne prétend
+# jamais être le résultat d'une lecture automatique du document, et il ne
+# sera remplacé que par une infération réellement produite et sourcée.
 INFERENCE_DECLARATION = (
-    "Compétence déclarée dans le profil, sans manipulation observée : "
+    "Analyse déterministe (aucune inférence automatique) : "
+    "compétence déclarée dans le profil, sans manipulation observée — "
     "le niveau retenu est prudent et ne vaut pas évaluation."
 )
+
+#: Producteur d'inférence d'écart. `None` tant qu'aucun agent d'analyse
+#: n'est branché : le repli déterministe étiqueté est alors rendu.
+_PRODUCTEUR_INFERENCE: Callable[[SkillGap], str] | None = None
+
+
+def enregistrer_producteur_inference(producteur: Callable[[SkillGap], str] | None) -> None:
+    """Branche (ou retire) le producteur d'inférence d'écart.
+
+    C'est le **crochet** prévu pour l'agent d'analyse : tant qu'il n'est
+    pas branché, la fiche d'écart rend le repli déterministe. Un agent qui
+    échoue ne fait pas disappear l'inférence : le repli prend le relais.
+    """
+    global _PRODUCTEUR_INFERENCE
+    _PRODUCTEUR_INFERENCE = producteur
+
+
+def repli_inference(gap: SkillGap) -> str:
+    """Texte de repli de l'inférence d'un écart, selon sa base."""
+    if gap.basis == GapBasis.EXPOSITION:
+        return INFERENCE_EXPOSITION
+    return INFERENCE_DECLARATION
+
+
+def inference_ecart(gap: SkillGap) -> str:
+    """Texte d'inférence affiché sur la fiche d'écart.
+
+    L'agent d'analyse, quand il est branché, produit ce texte. En son
+    absence — ou en cas d'échec — c'est le repli déterministe étiqueté qui
+    est rendu : l'interface ne montre jamais une inférence absente.
+    """
+    if _PRODUCTEUR_INFERENCE is not None:
+        try:
+            produit = _PRODUCTEUR_INFERENCE(gap)
+        except Exception:  # pragma: no cover - garde-fou du repli
+            produit = ""
+        if isinstance(produit, str) and produit.strip():
+            return produit.strip()
+    return repli_inference(gap)
+
+
+def appliquer_inference(gap: SkillGap) -> str:
+    """Calcule l'inférence d'un écart et l'applique à la fiche."""
+    gap.inference = inference_ecart(gap)
+    return gap.inference
 
 
 def formats_recommandes(code: str) -> list[str]:
@@ -177,18 +216,29 @@ def fenetre_analyse_jours() -> int:
 def est_evalue(estimation: SkillEstimate) -> bool:
     """Vrai si le niveau affiché repose sur une vérification.
 
-    L'état « non évalué » est défini strictement : aucune date d'évaluation
-    **et** une source qui n'est ni `ASSESSED` ni `CERTIFIED`. Dans cet état,
-    l'interface affiche « Niveau non évalué », jamais le 0 technique.
+    **Seules deux origines vérifient une maîtrise** : `ASSESSED` (une
+    épreuve a été passée) et `CERTIFIED` (une épreuve a été réussie). Tout
+    le reste — `DECLARED`, `OBSERVED`, `EXPOSITION` — est daté et sourcé,
+    mais ce n'est pas une évaluation.
+
+    La correction est nécessaire : une déclaration pose `last_assessed_at`,
+    et l'ancien test « une date d'évaluation suffit » classait donc toute
+    déclaration comme évaluée. Une compétence déclarée n'a jamais été
+    vérifiée : elle ne doit pas être comptée, affichée ni aggregée comme
+    telle.
     """
-    if estimation.source in (SkillSource.ASSESSED, SkillSource.CERTIFIED):
-        return True
-    return estimation.last_assessed_at is not None
+    return estimation.source in (SkillSource.ASSESSED, SkillSource.CERTIFIED)
 
 
 def niveau_affiche(estimation: SkillEstimate) -> int | None:
-    """Niveau affichable, ou `None` quand la compétence n'est pas évaluée."""
-    if not est_evalue(estimation):
+    """Niveau affichable, ou `None` quand la compétence n'a aucun niveau.
+
+    Seule l'**exposition** est dépourvue de niveau : son `0` est un
+    placeholder technique, jamais une mesure. Un niveau observé ou déclaré
+    reste affiché, mais il porte sa source — il n'est jamais présenté comme
+    un niveau vérifié (c'est le rôle de `evaluated`).
+    """
+    if estimation.source == SkillSource.EXPOSITION:
         return None
     return estimation.level
 
@@ -226,13 +276,14 @@ def libelle_de(code: str) -> str:
 
 
 def code_declaration(outil: str) -> str | None:
-    """Compétence suivie correspondant à un outil déclaré par le collaborateur."""
-    nom = (outil or "").strip().lower()
-    if not nom:
-        return None
-    if nom in OUTILS_VERSES:
-        return OUTILS_VERSES[nom]
-    return None
+    """Compétence suivie correspondant à un outil déclaré par le collaborateur.
+
+    La correspondance vient du catalogue versionné : elle est explicite, ou
+    elle n'existe pas. Un outil connu sans compétence suivie (VS Code,
+    PostgreSQL…) ne produit **aucun** rattachement : il est tracé comme
+    proposition de catalogue.
+    """
+    return catalogue.code_pour(outil)
 
 
 def skill_suivie(session: Session, code: str) -> Skill | None:
@@ -291,13 +342,46 @@ def _ecart_exposition(session: Session, employee_id: str, skill_id: uuid.UUID) -
     )
 
 
-def _priorite(ecart: int) -> GapPriority:
-    """Priorité déduite de l'ampleur du déficit."""
-    if ecart >= 30:
+def priorite_de(deficit: int) -> GapPriority:
+    """Priorité déduite de l'ampleur du déficit.
+
+    La priorité est une **valeur dérivée** : elle se calcule, elle ne se
+    saisit pas. C'est cette règle qui permet de la recalculer à chaque
+    progression du niveau.
+    """
+    if deficit >= 30:
         return GapPriority.HIGH
-    if ecart >= 15:
+    if deficit >= 15:
         return GapPriority.MEDIUM
     return GapPriority.LOW
+
+
+def recalculer_priorite(
+    gap: SkillGap,
+    *,
+    instant: datetime | None = None,
+) -> GapPriority:
+    """Recalcule la priorité d'un écart d'après son déficit courant.
+
+    Avant ce lot, `gap.priority` était écrite **une seule fois**, à la
+    création de l'écart : après une évaluation réussie ou une formation
+    terminée, le déficit réel avait changé mais la priorité affichée
+    restait celle du départ. Le collaborateur voyait alors « priorité
+    haute » sur un écart réduit à quelques points.
+
+    Le déficit est celui que PostgreSQL calcule (`gap.gap`), et la date du
+    recalcul est conservée : la lecture d'un écart dit **quand** sa priorité
+    a été revue, pas seulement ce qu'elle vaut.
+    """
+    if gap.basis == GapBasis.EXPOSITION:
+        # Une exposition n'a pas de déficit : sa priorité reste basse, quel
+        # que soit le niveau technique qu'elle porte.
+        deficit = 0
+    else:
+        deficit = max(0, gap.target_level - gap.current_level)
+    gap.priority = priorite_de(deficit)
+    gap.priority_updated_at = instant or datetime.now(UTC)
+    return gap.priority
 
 
 def _inference_exposition(session: Session, gap: SkillGap, label: str) -> str:
@@ -391,6 +475,7 @@ def exposer(
                 target_level=cible_de(code),
                 basis=GapBasis.EXPOSITION,
                 priority=GapPriority.LOW,
+                priority_updated_at=instant,
                 confidence=CONFIANCE_EXPOSITION,
                 inference=INFERENCE_EXPOSITION,
                 sources=[source.value],
@@ -507,7 +592,8 @@ def declarer(
             current_level=estimation.level,
             target_level=estimation.target,
             basis=GapBasis.VERIFIED,
-            priority=_priorite(max(0, estimation.target - estimation.level)),
+            priority=priorite_de(max(0, estimation.target - estimation.level)),
+            priority_updated_at=instant,
             confidence=CONFIANCE_DECLARATION,
             inference=INFERENCE_DECLARATION,
             sources=[source],
@@ -517,6 +603,10 @@ def declarer(
         )
         session.add(ecart)
         session.flush()
+        # L'inférence affichée passe par le crochet : le repli déterministe
+        # est étiqueté comme tel, et l'agent d'analyse le remplacera quand
+        # il sera branché.
+        appliquer_inference(ecart)
         resultat.nouveaux_ecarts += 1
 
         notifications.notifier(

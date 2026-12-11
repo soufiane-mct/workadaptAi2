@@ -49,7 +49,7 @@ from app.models.enums import (
     TrainingFormat,
     TrainingRequestStatus,
 )
-from app.services import audit, drill_scoring, notifications
+from app.services import analysis, audit, drill_scoring, notifications
 from app.services import equipe as equipe_service
 from app.services.drill_scoring import VerdictDeck
 from app.services.knowledge import knowledge_for
@@ -1211,6 +1211,9 @@ def cloturer_formation(
         gap.current_level = niveau
         gap.status = GapLifecycle.PARTIELLEMENT_RESOLU
         gap.resolved_at = None
+        # La priorité suit le déficit courant : elle est recalculée et datée
+        # à chaque progression, au lieu de rester celle de la création.
+        analysis.recalculer_priorite(gap)
         session.add(
             Evidence(
                 employee_id=employee_id,

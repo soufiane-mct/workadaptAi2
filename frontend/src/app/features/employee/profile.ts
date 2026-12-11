@@ -8,6 +8,8 @@ import {
   PastTraining,
   SENIORITY_LABELS,
   Seniority,
+  SKILL_SOURCE_LABELS,
+  SkillSource,
   TRAINING_FORMATS,
   TrainingFormat,
 } from '../../core/models';
@@ -241,6 +243,24 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                   }
                 </ul>
               }
+              @if (file.catalogue?.length) {
+                <h3 class="sub">Outils cités sans compétence suivie</h3>
+                <p class="wa-small wa-muted">
+                  Ces outils sont connus du catalogue, mais aucune compétence suivie ne leur
+                  correspond. Ils ne sont donc rattachés à rien : leur intégration au référentiel
+                  reste à décider, et elle est revue par un humain.
+                </p>
+                <ul class="bullets">
+                  @for (outil of file.catalogue; track outil.terme) {
+                    <li>
+                      {{ outil.libelle }} ({{ outil.famille }}) — ligne{{
+                        outil.lignes.length > 1 ? 's' : ''
+                      }}
+                      {{ outil.lignes.join(', ') }}
+                    </li>
+                  }
+                </ul>
+              }
               <h3 class="sub">Expériences</h3>
               @if (file.experiences.length) {
                 <ul class="bullets">
@@ -283,6 +303,9 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                 <div class="skill">
                   <div class="skill__head">
                     <strong>{{ skill.label }}</strong>
+                    <!-- La source du niveau est toujours dite : un niveau
+                         observé ou déclaré n'est pas un niveau vérifié. -->
+                    <span class="wa-chip wa-chip--neutral">{{ sourceLabel(skill.source) }}</span>
                     <span class="wa-small wa-muted">
                       @if (skill.level === null) {
                         Niveau non évalué / {{ skill.target }}
@@ -426,6 +449,7 @@ export class ProfilePage {
   readonly domainLabels = DOMAIN_LABELS;
   readonly seniorityLabels = SENIORITY_LABELS;
   readonly formatLabels = FORMAT_LABELS;
+  readonly sourceLabels = SKILL_SOURCE_LABELS;
   readonly formats = TRAINING_FORMATS;
   readonly domains = Object.keys(DOMAIN_LABELS) as Domain[];
   readonly seniorities = Object.keys(SENIORITY_LABELS) as Seniority[];
@@ -483,6 +507,11 @@ export class ProfilePage {
       .split('\n')
       .map((item) => item.trim())
       .filter((item) => item.length > 0);
+  }
+
+  /** Libellé de l'origine du niveau : observé, déclaré, évalué, certifié. */
+  sourceLabel(source: SkillSource): string {
+    return this.sourceLabels[source] ?? source;
   }
 
   togglePreference(format: TrainingFormat): void {

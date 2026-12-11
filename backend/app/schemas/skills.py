@@ -73,6 +73,16 @@ class GapOut(BaseModel):
     exposition porte un déficit nul et n'est jamais présentée comme un
     déficit vérifié. `observed_facts` porte les faits datés qui fondent
     l'écart.
+
+    `priority` est une valeur **dérivée** du déficit courant : elle est
+    recalculée à chaque progression, et `priority_updated_at` dit quand elle
+    a été revue.
+
+    `evaluated` dit si le **niveau courant** de l'écart repose sur une
+    épreuve (`ASSESSED` / `CERTIFIED`). Il ne se déduit pas de `basis` :
+    une base `VERIFIED` signifie seulement que l'écart n'est pas une
+    simple exposition, et un écart créé par une déclaration est donc
+    `VERIFIED` sans être évalué. Le serveur tranche, l'interface affiche.
     """
 
     id: UUID
@@ -82,7 +92,9 @@ class GapOut(BaseModel):
     target_level: int
     gap: int
     basis: GapBasis
+    evaluated: bool
     priority: GapPriority
+    priority_updated_at: datetime
     confidence: float
     inference: str
     sources: list[Any] = Field(default_factory=list)

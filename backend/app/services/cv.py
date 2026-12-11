@@ -17,7 +17,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.analysis import OUTILS_VERSES, libelle_de
+from app.services import catalogue
+from app.services.analysis import libelle_de
 
 #: Taille maximale acceptée pour un CV (octets). Au-delà, le document est
 #: refusé : le profil n'a pas besoin d'un fichier énorme pour être analysé.
@@ -53,6 +54,21 @@ class Mention:
     terme: str
     code: str
     libelle: str
+    lignes: list[int] = field(default_factory=list)
+
+
+@dataclass
+class Proposition:
+    """Une occurrence d'un outil connu **sans compétence suivie**.
+
+    L'outil est cité et connu du produit, mais aucune compétence suivie ne
+    lui correspond. Il est tracé comme proposition de catalogue — à revoir
+    humainement — et **jamais** rattaché à une compétence par approximation.
+    """
+
+    terme: str
+    libelle: str
+    famille: str
     lignes: list[int] = field(default_factory=list)
 
 
@@ -116,7 +132,7 @@ def mentions(texte: str) -> list[Mention]:
     """
     lignes = texte.splitlines()
     trouvees: dict[str, Mention] = {}
-    for terme, code in OUTILS_VERSES.items():
+    for terme, code in catalogue.correspondances().items():
         motif = re.compile(rf"(?<![\w-]){re.escape(terme)}(?![\w-])", re.IGNORECASE)
         numeros = [numero for numero, ligne in enumerate(lignes, start=1) if motif.search(ligne)]
         if not numeros:
@@ -130,6 +146,32 @@ def mentions(texte: str) -> list[Mention]:
     return sorted(trouvees.values(), key=lambda mention: mention.code)
 
 
+def propositions(texte: str) -> list[Proposition]:
+    """Outils connus du produit, cités dans le CV, sans compétence suivie.
+
+    Avant ce lot, ces outils étaient **silencieusement ignorés** : le
+    collaborateur lisait « CI/CD » (suivi) mais « PostgreSQL » ou « VS Code »
+    disparaissaient du compte rendu, sans que rien ne dise qu'ils étaient
+    connus. Ils sont désormais tracés comme propositions de catalogue.
+    """
+    lignes = texte.splitlines()
+    trouvees: list[Proposition] = []
+    for terme, proposition in catalogue.propositions().items():
+        motif = re.compile(rf"(?<![\w-]){re.escape(terme)}(?![\w-])", re.IGNORECASE)
+        numeros = [numero for numero, ligne in enumerate(lignes, start=1) if motif.search(ligne)]
+        if not numeros:
+            continue
+        trouvees.append(
+            Proposition(
+                terme=terme,
+                libelle=proposition.libelle,
+                famille=proposition.famille,
+                lignes=numeros,
+            )
+        )
+    return sorted(trouvees, key=lambda proposition: proposition.terme)
+
+
 def analyser(contenu: bytes, nom_fichier: str, type_mime: str | None) -> dict[str, Any]:
     """Analyse déterministe d'un CV et charge utile du profil.
 
@@ -140,6 +182,7 @@ def analyser(contenu: bytes, nom_fichier: str, type_mime: str | None) -> dict[st
     nature = type_document(nom_fichier, type_mime)
     texte = extraire_texte(contenu, nature)
     trouves = mentions(texte)
+    propositions_catalogue = propositions(texte)
 
     return {
         "fileName": nom_fichier,
@@ -156,6 +199,18 @@ def analyser(contenu: bytes, nom_fichier: str, type_mime: str | None) -> dict[st
                 "lignes": mention.lignes,
             }
             for mention in trouves
+        ],
+        # Outils cités et connus du produit, sans compétence suivie
+        # correspondante : ils sont tracés, jamais rattachés par
+        # approximation. Ils attendent une revue humaine.
+        "catalogue": [
+            {
+                "terme": proposition.terme,
+                "libelle": proposition.libelle,
+                "famille": proposition.famille,
+                "lignes": proposition.lignes,
+            }
+            for proposition in propositions_catalogue
         ],
         "text": texte[:TEXTE_MAX],
         "texteTronque": len(texte) > TEXTE_MAX,

@@ -1,0 +1,63 @@
+{
+  "version": "1.1.0",
+  "updatedAt": "2026-12-11",
+  "description": "Correspondance entre un outil cité et une compétence suivie. Toute correspondance est EXPLICITE : un outil absent de « suivies » n'est jamais rattaché à une compétence par approximation.",
+  "suivies": {
+    "docker desktop": "docker",
+    "docker": "docker",
+    "podman": "docker",
+    "git bash": "git",
+    "github": "git",
+    "gitlab": "git",
+    "bitbucket": "git",
+    "git": "git",
+    "github actions": "cicd",
+    "gitlab ci": "cicd",
+    "jenkins": "cicd",
+    "circleci": "cicd",
+    "cicd": "cicd",
+    "ci/cd": "cicd",
+    "ci cd": "cicd",
+    "angular": "angular",
+    "angularjs": "angular",
+    "jest": "tests",
+    "junit": "tests",
+    "pytest": "tests",
+    "cypress": "tests",
+    "playwright": "tests",
+    "selenium": "tests",
+    "tests": "tests",
+    "test": "tests",
+    "kubernetes": "kubernetes",
+    "k8s": "kubernetes",
+    "minikube": "kubernetes",
+    "helm": "kubernetes",
+    "openshift": "kubernetes"
+  },
+  "catalogue": {
+    "vs code": {
+      "libelle": "Visual Studio Code",
+      "famille": "Éditeur de code"
+    },
+    "chrome": {
+      "libelle": "Google Chrome",
+      "famille": "Navigateur"
+    },
+    "terminal": {
+      "libelle": "Terminal",
+      "famille": "Interpréteur de commandes"
+    },
+    "n8n": {
+      "libelle": "n8n",
+      "famille": "Automatisation de flux"
+    },
+    "postgresql": {
+      "libelle": "PostgreSQL",
+      "famille": "Base de données"
+    },
+    "spring boot": {
+      "libelle": "Spring Boot",
+      "famille": "Framework applicatif"
+    }
+  }
+}

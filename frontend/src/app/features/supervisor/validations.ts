@@ -73,8 +73,10 @@ import { programUnits } from '../../core/data/training/helpers';
                   </div>
                   <h3>{{ titleFor(request) }}</h3>
                   <p class="wa-small wa-muted">
-                    {{ request.employeeName }} · {{ request.skillLabel }} · niveau
-                    {{ request.levelFrom }} → {{ request.levelTo }}/100
+                    {{ request.employeeName }}
+                    <span class="wa-ident" [title]="'Identifiant technique du collaborateur'">{{ request.employeeId }}</span>
+                    · {{ request.skillLabel }} · niveau {{ request.levelFrom }} →
+                    {{ request.levelTo }}/100
                   </p>
                 </div>
                 <div class="req__meta">
@@ -201,6 +203,15 @@ import { programUnits } from '../../core/data/training/helpers';
       }
       .req__facts .material-symbols-outlined {
         font-size: 15px;
+      }
+      .wa-ident {
+        font-family: var(--wa-mono, monospace);
+        font-size: 10px;
+        padding: 1px 5px;
+        border-radius: 6px;
+        background: var(--wa-surface-3);
+        color: var(--wa-ink-faint);
+        white-space: nowrap;
       }
     `,
   ],

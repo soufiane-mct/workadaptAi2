@@ -65,7 +65,11 @@ import { KpiCard } from '../../shared/ui/kpi-card';
             <span class="icon-round material-symbols-outlined">{{ iconFor(request.format) }}</span>
             <div>
               <strong>{{ titleFor(request.id) }}</strong>
-              <p>{{ request.employeeName }} · {{ formatLabels[request.format] }} · {{ request.skillLabel }}</p>
+              <p>
+                {{ request.employeeName }}
+                <span class="wa-ident" [title]="'Identifiant technique du collaborateur'">{{ request.employeeId }}</span>
+                · {{ formatLabels[request.format] }} · {{ request.skillLabel }}
+              </p>
             </div>
             <span class="material-symbols-outlined">chevron_right</span>
           </a>
@@ -286,6 +290,15 @@ import { KpiCard } from '../../shared/ui/kpi-card';
       }
       .row-card .material-symbols-outlined:last-child {
         color: var(--wa-ink-faint);
+      }
+      .wa-ident {
+        font-family: var(--wa-mono, monospace);
+        font-size: 10px;
+        padding: 1px 5px;
+        border-radius: 6px;
+        background: var(--wa-surface-3);
+        color: var(--wa-ink-faint);
+        white-space: nowrap;
       }
       .member {
         display: flex;

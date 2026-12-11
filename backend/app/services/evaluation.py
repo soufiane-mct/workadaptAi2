@@ -53,7 +53,7 @@ from app.models.enums import (
     SkillSource,
     TrainingRequestStatus,
 )
-from app.services import audit, notifications, training
+from app.services import analysis, audit, notifications, training
 from app.services.evaluation_content import build_evaluation_document, program_topics
 
 # Libellés français des méthodes, repris du contrat frontend.
@@ -998,6 +998,9 @@ def _progression_niveau(
         estimation.last_assessed_at = _now()
         estimation.trend = 1 if reussi else 0
     gap.current_level = niveau
+    # La priorité est une valeur dérivée du déficit : elle suit le niveau
+    # réellement atteint, et le recalcul est daté.
+    analysis.recalculer_priorite(gap)
     # L'écart suit la base réelle du niveau : après une évaluation, la
     # confiance et l'inférence ne peuvent plus décrire une simple
     # déclaration. Elles sont réécrites ici pour que toute lecture de la

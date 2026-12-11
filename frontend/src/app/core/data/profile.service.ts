@@ -253,6 +253,11 @@ export class ProfileService {
               level: newLevel,
               trend: skill.trend + (newLevel - previousLevel),
               source: input.source ?? skill.source,
+              // Une source qui n'est ni évaluée ni certifiée ne produit
+              // jamais un niveau « évalué ».
+              evaluated:
+                (input.source ?? skill.source) === 'ASSESSED' ||
+                (input.source ?? skill.source) === 'CERTIFIED',
               confidence: input.confidence,
               lastAssessed: new Date().toISOString(),
               updatedAt: new Date().toISOString(),
@@ -440,6 +445,7 @@ export class ProfileService {
         confidence: 0.45,
         trend: 0,
         source: 'DECLARED',
+        evaluated: false,
         evidence: [evidence],
         lastAssessed: now,
         updatedAt: now,

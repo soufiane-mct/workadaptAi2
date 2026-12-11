@@ -141,6 +141,20 @@ export interface CvMention {
   lignes: number[];
 }
 
+/**
+ * Une occurrence d'un outil connu **sans compétence suivie**.
+ *
+ * L'outil est cité et connu du produit, mais aucune compétence suivie ne
+ * lui correspond : il attend une revue humaine. Il n'est jamais rattaché
+ * à une compétence par approximation.
+ */
+export interface CvCatalogueTool {
+  terme: string;
+  libelle: string;
+  famille: string;
+  lignes: number[];
+}
+
 export interface CvExtraction {
   fileName: string;
   uploadedAt: string;
@@ -155,6 +169,11 @@ export interface CvExtraction {
   size?: number;
   /** Mentions relevées dans le document, avec leurs lignes. */
   mentions?: CvMention[];
+  /**
+   * Outils cités et connus du produit, sans compétence suivie
+   * correspondante : ils sont tracés, jamais rattachés par approximation.
+   */
+  catalogue?: CvCatalogueTool[];
   /** Texte extrait du document, tronqué par le serveur au-delà d'une limite. */
   text?: string;
   /** Vrai quand le texte conservé a été tronqué. */
@@ -277,6 +296,12 @@ export interface SkillEstimate {
   /** Évolution sur 30 jours, en points. */
   trend: number;
   source: SkillSource;
+  /**
+   * Vrai si le niveau repose sur une **évaluation** (épreuve passée ou
+   * certification). Un niveau observé ou déclaré reste affiché, mais il
+   * n'est jamais compté comme vérifié.
+   */
+  evaluated: boolean;
   evidence: EvidenceRef[];
   lastAssessed?: string;
   updatedAt: string;
@@ -312,6 +337,8 @@ export interface SkillGap {
   /** Vrai si l'écart repose sur une vérification (formation, évaluation). */
   evaluated: boolean;
   priority: GapPriority;
+  /** Date du dernier recalcul de la priorité, calculée par le serveur. */
+  priorityUpdatedAt?: string;
   confidence: number;
   /** Faits observés, horodatés et sourcés. */
   observedFacts: EvidenceRef[];

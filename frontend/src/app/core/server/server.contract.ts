@@ -124,6 +124,8 @@ export interface ServerGap {
   basis: string;
   evaluated: boolean;
   priority: string;
+  /** Date du dernier recalcul de la priorité, calculée par le serveur. */
+  priority_updated_at: string;
   confidence: number;
   inference: string;
   sources: string[];
