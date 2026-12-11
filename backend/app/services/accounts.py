@@ -20,6 +20,12 @@ from app.core.security import (
     refresh_expiry,
     verify_password,
 )
+from app.core.tenant import (
+    contexte_organization,
+    email_deja_utilisee,
+    resolution_identite,
+    resoudre_compte_par_email,
+)
 from app.models import (
     AuditEntry,
     Consent,
@@ -92,8 +98,7 @@ def register_account(session: Session, data: RegisterInput) -> User:
     if policy_error:
         raise WeakPassword(policy_error)
 
-    existing = session.scalar(select(User).where(User.email == data.email))
-    if existing is not None:
+    if email_deja_utilisee(session, data.email):
         raise AccountAlreadyExists()
 
     employee_id = next_employee_id(session) if data.role == Role.EMPLOYEE else None
@@ -159,34 +164,51 @@ def authenticate_user(session: Session, email: str, password: str) -> User:
 
     Le mot de passe est vérifié avant tout : un compte refusé ne doit pas
     être identifiable sans les bons identifiants.
+
+    La recherche du compte se fait **hors cloisonnement**, sur l'adresse
+    e-mail : c'est la seule façon de connaître l'organisation avant la
+    connexion. Le compte est ensuite relu **dans** son organisation, et
+    c'est cette organisation qui sert pour la suite de la requête.
     """
-    user = session.scalar(select(User).where(User.email == email.strip().lower()))
-    if user is None:
+    adresse = email.strip().lower()
+    resolution = resoudre_compte_par_email(session, adresse)
+    if resolution is None:
         raise InvalidCredentials()
-    if not verify_password(password, user.password_hash):
-        raise InvalidCredentials()
-    if user.role_rejection_reason:
-        raise AccountRejected(user.role_rejection_reason)
-    if not user.is_active:
-        raise InvalidCredentials()
-    user.last_login_at = datetime.now(UTC)
-    session.commit()
-    session.refresh(user)
-    return user
+    user_id, organisation = resolution
+
+    with contexte_organization(organisation):
+        user = session.get(User, user_id)
+        if user is None or not verify_password(password, user.password_hash):
+            raise InvalidCredentials()
+        if user.role_rejection_reason:
+            raise AccountRejected(user.role_rejection_reason)
+        if not user.is_active:
+            raise InvalidCredentials()
+        user.last_login_at = datetime.now(UTC)
+        session.commit()
+        session.refresh(user)
+        return user
 
 
 def issue_token_pair(session: Session, user: User) -> TokenPair:
-    """Crée un couple access + refresh et n'enregistre que l'empreinte du refresh."""
-    access_token = create_access_token(user.id, user.role.value, user.employee_id)
-    refresh_token = new_refresh_token()
-    session.add(
-        RefreshToken(
-            user_id=user.id,
-            token_hash=hash_token(refresh_token),
-            expires_at=refresh_expiry(),
-        )
+    """Crée un couple access + refresh et n'enregistre que l'empreinte du refresh.
+
+    Le jeton d'accès porte l'**organisation** du compte : le serveur
+    saura ainsi, avant toute lecture, pour quelle entreprise il travaille.
+    """
+    access_token = create_access_token(
+        user.id, user.role.value, user.employee_id, user.organization_id
     )
-    session.commit()
+    refresh_token = new_refresh_token()
+    with contexte_organization(user.organization_id):
+        session.add(
+            RefreshToken(
+                user_id=user.id,
+                token_hash=hash_token(refresh_token),
+                expires_at=refresh_expiry(),
+            )
+        )
+        session.commit()
     return TokenPair(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -195,22 +217,29 @@ def issue_token_pair(session: Session, user: User) -> TokenPair:
 
 
 def rotate_token_pair(session: Session, refresh_token: str) -> TokenPair:
-    """Échange un jeton de rafraîchissement : l'ancien est immédiatement révoqué."""
-    stored = session.scalar(
-        select(RefreshToken).where(RefreshToken.token_hash == hash_token(refresh_token))
-    )
+    """Échange un jeton de rafraîchissement : l'ancien est immédiatement révoqué.
+
+    Comme pour la connexion, la recherche du jeton se fait hors
+    cloisonnement : l'organisation n'est connue qu'après avoir retrouvé
+    le jeton, grâce à la ligne qui le porte.
+    """
+    with resolution_identite():
+        stored = session.scalar(
+            select(RefreshToken).where(RefreshToken.token_hash == hash_token(refresh_token))
+        )
     if stored is None or stored.revoked_at is not None:
         raise InvalidRefreshToken()
     if stored.expires_at <= datetime.now(UTC):
         raise InvalidRefreshToken()
 
-    user = session.get(User, stored.user_id)
-    if user is None or not user.is_active:
-        raise InvalidRefreshToken()
+    with contexte_organization(stored.organization_id):
+        user = session.get(User, stored.user_id)
+        if user is None or not user.is_active:
+            raise InvalidRefreshToken()
 
-    stored.revoked_at = datetime.now(UTC)
-    session.commit()
-    return issue_token_pair(session, user)
+        stored.revoked_at = datetime.now(UTC)
+        session.commit()
+        return issue_token_pair(session, user)
 
 
 def revoke_refresh_token(session: Session, refresh_token: str, user_id: uuid.UUID) -> None:

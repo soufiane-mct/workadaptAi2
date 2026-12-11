@@ -21,6 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import (
     Base,
     JSONType,
+    TenantMixin,
     TimestampMixin,
     UUIDPrimaryKeyMixin,
     enum_type,
@@ -47,12 +48,17 @@ class Skill(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
-class SkillEstimate(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class SkillEstimate(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Niveau estimé d'un collaborateur sur une compétence, avec sa cible."""
 
     __tablename__ = "skill_estimates"
     __table_args__ = (
-        UniqueConstraint("employee_id", "skill_id", name="uq_skill_estimates_owner_skill"),
+        UniqueConstraint(
+            "organization_id",
+            "employee_id",
+            "skill_id",
+            name="uq_skill_estimates_owner_skill",
+        ),
         CheckConstraint("level BETWEEN 0 AND 100", name="level_range"),
         CheckConstraint("target BETWEEN 0 AND 100", name="target_range"),
         CheckConstraint("confidence BETWEEN 0 AND 1", name="confidence_range"),
@@ -74,7 +80,7 @@ class SkillEstimate(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
 
-class SkillEstimateHistory(Base, UUIDPrimaryKeyMixin):
+class SkillEstimateHistory(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Trace de chaque évolution de niveau, jamais réécrite."""
 
     __tablename__ = "skill_estimate_history"
@@ -95,7 +101,7 @@ class SkillEstimateHistory(Base, UUIDPrimaryKeyMixin):
     )
 
 
-class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Écart actionnable. `gap` est calculé par PostgreSQL, jamais saisi.
 
     `basis` distingue deux réalités :
@@ -155,7 +161,7 @@ class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class Evidence(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class Evidence(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Fait observé, horodaté et sourcé qui appuie une estimation."""
 
     __tablename__ = "evidence"

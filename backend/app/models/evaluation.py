@@ -20,6 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import (
     Base,
     JSONType,
+    TenantMixin,
     TimestampMixin,
     UUIDPrimaryKeyMixin,
     enum_type,
@@ -32,7 +33,7 @@ from app.models.enums import (
 )
 
 
-class Evaluation(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class Evaluation(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Épreuve choisie après la formation, avec son document et ses réponses."""
 
     __tablename__ = "evaluations"
@@ -59,7 +60,7 @@ class Evaluation(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class EvaluationRecord(Base, UUIDPrimaryKeyMixin):
+class EvaluationRecord(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Correction : score pondéré sur 100, seuil et exigences éliminatoires."""
 
     __tablename__ = "evaluation_records"
@@ -85,7 +86,7 @@ class EvaluationRecord(Base, UUIDPrimaryKeyMixin):
     )
 
 
-class Certificate(Base, UUIDPrimaryKeyMixin):
+class Certificate(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Certificat interne, émis uniquement après réussite de l'évaluation."""
 
     __tablename__ = "certificates"
@@ -120,7 +121,7 @@ class Certificate(Base, UUIDPrimaryKeyMixin):
     )
 
 
-class Remediation(Base, UUIDPrimaryKeyMixin):
+class Remediation(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Remédiation non bloquante ouverte après un échec, close après réussite."""
 
     __tablename__ = "remediations"

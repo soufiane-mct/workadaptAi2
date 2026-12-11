@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import (
     Base,
     JSONType,
+    TenantMixin,
     TimestampMixin,
     UUIDPrimaryKeyMixin,
     enum_type,
@@ -35,7 +36,7 @@ from app.models.enums import (
 )
 
 
-class CollectionRun(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class CollectionRun(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Une exécution de collecte, initiale ou quotidienne, jamais masquée."""
 
     __tablename__ = "collection_runs"
@@ -60,7 +61,7 @@ class CollectionRun(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
-class CollectionEvent(Base, UUIDPrimaryKeyMixin):
+class CollectionEvent(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Événement collecté.
 
     `event_id` est la clé de déduplication **du collaborateur**. Le collecteur
@@ -80,6 +81,7 @@ class CollectionEvent(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "collection_events"
     __table_args__ = (
         UniqueConstraint(
+            "organization_id",
             "employee_id",
             "event_id",
             name="uq_collection_events_employee_event_id",
@@ -112,11 +114,13 @@ class CollectionEvent(Base, UUIDPrimaryKeyMixin):
     )
 
 
-class DataSource(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class DataSource(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """État d'une source de collecte pour un collaborateur donné."""
 
     __tablename__ = "data_sources"
-    __table_args__ = (UniqueConstraint("employee_id", "code", name="uq_data_sources_owner_code"),)
+    __table_args__ = (UniqueConstraint(
+            "organization_id", "employee_id", "code", name="uq_data_sources_owner_code"
+        ),)
 
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     code: Mapped[CollectionSource] = mapped_column(

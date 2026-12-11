@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
 from app.core.security import check_password_policy, hash_password
+from app.core.tenant import organisation_installation, poser_organization
 from app.models import AuditEntry, User
 from app.models.enums import Role, RoleSource
 
@@ -73,6 +74,12 @@ def provisionner(
     policy_error = check_password_policy(password)
     if policy_error:
         return None, policy_error
+
+    # L'administrateur provisionné appartient à l'organisation de
+    # l'installation : c'est la racine plateforme de cette entreprise.
+    organisation = organisation_installation(session)
+    session.commit()
+    poser_organization(organisation)
 
     existant = _compte_existant(session, email)
     if existant is not None and not force:

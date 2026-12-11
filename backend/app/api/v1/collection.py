@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import employee_id_de, get_sync_device
 from app.core.db import get_db
+from app.core.tenant import contexte_organization
 from app.models import (
     CollectionRun,
     DataSource,
@@ -98,9 +99,15 @@ def ingerer(
 
     Le format est celui que le collecteur produit déjà : le collecteur n'a
     besoin d'aucune modification.
+
+    Le jeton de synchronisation ne porte pas l'organisation : c'est
+    l'**appareil** qui la porte. Le traitement se fait donc dans le
+    périmètre de l'appareil, et jamais dans celui d'une autre
+    entreprise.
     """
     try:
-        rapport = ingest_batch(session, appareil, lot)
+        with contexte_organization(appareil.organization_id):
+            rapport = ingest_batch(session, appareil, lot)
     except CollectionNotAllowed as error:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

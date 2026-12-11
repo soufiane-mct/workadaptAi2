@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.db import SessionLocal
+from app.core.tenant import contexte_organization, exiger_organization, portee_plateforme
 from app.models import AgentArtifact, AgentJob, AgentPrompt, AgentRun, Consent
 from app.models.enums import AgentJobStatus, AgentRunStatus
 from app.services import agent_registry
@@ -95,9 +96,21 @@ def deposer(
     Le travail est **idempotent** : si un travail identique est déjà en
     file ou déjà terminé, le job existant est renvoyé et aucun appel n'est
     déclenché deux fois.
+
+    L'idempotence est **propre à l'entreprise** : la recherche porte sur
+    l'organisation courante, et la contrainte unique porte sur le couple
+    (organisation, clé). Deux entreprises qui produisent la même charge
+    utile ont donc chacune leur travail, et chacune ne déclenche qu'un
+    appel.
     """
     cle = empreinte_dedup(agent, payload)
-    existant = session.scalar(select(AgentJob).where(AgentJob.dedup_key == cle))
+    organisation = exiger_organization()
+    existant = session.scalar(
+        select(AgentJob).where(
+            AgentJob.dedup_key == cle,
+            AgentJob.organization_id == organisation,
+        )
+    )
     if existant is not None:
         return existant
 
@@ -139,19 +152,23 @@ def _reprendre_jobs_orphelins(session: Session, avant: datetime) -> int:
     Un worker mort laisse ses jobs en `RUNNING`. Après le délai de garde,
     ils redeviennent disponibles : c'est la reprise après redémarrage, sans
     intervention humaine.
+
+    La reprise traverse les organisations, comme la sélection : elle porte
+    sur la file entière de la plateforme.
     """
-    jobs = session.scalars(
-        select(AgentJob).where(
-            AgentJob.status == AgentJobStatus.RUNNING,
-            AgentJob.locked_at.is_not(None),
-            AgentJob.locked_at < avant,
-        )
-    ).all()
-    for job in jobs:
-        job.status = AgentJobStatus.PENDING
-        job.locked_by = None
-        job.locked_at = None
-        job.available_at = datetime.now(UTC)
+    with portee_plateforme():
+        jobs = session.scalars(
+            select(AgentJob).where(
+                AgentJob.status == AgentJobStatus.RUNNING,
+                AgentJob.locked_at.is_not(None),
+                AgentJob.locked_at < avant,
+            )
+        ).all()
+        for job in jobs:
+            job.status = AgentJobStatus.PENDING
+            job.locked_by = None
+            job.locked_at = None
+            job.available_at = datetime.now(UTC)
     return len(jobs)
 
 
@@ -414,17 +431,22 @@ def _prochain_job(session: Session) -> AgentJob | None:
 
     `FOR UPDATE SKIP LOCKED` permet à plusieurs workers de tourner sans
     jamais traiter le même job : le second passe simplement au suivant.
+
+    La **sélection** traverse les organisations : le worker est une
+    opération de plateforme, pas un lecteur d'une entreprise. C'est le
+    traitement du job qui revient dans le périmètre de son organisation.
     """
-    job = session.scalar(
-        select(AgentJob)
-        .where(
-            AgentJob.status == AgentJobStatus.PENDING,
-            AgentJob.available_at <= datetime.now(UTC),
+    with portee_plateforme():
+        job = session.scalar(
+            select(AgentJob)
+            .where(
+                AgentJob.status == AgentJobStatus.PENDING,
+                AgentJob.available_at <= datetime.now(UTC),
+            )
+            .order_by(AgentJob.available_at, AgentJob.created_at)
+            .with_for_update(skip_locked=True)
+            .limit(1)
         )
-        .order_by(AgentJob.available_at, AgentJob.created_at)
-        .with_for_update(skip_locked=True)
-        .limit(1)
-    )
     return job
 
 
@@ -434,12 +456,16 @@ def traiter_un_job(session: Session, *, fournisseur_llm: Any = None) -> Resultat
     C'est le point d'entrée du worker : la sérialisation vient du fait
     qu'un seul job est pris à la fois, et que le verrou d'exécution
     (`VERROU_EXECUTION`) sérialise les appels.
+
+    Le traitement se déroule dans l'**organisation du job** : les traces,
+    les artefacts et le quota sont donc imputés à la bonne entreprise.
     """
     job = _prochain_job(session)
     if job is None:
         return None
-    resultat = traiter_job(session, job, fournisseur_llm=fournisseur_llm)
-    session.commit()
+    with contexte_organization(job.organization_id):
+        resultat = traiter_job(session, job, fournisseur_llm=fournisseur_llm)
+        session.commit()
     return resultat
 
 

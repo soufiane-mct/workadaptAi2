@@ -23,6 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import (
     Base,
     JSONType,
+    TenantMixin,
     TimestampMixin,
     UUIDPrimaryKeyMixin,
     enum_type,
@@ -30,7 +31,7 @@ from app.db.base import (
 from app.models.enums import TrainingFormat, TrainingRequestStatus
 
 
-class TrainingRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class TrainingRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Demande de formation adossée à un écart, décidée par un superviseur."""
 
     __tablename__ = "training_requests"
@@ -95,7 +96,7 @@ class TrainingRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
 
-class Program(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class Program(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Parcours généré : contenu complet du format, seuil et durée."""
 
     __tablename__ = "programs"
@@ -122,7 +123,7 @@ class Program(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     version: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
 
 
-class TrainingProgress(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class TrainingProgress(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Progression réelle du collaborateur sur un parcours."""
 
     __tablename__ = "training_progress"
@@ -142,7 +143,7 @@ class TrainingProgress(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class StepEvidence(Base, UUIDPrimaryKeyMixin):
+class StepEvidence(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Preuve vérifiée d'une unité de formation."""
 
     __tablename__ = "step_evidence"

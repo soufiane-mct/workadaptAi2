@@ -29,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
+from app.core.tenant import organisation_installation, poser_organization
 from app.models import AuditEntry, Device, User
 from app.services.collection import DeviceAlreadyRegistered, register_device
 
@@ -88,6 +89,13 @@ def provisionner(
     refus. Le jeton n'est stocké que sous forme d'empreinte : il n'est
     jamais réécrit ni consultable ensuite.
     """
+    # Le poste est rattaché dans l'organisation du compte : le jeton de
+    # synchronisation portera cette organisation, et les événements
+    # collectés seront imputés à la bonne entreprise.
+    organisation = organisation_installation(session)
+    session.commit()
+    poser_organization(organisation)
+
     compte = _compte(session, email)
     if compte is None:
         return None, None, "Aucun compte ne porte cette adresse e-mail."

@@ -38,6 +38,7 @@ from app.models.evaluation import (
 )
 from app.models.identity import Device, RefreshToken, User
 from app.models.operations import AuditEntry, KpiSnapshot, Notification, TechSignal
+from app.models.organization import Organization
 from app.models.profile import Consent, ConsentEvent, EmployeeProfile
 from app.models.skills import (
     Evidence,
@@ -87,6 +88,7 @@ __all__ = [
     "GapPriority",
     "KpiSnapshot",
     "Notification",
+    "Organization",
     "Program",
     "RefreshToken",
     "Remediation",

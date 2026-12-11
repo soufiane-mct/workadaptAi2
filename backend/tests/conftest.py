@@ -25,8 +25,15 @@ from alembic.config import Config  # noqa: E402
 
 from app.core.db import SessionLocal  # noqa: E402
 from app.core.db import engine as db_engine  # noqa: E402
+from app.core.tenant import (  # noqa: E402
+    NOM_ORGANISATION_DEFAUT,
+    ORGANISATION_DEFAUT,
+    SLUG_ORGANISATION_DEFAUT,
+    poser_organization,
+)
 from app.models import (  # noqa: E402
     Base,
+    Organization,
     User,
 )
 from app.models.enums import RoleSource  # noqa: E402
@@ -58,7 +65,14 @@ def migrated_database() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def clean_tables() -> Iterator[None]:
-    """Vide les tables entre deux tests, sans toucher au schéma."""
+    """Vide les tables entre deux tests, sans toucher au schéma.
+
+    Toutes les tables sont purgées, y compris `organizations` : une
+    entreprise créée par un test ne doit pas survivre au test suivant,
+    sous peine de heurter l'unicité du `slug`. L'organisation de
+    l'installation est recréée aussitôt, avec son identifiant **fixe** :
+    le périmètre de la suite est donc toujours le même.
+    """
     with db_engine.begin() as connection:
         # `TRUNCATE ... CASCADE` n'a pas besoin d'un ordre de dépendance et
         # `sorted_tables` avertit sur les cycles de clés étrangères du schéma.
@@ -69,6 +83,22 @@ def clean_tables() -> Iterator[None]:
         # explicite, au lieu de bloquer indéfiniment sans trace.
         connection.execute(text("SET LOCAL lock_timeout = '15s'"))
         connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+
+    # L'organisation de l'installation est rétablie : c'est elle qui porte
+    # le périmètre de toutes les données créées par la suite.
+    with SessionLocal() as setup:
+        setup.add(
+            Organization(
+                id=ORGANISATION_DEFAUT,
+                slug=SLUG_ORGANISATION_DEFAUT,
+                name=NOM_ORGANISATION_DEFAUT,
+            )
+        )
+        setup.commit()
+
+    # Le périmètre est établi avant tout accès aux données : une donnée
+    # cloisonnée ne peut pas être lue sans organisation déclarée.
+    poser_organization(ORGANISATION_DEFAUT)
     yield
 
 

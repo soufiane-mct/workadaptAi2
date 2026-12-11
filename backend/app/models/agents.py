@@ -42,6 +42,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import (
     Base,
     JSONType,
+    TenantMixin,
     TimestampMixin,
     UUIDPrimaryKeyMixin,
     enum_type,
@@ -78,17 +79,26 @@ class AgentPrompt(Base, UUIDPrimaryKeyMixin):
     )
 
 
-class AgentJob(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class AgentJob(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Un travail en attente ou en cours.
 
     `dedup_key` rend la file **idempotente** : deux depositing du même
     travail ne créent qu'une exécution. C'est ce qui permet de rejouer un
     job sans consommer de quota deux fois.
+
+    L'idempotence est **propre à une entreprise** : deux entreprises
+    peuvent produire exactement la même charge utile sans se cannibaliser
+    mutuellement les travaux, et chacune ne déclenche qu'une fois son
+    propre appel.
     """
 
     __tablename__ = "agent_jobs"
     __table_args__ = (
-        UniqueConstraint("dedup_key", name="uq_agent_jobs_dedup_key"),
+        UniqueConstraint(
+            "organization_id",
+            "dedup_key",
+            name="uq_agent_jobs_dedup_key",
+        ),
         Index("ix_agent_jobs_status_available", "status", "available_at"),
     )
 
@@ -124,7 +134,7 @@ class AgentJob(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
 
-class AgentRun(Base, UUIDPrimaryKeyMixin):
+class AgentRun(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Une exécution d'agent, mesurée et traçable.
 
     La ligne est la preuve de ce qui s'est passé : quel modèle a
@@ -175,7 +185,7 @@ class AgentRun(Base, UUIDPrimaryKeyMixin):
     )
 
 
-class AgentArtifact(Base, UUIDPrimaryKeyMixin):
+class AgentArtifact(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Ce qu'un agent a produit, après validation.
 
     Le contenu est **validé par le schéma** avant d'être écrit : une

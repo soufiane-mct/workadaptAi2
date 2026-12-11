@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import (
     Base,
     JSONType,
+    TenantMixin,
     TimestampMixin,
     UUIDPrimaryKeyMixin,
     enum_type,
@@ -16,7 +17,7 @@ from app.db.base import (
 from app.models.enums import AppNotificationType
 
 
-class Notification(Base, UUIDPrimaryKeyMixin):
+class Notification(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Notification destinée à un collaborateur ou à un ensemble de rôles."""
 
     __tablename__ = "notifications"
@@ -35,7 +36,7 @@ class Notification(Base, UUIDPrimaryKeyMixin):
     )
 
 
-class AuditEntry(Base, UUIDPrimaryKeyMixin):
+class AuditEntry(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Toute décision sensible est traçable, avec acteur, cible et détail."""
 
     __tablename__ = "audit_entries"
@@ -51,7 +52,7 @@ class AuditEntry(Base, UUIDPrimaryKeyMixin):
     )
 
 
-class KpiSnapshot(Base, UUIDPrimaryKeyMixin):
+class KpiSnapshot(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Photo horodatée des 13 KPI agrégés, sans donnée nominative."""
 
     __tablename__ = "kpi_snapshots"
@@ -62,7 +63,7 @@ class KpiSnapshot(Base, UUIDPrimaryKeyMixin):
     payload: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
 
 
-class TechSignal(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class TechSignal(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Signal de veille rattaché à un collaborateur."""
 
     __tablename__ = "tech_signals"

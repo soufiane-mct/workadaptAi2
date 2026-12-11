@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.db import get_db
+from app.core.tenant import contexte_installation
 from app.models import User
 from app.schemas.auth import (
     LoginInput,
@@ -38,9 +39,13 @@ def register(data: RegisterInput, session: Session = Depends(get_db)) -> TokenPa
     La session est ouverte, mais le rôle demandé reste **en attente** : aucun
     espace métier n'est accessible tant qu'un administrateur ne l'a pas
     validé.
+
+    Le compte rejoint l'**organisation de l'installation** : c'est le
+    serveur qui décide, jamais le client.
     """
     try:
-        user = register_account(session, data)
+        with contexte_installation(session):
+            user = register_account(session, data)
     except AccountAlreadyExists as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_token
+from app.core.tenant import exiger_organization
 from app.models import (
     CollectionEvent,
     CollectionRun,
@@ -260,6 +261,7 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
             pg_insert(CollectionEvent)
             .values(
                 id=uuid.uuid4(),
+                organization_id=exiger_organization(),
                 employee_id=employee_id,
                 event_id=evenement.event_id,
                 run_id=execution.id,
@@ -274,10 +276,16 @@ def ingest_batch(session: Session, device: Device, batch: IngestionBatch) -> Ing
                 proof=preuve,
                 payload=evenement.model_dump(mode="json"),
             )
-            # La déduplication porte sur le couple (collaborateur, fait) :
-            # l'identifiant du relevé ne contient ni la personne ni le poste.
+            # La déduplication porte sur le triplet (organisation,
+            # collaborateur, fait) : l'identifiant du relevé ne contient ni
+            # la personne ni le poste, et deux entreprises peuvent relever
+            # le même fait sans se cannibaliser.
             .on_conflict_do_nothing(
-                index_elements=[CollectionEvent.employee_id, CollectionEvent.event_id]
+                index_elements=[
+                    CollectionEvent.organization_id,
+                    CollectionEvent.employee_id,
+                    CollectionEvent.event_id,
+                ]
             )
             .returning(CollectionEvent.id)
         )

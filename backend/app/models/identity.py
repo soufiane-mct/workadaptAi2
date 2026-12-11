@@ -6,17 +6,17 @@ from datetime import datetime
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, enum_type
+from app.db.base import Base, TenantMixin, TimestampMixin, UUIDPrimaryKeyMixin, enum_type
 from app.models.enums import Role, RoleSource
 
 
-class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class User(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Compte de connexion. Le rôle est validé côté serveur."""
 
     __tablename__ = "users"
     __table_args__ = (
         UniqueConstraint("email", name="uq_users_email"),
-        UniqueConstraint("employee_id", name="uq_users_employee_id"),
+        UniqueConstraint("organization_id", "employee_id", name="uq_users_employee_id"),
     )
 
     email: Mapped[str] = mapped_column(String(320), nullable=False)
@@ -53,7 +53,7 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class RefreshToken(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class RefreshToken(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Jeton de rafraîchissement opaque : seul son hachage est conservé."""
 
     __tablename__ = "refresh_tokens"
@@ -69,11 +69,13 @@ class RefreshToken(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
-class Device(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class Device(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Appareil autorisé à envoyer des événements de collecte."""
 
     __tablename__ = "devices"
-    __table_args__ = (UniqueConstraint("device_id", name="uq_devices_device_id"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "device_id", name="uq_devices_device_id"),
+    )
 
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     device_id: Mapped[str] = mapped_column(String(128), nullable=False)

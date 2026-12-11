@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import (
     Base,
     JSONType,
+    TenantMixin,
     TimestampMixin,
     UUIDPrimaryKeyMixin,
     enum_type,
@@ -17,12 +18,16 @@ from app.db.base import (
 from app.models.enums import Domain
 
 
-class EmployeeProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class EmployeeProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Profil d'onboarding, strictement rattaché à un compte employé."""
 
     __tablename__ = "employee_profiles"
     __table_args__ = (
-        UniqueConstraint("employee_id", name="uq_employee_profiles_employee_id"),
+        UniqueConstraint(
+            "organization_id",
+            "employee_id",
+            name="uq_employee_profiles_employee_id",
+        ),
         UniqueConstraint("user_id", name="uq_employee_profiles_user_id"),
     )
 
@@ -48,18 +53,20 @@ class EmployeeProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
 
 
-class Consent(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+class Consent(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """État courant des deux consentements distincts du collaborateur."""
 
     __tablename__ = "consents"
-    __table_args__ = (UniqueConstraint("employee_id", name="uq_consents_employee_id"),)
+    __table_args__ = (UniqueConstraint(
+            "organization_id", "employee_id", name="uq_consents_employee_id"
+        ),)
 
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False)
     collect: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     share_with_supervisor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
-class ConsentEvent(Base, UUIDPrimaryKeyMixin):
+class ConsentEvent(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Historique horodaté de chaque changement de consentement."""
 
     __tablename__ = "consent_events"

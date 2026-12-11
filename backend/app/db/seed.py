@@ -18,6 +18,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.db import SessionLocal
+from app.core.tenant import (
+    SLUG_ORGANISATION_DEFAUT,
+    portee_plateforme,
+    poser_organization,
+)
 from app.models import (
     AuditEntry,
     Certificate,
@@ -33,6 +38,7 @@ from app.models import (
     Evidence,
     KpiSnapshot,
     Notification,
+    Organization,
     Program,
     RefreshToken,
     Skill,
@@ -535,8 +541,34 @@ def _parcours_archives(
     gap.resolved_at = None
 
 
+def organisation_installation(session: Session) -> Organization:
+    """Organisation de l'installation, créée si elle n'existe pas encore.
+
+    Le produit est mono-entreprise : une installation porte une seule
+    organisation. Cette fonction la crée au premier démarrage et la
+    retrouve ensuite.
+    """
+    organisation = session.scalar(
+        select(Organization).where(Organization.slug == SLUG_ORGANISATION_DEFAUT)
+    )
+    if organisation is None:
+        organisation = Organization(
+            slug=SLUG_ORGANISATION_DEFAUT,
+            name="WorkAdapt AI",
+        )
+        session.add(organisation)
+        session.flush()
+    return organisation
+
+
 def seed(session: Session, password: str) -> None:
     """Crée le jeu de démonstration s'il n'existe pas déjà."""
+    # L'organisation est établie **avant** toute lecture : c'est elle qui
+    # donne le périmètre de toutes les données créées ensuite.
+    organisation = organisation_installation(session)
+    session.commit()
+    poser_organization(organisation.id)
+
     existing = session.scalar(select(User.id).limit(1))
     if existing is not None:
         return
@@ -888,24 +920,29 @@ def seed(session: Session, password: str) -> None:
 
 
 def reset(session: Session) -> None:
-    """Supprime le jeu de démonstration (comptes et données rattachées)."""
-    session.execute(delete(AuditEntry))
-    session.execute(delete(KpiSnapshot))
-    session.execute(delete(Notification))
-    session.execute(delete(Evidence))
-    session.execute(delete(SkillGap))
-    session.execute(delete(SkillEstimateHistory))
-    session.execute(delete(SkillEstimate))
-    session.execute(delete(Skill))
-    session.execute(delete(DataSource))
-    session.execute(delete(ConsentEvent))
-    session.execute(delete(Consent))
-    session.execute(delete(EmployeeProfile))
-    session.execute(delete(CollectionEvent))
-    session.execute(delete(CollectionRun))
-    session.execute(delete(Device))
-    session.execute(delete(RefreshToken))
-    session.execute(delete(User))
+    """Supprime le jeu de démonstration (comptes et données rattachées).
+
+    La purge traverse les organisations : elle vide l'installation
+    entière, pas seulement l'organisation courante.
+    """
+    with portee_plateforme():
+        session.execute(delete(AuditEntry))
+        session.execute(delete(KpiSnapshot))
+        session.execute(delete(Notification))
+        session.execute(delete(Evidence))
+        session.execute(delete(SkillGap))
+        session.execute(delete(SkillEstimateHistory))
+        session.execute(delete(SkillEstimate))
+        session.execute(delete(Skill))
+        session.execute(delete(DataSource))
+        session.execute(delete(ConsentEvent))
+        session.execute(delete(Consent))
+        session.execute(delete(EmployeeProfile))
+        session.execute(delete(CollectionEvent))
+        session.execute(delete(CollectionRun))
+        session.execute(delete(Device))
+        session.execute(delete(RefreshToken))
+        session.execute(delete(User))
     session.commit()
 
 

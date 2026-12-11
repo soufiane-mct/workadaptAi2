@@ -9,7 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.security import TokenError, decode_access_token, hash_token
+from app.core.security import TokenError, decode_access_token, hash_token, organization_from_token
+from app.core.tenant import (
+    contexte_organization,
+    resolution_identite,
+)
 from app.models import Device, User
 from app.models.enums import Role
 
@@ -43,10 +47,21 @@ def get_current_user(
     except (TypeError, ValueError) as error:
         raise CREDENTIALS_ERROR from error
 
-    user = session.get(User, user_id)
-    if user is None or not user.is_active:
+    organisation = organization_from_token(payload)
+    if organisation is None:
         raise CREDENTIALS_ERROR
-    return user
+
+    # Le compte est relu **dans** son organisation : un jeton qui
+    #_pointerait ailleurs ne trouverait rien. Le contexte de la requête
+    # est normalement déjà posé par le middleware ; ce bloc garantit
+    # qu'une lecture directe de cette dépendance reste cloisonnée.
+    with contexte_organization(organisation):
+        user = session.get(User, user_id)
+        if user is None or not user.is_active:
+            raise CREDENTIALS_ERROR
+        if user.organization_id != organisation:
+            raise CREDENTIALS_ERROR
+        return user
 
 
 def require_validated_account(current_user: User = Depends(get_current_user)) -> User:
@@ -107,16 +122,23 @@ def get_sync_device(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     session: Session = Depends(get_db),
 ) -> Device:
-    """Appareil émetteur identifié par son jeton de synchronisation."""
+    """Appareil émetteur identifié par son jeton de synchronisation.
+
+    Le jeton de synchronisation n'est pas un jeton d'accès : il ne porte
+    pas l'organisation. L'appareil est donc retrouvé **hors
+    cloisonnement**, sur l'empreinte du jeton — une valeur unique dans
+    toute l'installation — et c'est l'appareil qui porte l'organisation.
+    """
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Jeton de synchronisation requis.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    device = session.scalar(
-        select(Device).where(Device.sync_token_hash == hash_token(credentials.credentials))
-    )
+    with resolution_identite():
+        device = session.scalar(
+            select(Device).where(Device.sync_token_hash == hash_token(credentials.credentials))
+        )
     if device is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

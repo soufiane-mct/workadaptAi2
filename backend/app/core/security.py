@@ -47,13 +47,28 @@ def check_password_policy(password: str) -> str | None:
     return None
 
 
-def create_access_token(user_id: uuid.UUID, role: str, employee_id: str | None) -> str:
-    """Crée un jeton d'accès JWT de courte durée."""
+def create_access_token(
+    user_id: uuid.UUID,
+    role: str,
+    employee_id: str | None,
+    organization_id: uuid.UUID,
+) -> str:
+    """Crée un jeton d'accès JWT de courte durée.
+
+    Le jeton porte l'**organisation** du compte. C'est ce qui permet au
+    serveur de savoir, avant toute lecture en base, pour quelle entreprise
+    la requête est exécutée : le cloisonnement est ainsi posé avant le
+    premier `SELECT`, et non déduit après coup d'une ligne déjà lue.
+
+    L'organisation provient de la base et le jeton est signé : un client
+    ne peut pas choisir l'organisation dans laquelle il veut être lu.
+    """
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "role": role,
         "employee_id": employee_id,
+        "organization_id": str(organization_id),
         "type": "access",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.access_token_minutes)).timestamp()),
@@ -75,6 +90,22 @@ def decode_access_token(token: str) -> dict[str, Any]:
     if payload.get("type") != "access":
         raise TokenError("Type de jeton inattendu.")
     return payload
+
+
+def organization_from_token(payload: dict[str, Any]) -> uuid.UUID | None:
+    """Organisation portée par un jeton d'accès, si elle y figure.
+
+    Un jeton émis avant la mise en place du cloisonnement ne porte pas
+    cette revendication : il est refusé. Le serveur ne devine pas
+    l'organisation, il la vérifie.
+    """
+    brut = payload.get("organization_id")
+    if not brut:
+        return None
+    try:
+        return uuid.UUID(str(brut))
+    except (TypeError, ValueError):
+        return None
 
 
 def new_refresh_token() -> str:
