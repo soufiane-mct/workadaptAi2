@@ -5,8 +5,11 @@ le schéma complet, et les tests peuvent le créer ou le comparer.
 """
 
 from app.db.base import Base
+from app.models.agents import AgentArtifact, AgentJob, AgentPrompt, AgentRun
 from app.models.collection import CollectionEvent, CollectionRun, DataSource
 from app.models.enums import (
+    AgentJobStatus,
+    AgentRunStatus,
     AppNotificationType,
     CollectionEventType,
     CollectionRunKind,
@@ -51,6 +54,12 @@ from app.models.training import (
 )
 
 __all__ = [
+    "AgentArtifact",
+    "AgentJob",
+    "AgentJobStatus",
+    "AgentPrompt",
+    "AgentRun",
+    "AgentRunStatus",
     "AppNotificationType",
     "AuditEntry",
     "Base",

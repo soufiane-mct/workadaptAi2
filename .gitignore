@@ -11,6 +11,7 @@ __pycache__/
 build/
 dist/
 backend/backup/
+*.egg-info/
 
 data/*.jsonl
 data/*.json

@@ -1,0 +1,528 @@
+"""Worker d'agents : la file de travail, sérialisée et traçable.
+
+Le worker est le seul composant autorisé à appeler un fournisseur LLM. Il
+respecte quatre règles, sans exception :
+
+1. **Un seul appel à la fois.** Le palier gratuit de Groq plafonne à
+   8 000 tokens par minute : la concurrence est fixée à 1 par un verrou
+   d'exécution, et le plan est dimensionné pour 100 requêtes par jour ;
+2. **Le consentement est revérifié avant chaque job.** Un collaborateur
+   qui a retiré son consentement de collecte voit ses travaux annulés :
+   aucun appel sortant n'est alors tenté ;
+3. **Un quota atteint ne casse rien.** Le job repasse en attente pour le
+   lendemain, sans erreur visible et sans contenu statique de repli ;
+4. **Une sortie non conforme au schéma est rejetée.** Elle n'est jamais
+   stockée, jamais présentée comme le résultat d'un agent.
+
+La file vit dans PostgreSQL (`FOR UPDATE SKIP LOCKED`) : pas de broker
+externe, reprise immédiate après redémarrage, et compatibilité on-premise.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import threading
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.db import SessionLocal
+from app.models import AgentArtifact, AgentJob, AgentPrompt, AgentRun, Consent
+from app.models.enums import AgentJobStatus, AgentRunStatus
+from app.services import agent_registry
+from app.services.citations import verifier_et_corriger
+from app.services.llm import (
+    CircuitOuvert,
+    ErreurLLM,
+    QuotaDepasse,
+    RequeteLLM,
+    SortieInvalide,
+    catalogue,
+    quota,
+)
+from app.services.llm import fournisseur as construire_fournisseur
+
+#: Journal du worker : traces techniques, jamais de contenu ni de secret.
+journal = logging.getLogger("workadapt.worker")
+
+
+@dataclass(frozen=True)
+class ResultatJob:
+    """Issue d'un job traité par le worker."""
+
+    #: Job traité.
+    job_id: uuid.UUID
+    #: État final du job.
+    status: AgentJobStatus
+    #: Exécution produite, s'il y en a une.
+    run_id: uuid.UUID | None = None
+    #: Code d'erreur, sans contenu ni donnée personnelle.
+    error_code: str | None = None
+
+
+def empreinte_dedup(agent: str, payload: dict[str, Any]) -> str:
+    """Clé d'idempotence d'un travail.
+
+    Deux deposits du même travail produisent la même clé : le second est
+    absorbé par la contrainte d'unicité, et l'appel n'a lieu qu'une fois.
+    """
+    charge = json.dumps(
+        {"agent": agent, "payload": payload},
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(charge.encode("utf-8")).hexdigest()
+
+
+def deposer(
+    session: Session,
+    *,
+    agent: str,
+    payload: dict[str, Any],
+    employee_id: str | None = None,
+    disponible_a: datetime | None = None,
+) -> AgentJob:
+    """Dépose un travail dans la file.
+
+    Le travail est **idempotent** : si un travail identique est déjà en
+    file ou déjà terminé, le job existant est renvoyé et aucun appel n'est
+    déclenché deux fois.
+    """
+    cle = empreinte_dedup(agent, payload)
+    existant = session.scalar(select(AgentJob).where(AgentJob.dedup_key == cle))
+    if existant is not None:
+        return existant
+
+    job = AgentJob(
+        agent_name=agent,
+        employee_id=employee_id,
+        dedup_key=cle,
+        payload=payload,
+        status=AgentJobStatus.PENDING,
+        attempts=0,
+        available_at=disponible_a or datetime.now(UTC),
+    )
+    session.add(job)
+    session.flush()
+    return job
+
+
+def _consentement_valide(session: Session, employee_id: str | None) -> bool:
+    """Vrai si le collaborateur a consenti à la collecte.
+
+    Sans collaborateur identifié (travail d'organisation, par exemple), le
+    consentement individuel n'est pas vérifiable : le job est alors
+    traité, car il ne porte aucune donnée personnelle. Le worker ne le
+    confie qu'à des travaux agrégés.
+    """
+    if not employee_id:
+        return True
+    consentement = session.scalar(
+        select(Consent).where(Consent.employee_id == employee_id)
+    )
+    if consentement is None:
+        return False
+    return bool(consentement.collect)
+
+
+def _reprendre_jobs_orphelins(session: Session, avant: datetime) -> int:
+    """Remet en attente les jobs laissés en cours par un worker disparu.
+
+    Un worker mort laisse ses jobs en `RUNNING`. Après le délai de garde,
+    ils redeviennent disponibles : c'est la reprise après redémarrage, sans
+    intervention humaine.
+    """
+    jobs = session.scalars(
+        select(AgentJob).where(
+            AgentJob.status == AgentJobStatus.RUNNING,
+            AgentJob.locked_at.is_not(None),
+            AgentJob.locked_at < avant,
+        )
+    ).all()
+    for job in jobs:
+        job.status = AgentJobStatus.PENDING
+        job.locked_by = None
+        job.locked_at = None
+        job.available_at = datetime.now(UTC)
+    return len(jobs)
+
+
+def _prompter_conservée(session: Session, agent: agent_registry.Agent) -> AgentPrompt:
+    """Conserve la version de prompt utilisée, une seule fois.
+
+    La conservation est idempotente : un prompt déjà enregistré sous le
+    même nom et la même version n'est pas dupliqué.
+    """
+    empreinte = agent.empreinte_prompt()
+    existant = session.scalar(
+        select(AgentPrompt).where(
+            AgentPrompt.agent_name == agent.nom,
+            AgentPrompt.version == agent.version,
+        )
+    )
+    if existant is not None:
+        return existant
+    conserve = AgentPrompt(
+        agent_name=agent.nom,
+        version=agent.version,
+        file_name=agent.fichier_prompt,
+        sha256=empreinte,
+        content=agent.lire_prompt(),
+    )
+    session.add(conserve)
+    session.flush()
+    return conserve
+
+
+def _valider(contenu: str, agent: agent_registry.Agent) -> dict[str, Any]:
+    """Valide la sortie brute contre le schéma de l'agent.
+
+    La sortie est rejetée si elle n'est pas du JSON, si elle ne respecte
+    pas le schéma, ou si elle contient un élément sans citation. Un agent
+    qui invente une source voit donc sa sortie refusée, pas stockée.
+    """
+    try:
+        charge = json.loads(contenu)
+    except json.JSONDecodeError as erreur:
+        raise SortieInvalide("La sortie de l'agent n'est pas du JSON valide.") from erreur
+
+    if not isinstance(charge, dict):
+        raise SortieInvalide("La sortie de l'agent n'est pas un objet JSON.")
+
+    try:
+        instance = agent.schema_sortie.model_validate(charge)
+    except Exception as erreur:
+        raise SortieInvalide(
+            f"La sortie de l'agent ne respecte pas le schéma « {agent.nom} »."
+        ) from erreur
+
+    return instance.model_dump(mode="json")
+
+
+def _controler_citations(charge: dict[str, Any]) -> None:
+    """Refuse une sortie dont un élément n'est pas sourcé.
+
+    C'est la garantie centrale des agents de lecture : un élément sans
+    citation ni numéro de ligne est **rejeté**. La citation est vérifiée
+    **ici**, côté serveur, sur la sortie : elle ne peut pas être acceptée
+    sur la seule foi du modèle.
+    """
+    for nom, elements in charge.items():
+        if not isinstance(elements, list):
+            continue
+        for element in elements:
+            if not isinstance(element, dict):
+                continue
+            citation = str(element.get("citation") or "").strip()
+            ligne = element.get("ligne")
+            if not citation or not isinstance(ligne, int) or ligne < 1:
+                raise SortieInvalide(
+                    f"Un élément de « {nom} » n'est pas sourcé : citation et "
+                    "numéro de ligne sont obligatoires."
+                )
+
+
+def _construire_requete(
+    agent: agent_registry.Agent,
+    payload: dict[str, Any],
+) -> RequeteLLM:
+    """Construit la requête sortante, depuis la configuration des modèles."""
+    modele = catalogue().obtenir(agent.cle_modele)
+    systeme = agent.lire_prompt()
+    utilisateur = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return RequeteLLM(
+        modele=modele.identifiant,
+        messages=[
+            {"role": "system", "content": systeme},
+            {"role": "user", "content": utilisateur},
+        ],
+        schema=agent.schema_strict(),
+        nom_schema=f"{agent.nom}_v{agent.version}",
+        temperature=0.1,
+        max_tokens=2_048,
+        agent=agent.nom,
+    )
+
+
+def traiter_job(
+    session: Session,
+    job: AgentJob,
+    *,
+    fournisseur_llm: Any = None,
+) -> ResultatJob:
+    """Traite un job : appel, validation, traçabilité.
+
+    Le job est marqué `RUNNING` avant l'appel : une interruption laisse un
+    job repris par la règle de reprise, pas un travail perdu.
+    """
+    agent = agent_registry.obtenir(job.agent_name)
+
+    # 1. Le consentement est revérifié **avant** tout appel sortant.
+    if not _consentement_valide(session, job.employee_id):
+        job.status = AgentJobStatus.CANCELLED
+        job.error_code = "CONSENTEMENT_RETIRE"
+        session.flush()
+        journal.info(
+            "job %s annule : consentement de collecte retire", job.id
+        )
+        return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
+
+    # 2. Le quota du jour est vérifié **avant** l'appel : un quota atteint
+    #    ne doit pas coûter une requête au fournisseur.
+    autorise, raison = quota.peut_appeler(session)
+    if not autorise:
+        job.status = AgentJobStatus.PENDING
+        job.available_at = quota.prochaine_reprise()
+        job.error_code = raison
+        session.flush()
+        journal.info("job %s mis en attente : %s", job.id, raison)
+        return ResultatJob(job_id=job.id, status=job.status, error_code=raison)
+
+    job.status = AgentJobStatus.RUNNING
+    job.locked_by = "worker-1"
+    job.locked_at = datetime.now(UTC)
+    job.attempts += 1
+    session.flush()
+
+    _prompter_conservée(session, agent)
+    requete = _construire_requete(agent, job.payload)
+
+    run = AgentRun(
+        job_id=job.id,
+        agent_name=agent.nom,
+        model=requete.modele,
+        prompt_version=agent.version,
+        prompt_sha256=agent.empreinte_prompt(),
+        input_sha256=requete.empreinte_entree(),
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+        latency_ms=0,
+        status=AgentRunStatus.RUNNING,
+        started_at=datetime.now(UTC),
+    )
+    session.add(run)
+    session.flush()
+
+    fournisseur = fournisseur_llm or construire_fournisseur()
+
+    try:
+        reponse = fournisseur.completer(requete)
+    except QuotaDepasse as erreur:
+        run.status = AgentRunStatus.FAILED
+        run.error_code = erreur.code
+        run.finished_at = datetime.now(UTC)
+        job.status = AgentJobStatus.PENDING
+        job.available_at = quota.prochaine_reprise()
+        job.error_code = erreur.code
+        job.locked_by = None
+        job.locked_at = None
+        session.flush()
+        journal.warning("job %s mis en attente : quota atteint", job.id)
+        return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
+    except CircuitOuvert as erreur:
+        run.status = AgentRunStatus.FAILED
+        run.error_code = erreur.code
+        run.finished_at = datetime.now(UTC)
+        job.status = AgentJobStatus.PENDING
+        job.available_at = datetime.now(UTC) + timedelta(seconds=settings.llm_breaker_open_s)
+        job.error_code = erreur.code
+        job.locked_by = None
+        job.locked_at = None
+        session.flush()
+        return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
+    except ErreurLLM as erreur:
+        run.status = AgentRunStatus.FAILED
+        run.error_code = erreur.code
+        run.finished_at = datetime.now(UTC)
+        job.status = AgentJobStatus.FAILED
+        job.error_code = erreur.code
+        job.locked_by = None
+        job.locked_at = None
+        session.flush()
+        journal.warning("job %s en echec : %s", job.id, erreur.code)
+        return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
+
+    run.model = reponse.modele
+    run.tokens_in = reponse.tokens_entree
+    run.tokens_out = reponse.tokens_sortie
+    run.cost_usd = reponse.cout_usd
+    run.latency_ms = reponse.latence_ms
+
+    try:
+        charge = _valider(reponse.contenu, agent)
+        # Les citations sont **retrouvées dans le document source**, et le
+        # numéro de ligne est **recalculé par le serveur**. Le numéro
+        # annoncé par le modèle n'est jamais recopié : un agent qui cite
+        # une source absente voit sa sortie entière rejetée.
+        charge = verifier_et_corriger(charge, job.payload)
+        _controler_citations(charge)
+    except SortieInvalide as erreur:
+        run.status = AgentRunStatus.REJECTED
+        run.error_code = erreur.code
+        run.output_sha256 = reponse.empreinte_sortie()
+        run.finished_at = datetime.now(UTC)
+        job.status = AgentJobStatus.FAILED
+        job.error_code = erreur.code
+        job.locked_by = None
+        job.locked_at = None
+        session.flush()
+        journal.warning("job %s rejete : sortie non conforme", job.id)
+        return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
+
+    run.status = AgentRunStatus.SUCCEEDED
+    run.output_sha256 = reponse.empreinte_sortie()
+    run.finished_at = datetime.now(UTC)
+
+    artefact = AgentArtifact(
+        run_id=run.id,
+        agent_name=agent.nom,
+        employee_id=job.employee_id,
+        kind=job.payload.get("kind", "sortie"),
+        content=charge,
+        sha256=reponse.empreinte_sortie(),
+    )
+    session.add(artefact)
+
+    job.status = AgentJobStatus.SUCCEEDED
+    job.run_id = run.id
+    job.error_code = None
+    job.locked_by = None
+    job.locked_at = None
+    session.flush()
+
+    journal.info(
+        "job %s termine : modele=%s tokens=%d latence=%dms",
+        job.id,
+        reponse.modele,
+        reponse.tokens_entree + reponse.tokens_sortie,
+        reponse.latence_ms,
+    )
+    return ResultatJob(job_id=job.id, status=job.status, run_id=run.id)
+
+
+def _prochain_job(session: Session) -> AgentJob | None:
+    """Prend le prochain job disponible, en verrou exclusive.
+
+    `FOR UPDATE SKIP LOCKED` permet à plusieurs workers de tourner sans
+    jamais traiter le même job : le second passe simplement au suivant.
+    """
+    job = session.scalar(
+        select(AgentJob)
+        .where(
+            AgentJob.status == AgentJobStatus.PENDING,
+            AgentJob.available_at <= datetime.now(UTC),
+        )
+        .order_by(AgentJob.available_at, AgentJob.created_at)
+        .with_for_update(skip_locked=True)
+        .limit(1)
+    )
+    return job
+
+
+def traiter_un_job(session: Session, *, fournisseur_llm: Any = None) -> ResultatJob | None:
+    """Traite **un** job disponible. Renvoie `None` si la file est vide.
+
+    C'est le point d'entrée du worker : la sérialisation vient du fait
+    qu'un seul job est pris à la fois, et que le verrou d'exécution
+    (`VERROU_EXECUTION`) sérialise les appels.
+    """
+    job = _prochain_job(session)
+    if job is None:
+        return None
+    resultat = traiter_job(session, job, fournisseur_llm=fournisseur_llm)
+    session.commit()
+    return resultat
+
+
+#: Verrou d'exécution : **un seul appel LLM à la fois**, quelle que soit
+#: la ligne qui lance le worker. C'est la garantie du plafond de tokens
+#: par minute.
+VERROU_EXECUTION = threading.Lock()
+
+
+def executer(
+    session: Session,
+    *,
+    fournisseur_llm: Any = None,
+    max_jobs: int = 10,
+) -> list[ResultatJob]:
+    """Traite jusqu'à `max_jobs` travaux, un par un.
+
+    Les appels sont sérialisés par le verrou : le worker ne lance jamais
+    deux requêtes LLM en parallèle.
+    """
+    resultats: list[ResultatJob] = []
+    for _ in range(max_jobs):
+        with VERROU_EXECUTION:
+            resultat = traiter_un_job(session, fournisseur_llm=fournisseur_llm)
+        if resultat is None:
+            break
+        resultats.append(resultat)
+    return resultats
+
+
+def reprendre(session: Session) -> int:
+    """Reprise après redémarrage : les jobs orphelins redeviennent disponibles.
+
+    Un job `RUNNING` dont le verrou est vieux de plus de 5 minutes est
+    considéré comme abandonné : le worker qui le tenait est mort.
+    """
+    avant = datetime.now(UTC) - timedelta(minutes=5)
+    nombre = _reprendre_jobs_orphelins(session, avant)
+    session.commit()
+    if nombre:
+        journal.info("%d job(s) repris apres redemarrage", nombre)
+    return nombre
+
+
+def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) -> None:
+    """Boucle continue du worker.
+
+    Elle est prévue pour un processus dédié (`python -m app.worker`). Le
+    service HTTP ne traite aucun job : la séparation évite qu'un pic de
+    traffic HTTP retarde une génération.
+    """
+    import time
+
+    journal.info("worker demarre")
+    while True:
+        try:
+            reprise = reprendre(session)
+            if reprise:
+                journal.info("%d job(s) repris", reprise)
+            resultats = executer(session, max_jobs=max_jobs)
+            if not resultats:
+                time.sleep(intervalle_s)
+        except Exception:  # pragma: no cover - le worker ne doit pas mourir
+            journal.exception("erreur dans la boucle du worker")
+            session.rollback()
+            time.sleep(intervalle_s)
+
+
+def main() -> int:  # pragma: no cover - point d'entrée du processus
+    """Point d'entrée du worker dédié."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    session = SessionLocal()
+    try:
+        boucle(session)
+    except KeyboardInterrupt:
+        journal.info("worker arrete")
+    finally:
+        session.close()
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

@@ -134,6 +134,37 @@ class DataSourceStatus(StrEnum):
     NOT_CONNECTED = "NOT_CONNECTED"
 
 
+class AgentJobStatus(StrEnum):
+    """État d'un travail d'agent dans la file.
+
+    `PENDING` couvre deux cas très différents, et c'est volontaire :
+    un travail qui attend son tour, et un travail **mis en attente** parce
+    que le quota de générations est atteint. Dans les deux cas, rien n'est
+    perdu et rien n'est signalé à l'utilisateur comme une erreur.
+    """
+
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class AgentRunStatus(StrEnum):
+    """État d'une exécution d'agent.
+
+    `REJECTED` signifie que la sortie ne respectait pas le schéma : elle
+    est **rejetée**, jamais stockée, et jamais présentée comme le
+    résultat d'un agent.
+    """
+
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    REJECTED = "REJECTED"
+    FAILED = "FAILED"
+
+
 class TrainingFormat(StrEnum):
     MULTIMEDIA = "MULTIMEDIA"
     INTERACTIVE = "INTERACTIVE"

@@ -1,0 +1,411 @@
+"""Tests du fournisseur Groq — **sans aucun accès réseau**.
+
+Chaque test double le transport HTTP : une réponse est fabriquée, jamais
+demandée à Groq. Le but est de prouver le comportement du client dans les
+situations qui comptent : succès, quota atteint, panne, délai dépassé,
+modèle retiré, sortie illisible, circuit ouvert.
+"""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from app.services.llm.base import (
+    CircuitOuvert,
+    ErreurLLM,
+    ModeleIndisponible,
+    QuotaDepasse,
+    RequeteLLM,
+    SortieInvalide,
+)
+from app.services.llm.groq import CircuitBreaker, GroqFournisseur
+
+BASE = "https://api.groq.test/openai/v1"
+
+
+def _reponse(
+    statut: int = 200,
+    *,
+    corps: dict | None = None,
+    entetes: dict[str, str] | None = None,
+) -> httpx.Response:
+    """Réponse HTTP fabriquée, pour le double de transport."""
+    if corps is None:
+        corps = {
+            "model": "openai/gpt-oss-120b",
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            '{"experiences": [], "certifications": [], "projets": []}'
+                        )
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 120,
+                "completion_tokens": 40,
+                "total_time": 0.25,
+            },
+        }
+    return httpx.Response(
+        status_code=statut,
+        json=corps,
+        headers=entetes or {},
+        request=httpx.Request("POST", f"{BASE}/chat/completions"),
+    )
+
+
+def _fournisseur(
+    gestionnaire: object,
+    *,
+    cle: str = "gsk_test",
+    max_retries: int = 2,
+) -> GroqFournisseur:
+    """Fournisseur branché sur un transport doublé."""
+    return GroqFournisseur(
+        client=httpx.Client(transport=httpx.MockTransport(gestionnaire)),
+        cle_api=cle,
+        base_url=BASE,
+        timeout_s=5.0,
+        max_retries=max_retries,
+        temporisation=lambda _: None,
+    )
+
+
+def _requete(**kwargs) -> RequeteLLM:
+    """Requête minimale."""
+    base = {
+        "modele": "openai/gpt-oss-120b",
+        "messages": [{"role": "user", "content": "Analyse ce document."}],
+        "agent": "lecture_document",
+    }
+    base.update(kwargs)
+    return RequeteLLM(**base)
+
+
+# --------------------------------------------------------------------------
+# Succès
+# --------------------------------------------------------------------------
+
+
+def test_un_appel_reussi_renvoie_tokens_cout_et_latence() -> None:
+    """Un 200 produit une réponse mesurée, avec le coût calculé."""
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return _reponse(
+            200,
+            entetes={
+                "x-ratelimit-remaining-requests": "999",
+                "x-ratelimit-remaining-tokens": "7905",
+            },
+        )
+
+    fournisseur = _fournisseur(gestionnaire)
+    reponse = fournisseur.completer(_requete())
+
+    assert reponse.modele == "openai/gpt-oss-120b"
+    assert reponse.tokens_entree == 120
+    assert reponse.tokens_sortie == 40
+    assert reponse.latence_ms == 250
+    # Coût réel, calculé depuis les tarifs configurés (0,33 $/M en entrée,
+    # 0,71 $/M en sortie pour gpt-oss-120b).
+    assert reponse.cout_usd == pytest.approx(
+        (120 * 0.33 + 40 * 0.71) / 1_000_000,
+        rel=1e-6,
+    )
+    assert reponse.quotas["x-ratelimit-remaining-requests"] == "999"
+
+
+def test_la_sortie_structuree_est_envoyee_en_mode_strict() -> None:
+    """La charge utile porte `strict: true` et le schéma de l'agent."""
+    capture: dict = {}
+
+    def gestionnaire(requete: httpx.Request) -> httpx.Response:
+        capture["charge"] = json.loads(requete.content)
+        return _reponse()
+
+    fournisseur = _fournisseur(gestionnaire)
+    schema = {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
+    fournisseur.completer(_requete(schema=schema, nom_schema="sortie_test"))
+
+    format_sortie = capture["charge"]["response_format"]
+    assert format_sortie["type"] == "json_schema"
+    assert format_sortie["json_schema"]["strict"] is True
+    assert format_sortie["json_schema"]["name"] == "sortie_test"
+    assert format_sortie["json_schema"]["schema"] == schema
+
+
+def test_une_reponse_non_json_est_rejetee() -> None:
+    """Une réponse illisible est refusée : elle ne devient jamais un contenu."""
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b"pas du json",
+            request=httpx.Request("POST", f"{BASE}/chat/completions"),
+        )
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(SortieInvalide):
+        fournisseur.completer(_requete())
+
+
+def test_une_reponse_sans_contenu_est_rejetee() -> None:
+    """Une réponse vide est refusée plutôt que stockée."""
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return _reponse(200, corps={"model": "x", "choices": [], "usage": {}})
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(SortieInvalide):
+        fournisseur.completer(_requete())
+
+
+# --------------------------------------------------------------------------
+# Quota
+# --------------------------------------------------------------------------
+
+
+def test_un_429_leve_quota_depasse_sans_rejouer() -> None:
+    """Un quota atteint n'est jamais rejoué en boucle : le job attend."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        return _reponse(429, entetes={"retry-after": "42"})
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(QuotaDepasse) as erreur:
+        fournisseur.completer(_requete())
+
+    assert erreur.value.code == "QUOTA_ATTEINT"
+    assert appels == 1, "un quota atteint ne doit pas être rejoué"
+
+
+# --------------------------------------------------------------------------
+# Panne et reprises
+# --------------------------------------------------------------------------
+
+
+def test_un_5xx_est_reprise_puis_abandonne() -> None:
+    """Une panne du fournisseur est rejouée un nombre borné de fois."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        return _reponse(503)
+
+    fournisseur = _fournisseur(gestionnaire, max_retries=2)
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(_requete())
+
+    assert erreur.value.code == "ERREUR_FOURNISSEUR"
+    assert appels == 3, "1 essai + 2 reprises"
+
+
+def test_un_5xx_puis_un_succes_redonne_la_main() -> None:
+    """Une reprise qui réussit ne laisse aucun échec au compteur du circuit."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        if appels == 1:
+            return _reponse(500)
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire, max_retries=2)
+    reponse = fournisseur.completer(_requete())
+
+    assert appels == 2
+    assert reponse.tokens_entree == 120
+    assert fournisseur.breaker.ouvert is False
+
+
+def test_un_delai_depasse_est_borne() -> None:
+    """Un timeout est rejoué, puis abandonné avec un code explicite."""
+    appels = 0
+
+    def gestionnaire(requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        raise httpx.ReadTimeout("trop long", request=requete)
+
+    fournisseur = _fournisseur(gestionnaire, max_retries=1)
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(_requete())
+
+    assert erreur.value.code == "DELAI_DEPASSE"
+    assert appels == 2
+
+
+def test_un_4xx_non_quota_n_est_pas_rejoue() -> None:
+    """Une requête refusée (400) n'est pas rejouée : rejouer ne servirait à rien."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        return _reponse(400)
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(_requete())
+
+    assert erreur.value.code == "REQUETE_REFUSEE"
+    assert appels == 1
+
+
+# --------------------------------------------------------------------------
+# Modèle indisponible et repli
+# --------------------------------------------------------------------------
+
+
+def test_un_404_bascule_sur_le_modele_de_repli() -> None:
+    """Un modèle retiré du compte fait basculer sur le suivant."""
+    modeles: list[str] = []
+
+    def gestionnaire(requete: httpx.Request) -> httpx.Response:
+        charge = json.loads(requete.content)
+        modeles.append(charge["model"])
+        if charge["model"] == "openai/gpt-oss-120b":
+            return _reponse(404, corps={"error": {"message": "no access"}})
+        return _reponse(200, corps={
+            "model": "openai/gpt-oss-20b",
+            "choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_time": 0.1},
+        })
+
+    fournisseur = _fournisseur(gestionnaire)
+    reponse = fournisseur.completer(_requete())
+
+    assert modeles[0] == "openai/gpt-oss-120b"
+    assert modeles[1] == "openai/gpt-oss-20b"
+    # La trace conserve le modèle **réellement** utilisé.
+    assert reponse.modele == "openai/gpt-oss-20b"
+
+
+def test_un_404_sur_tous_les_modeles_leve_une_erreur() -> None:
+    """Si aucun modèle de la chaîne n'est accessible, l'erreur est explicite."""
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return _reponse(404, corps={"error": {"message": "no access"}})
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(ModeleIndisponible):
+        fournisseur.completer(_requete())
+
+
+# --------------------------------------------------------------------------
+# Circuit breaker
+# --------------------------------------------------------------------------
+
+
+def test_le_circuit_s_ouvre_apres_cinq_echecs() -> None:
+    """Cinq échecs consécutifs ouvrent le circuit : plus aucun appel part."""
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return _reponse(500)
+
+    fournisseur = _fournisseur(gestionnaire, max_retries=0)
+    for _ in range(5):
+        with pytest.raises(ErreurLLM):
+            fournisseur.completer(_requete())
+
+    assert fournisseur.breaker.ouvert is True
+
+    # Un appel supplémentaire ne touche plus le réseau.
+    with pytest.raises(CircuitOuvert):
+        fournisseur.completer(_requete())
+
+
+def test_un_succes_referme_le_circuit() -> None:
+    """Un appel réussi remet le compteur d'échecs à zéro."""
+
+    def gestionnaire(requete: httpx.Request) -> httpx.Response:
+        if "compteur" not in gestionnaire.__dict__:
+            gestionnaire.__dict__["compteur"] = 0
+        gestionnaire.__dict__["compteur"] += 1
+        if gestionnaire.__dict__["compteur"] <= 3:
+            return _reponse(500)
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire, max_retries=0)
+    for _ in range(3):
+        with pytest.raises(ErreurLLM):
+            fournisseur.completer(_requete())
+
+    fournisseur.completer(_requete())
+
+    assert fournisseur.breaker.ouvert is False
+
+
+def test_le_circuit_se_referme_apres_son_duree() -> None:
+    """Le circuit se referme tout seul : le service ne reste pas bloqué."""
+    breaker = CircuitBreaker(seuil=1, duree_s=0.01)
+    breaker.enregistrer_echec()
+    assert breaker.ouvert is True
+
+    import time
+
+    time.sleep(0.02)
+
+    assert breaker.ouvert is False
+
+
+# --------------------------------------------------------------------------
+# Confidentialité
+# --------------------------------------------------------------------------
+
+
+def test_le_journal_ne_contient_ni_contenu_ni_cle(caplog) -> None:
+    """Le journal du fournisseur ne mentionne ni la clé ni le contenu."""
+    import logging
+
+    caplog.set_level(logging.DEBUG, logger="workadapt.llm")
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return _reponse(429, entetes={"retry-after": "1"})
+
+    fournisseur = _fournisseur(gestionnaire, cle="gsk_super_secret")
+    with pytest.raises(QuotaDepasse):
+        fournisseur.completer(_requete())
+
+    journal = "\n".join(record.getMessage() for record in caplog.records)
+    assert "gsk_super_secret" not in journal
+    assert "Analyse ce document" not in journal
+
+
+def test_sans_cle_aucun_appel_n_est_tente() -> None:
+    """Sans clé, le fournisseur refuse de partir : aucun appel sortant."""
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("aucun appel ne doit partir")
+
+    fournisseur = _fournisseur(gestionnaire, cle="")
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(_requete())
+
+    assert erreur.value.code == "FOURNISSEUR_NON_CONFIGURE"
+
+
+def test_le_smoke_test_liste_les_modeles_sans_secret() -> None:
+    """Le smoke test renvoie les identifiants observés, jamais la clé."""
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return _reponse(200, corps={"data": [{"id": "openai/gpt-oss-120b"}]})
+
+    fournisseur = _fournisseur(gestionnaire, cle="gsk_super_secret")
+    etat = fournisseur.smoke_test()
+
+    assert etat["configure"] is True
+    assert etat["statut"] == 200
+    assert etat["modeles"] == ["openai/gpt-oss-120b"]
+    assert "gsk_super_secret" not in json.dumps(etat)

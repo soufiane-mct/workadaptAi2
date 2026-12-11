@@ -63,6 +63,11 @@ def clean_tables() -> Iterator[None]:
         # `TRUNCATE ... CASCADE` n'a pas besoin d'un ordre de dépendance et
         # `sorted_tables` avertit sur les cycles de clés étrangères du schéma.
         tables = ", ".join(f'"{table.name}"' for table in Base.metadata.tables.values())
+        # Un délai d'attente de verrou évite que la suite **se fige
+        # silencieusement** si une connexion a laissé une transaction
+        # ouverte : l'attente finit par échouer avec un message
+        # explicite, au lieu de bloquer indéfiniment sans trace.
+        connection.execute(text("SET LOCAL lock_timeout = '15s'"))
         connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     yield
 

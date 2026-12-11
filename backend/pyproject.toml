@@ -15,12 +15,12 @@ dependencies = [
   "pyjwt>=2.9,<3",
   "pypdf>=5.1,<8",
   "python-multipart>=0.0.20,<1",
+  "httpx>=0.27,<1",
 ]
 
 [project.optional-dependencies]
 dev = [
   "pytest>=8.3,<9",
-  "httpx>=0.27,<1",
   "ruff>=0.7,<1",
   "mypy>=1.13,<2",
 ]
@@ -31,6 +31,17 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+# Les prompts d'agents et les données du catalogue sont des **fichiers**,
+# pas du code : sans cette déclaration, une construction en roue les
+# laisserait dehors et le produit échouerait au premier appel d'agent.
+#
+# Les clés sont les **paquets réels** (`app`, `app.services`) : les
+# dossiers `prompts/` et `data/` ne contiennent pas de `__init__.py`, ils
+# ne sont donc pas des paquets pour setuptools.
+[tool.setuptools.package-data]
+"app.services" = ["prompts/*.md"]
+"app" = ["data/*.json"]
 
 [tool.ruff]
 line-length = 100

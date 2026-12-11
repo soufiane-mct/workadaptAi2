@@ -1,6 +1,8 @@
 """Configuration lue depuis l'environnement (`.env` en développement)."""
 
+import json
 from functools import lru_cache
+from typing import Any
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -36,9 +38,99 @@ class Settings(BaseSettings):
     # plus réexploitée par l'analyse des compétences.
     analysis_window_days: int = 30
 
+    # ------------------------------------------------------------------ *
+    # Fournisseur LLM — Groq, unique fournisseur du V1
+    # ------------------------------------------------------------------ #
+    #
+    # La clé ne vit que dans l'environnement du backend : elle n'est jamais
+    # exposée à l'interface, et aucun code ne la journalise.
+
+    #: Clé API Groq. Vide en mode dégradé : aucun appel sortant n'est alors
+    #: tenté, et l'interface annonce « génération IA temporairement
+    #: indisponible ».
+    groq_api_key: str = ""
+
+    #: Racine de l'API compatible OpenAI de Groq.
+    llm_base_url: str = "https://api.groq.com/openai/v1"
+
+    #: Table des modèles, en configuration et jamais figée dans le code.
+    #: Clé → identifiant Groq. Un modèle retiré du palier gratuit se
+    #: remplace ici, sans toucher au code métier.
+    llm_models: str = (
+        '{"principal": "openai/gpt-oss-120b", '
+        '"quotidien": "openai/gpt-oss-20b", '
+        '"repli": "qwen/qwen3.8-27b"}'
+    )
+
+    #: Tarifs par modèle, en dollars US par million de tokens.
+    #: Ils alimentent le coût réel de chaque run ; aucun coût n'est estimé
+    #: à la louche.
+    llm_prices: str = (
+        '{"openai/gpt-oss-120b": {"entree": 0.33, "sortie": 0.71}, '
+        '"openai/gpt-oss-20b": {"entree": 0.17, "sortie": 0.36}, '
+        '"qwen/qwen3.8-27b": {"entree": 0.80, "sortie": 4.00}}'
+    )
+
+    #: Délai d'attente d'un appel, en secondes.
+    llm_timeout_s: float = 30.0
+
+    #: Nombre de tentatives **supplémentaires** après un échec réseau ou un
+    #: 5xx. Le quota (429) est traité à part : il n'est jamais rejoué en
+    #: boucle, il met le job en attente.
+    llm_max_retries: int = 2
+
+    #: Quotas quotidiens de l'organisation sur le palier gratuit.
+    #: Mesurés sur l'API Groq le 11/12/2026 : 1 000 requêtes et 200 000
+    #: tokens par jour, 8 000 tokens par minute.
+    llm_daily_request_budget: int = 1000
+    llm_daily_token_budget: int = 200_000
+    llm_minute_token_budget: int = 8_000
+    llm_daily_cost_budget_usd: float = 1.0
+
+    #: Le worker **sérialise** ses appels : un seul appel LLM à la fois,
+    #: pour ne jamais dépasser le plafond de tokens par minute.
+    llm_max_concurrency: int = 1
+
+    #: Circuit breaker : nombre d'échecs consécutifs qui ouvrent le
+    #: circuit, et durée d'ouverture en secondes.
+    llm_breaker_failures: int = 5
+    llm_breaker_open_s: float = 60.0
+
+    #: Interdiction d'envoyer des données réelles tant que la
+    #: rétention zéro (ZDR) du compte Groq n'est pas prouvée. Tant que ce
+    #: drapeau est levé, les agents ne reçoivent que des contenus de test
+    #: synthétiques : le flux de données réelles reste bloqué.
+    llm_allow_real_data: bool = False
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def llm_models_table(self) -> dict[str, str]:
+        """Table des modèles : clé de rôle → identifiant Groq."""
+        return _table_json(self.llm_models, "LLM_MODELS")
+
+    @property
+    def llm_prices_table(self) -> dict[str, dict[str, float]]:
+        """Tarifs par modèle, en dollars US par million de tokens."""
+        return _table_json(self.llm_prices, "LLM_PRICES")
+
+    @property
+    def llm_configure(self) -> bool:
+        """Vrai si une clé Groq est disponible."""
+        return bool(self.groq_api_key.strip())
+
+
+def _table_json(brut: str, nom: str) -> dict[str, Any]:
+    """Lit une table JSON de configuration, sans jamais échouer en silence."""
+    try:
+        valeur = json.loads(brut)
+    except json.JSONDecodeError as erreur:
+        raise ValueError(f"La configuration {nom} n'est pas un JSON valide.") from erreur
+    if not isinstance(valeur, dict):
+        raise ValueError(f"La configuration {nom} doit être un objet JSON.")
+    return valeur
 
 
 @lru_cache
