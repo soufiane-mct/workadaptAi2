@@ -54,6 +54,108 @@ L'instance n'écoute que sur la boucle locale : `listen_addresses =
 `.env.example`). Les migrations sont versionnées dans `migrations/versions/` ;
 `alembic check` doit rester silencieux après toute modification de modèle.
 
+## Exploitation : installation, mise à jour, sauvegarde et restauration
+
+Quatre commandes d'exploitation couvrent le cycle de vie d'une
+installation. Elles sont **scriptées** et **répétables** : aucune ne
+suppose une manipulation manuelle de la base.
+
+### Installer une entreprise
+
+```powershell
+cd backend
+.\scripts\install-entreprise.ps1 -Nom "Entreprise SA" -EmailAdmin admin@exemple.fr -CreerBase
+```
+
+L'installation :
+
+1. crée la base si elle n'existe pas ;
+2. applique les migrations Alembic ;
+3. crée l'organisation de l'installation (mono-entreprise V1) ;
+4. écrit la **version initiale** du catalogue des outils ;
+5. provisionne le compte administrateur, avec un mot de passe provisoire
+   **unique**, affiché **une seule fois** ;
+6. écrit le fichier `.env` de l'installation, avec un secret de signature
+   **généré** — jamais une valeur par défaut.
+
+Le mot de passe provisoire n'existe qu'en clair dans la sortie de la
+commande : la base n'en conserve que le hachage, et le journal d'audit
+n'en dit rien. Il doit être changé à la première connexion.
+
+Un secret de signature déjà personnalisé dans le `.env` n'est **jamais**
+écrasé silencieusement : l'installation est refusée, et `-ForceSecret`
+est nécessaire pour le faire volontairement.
+
+L'URL de la base est reprise de la configuration de l'installation
+(`DATABASE_URL`) : seule le nom de la base est remplacé. La commande
+équivalente, en Python, est :
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.install_entreprise_t9 --nom "Entreprise SA" --email-admin admin@exemple.fr
+```
+
+### Mettre à jour le schéma
+
+```powershell
+.\scripts\update-db.ps1              # monte toutes les migrations
+.\scripts\update-db.ps1 -Verifier    # monte, puis contrôle la dérive
+.\scripts\update-db.ps1 -Rollback -Steps 1   # redescend d'une version
+```
+
+L'état courant du schéma est affiché **avant** l'opération : c'est le
+point de retour, et il doit être connu. Après une montée, le contrôle de
+dérive (`alembic check`) est systématique : une base que le code et le
+schéma ne décrivent pas de la même façon ne pourra pas être mise à jour
+au prochain déploiement.
+
+### Sauvegarder et restaurer
+
+```powershell
+.\scripts\dump-db.ps1                       # -> backend\backup\workadapt-AAAA-MM-JJ.sql
+.\scripts\restore-db.ps1 -File .\backup\workadapt-2026-12-13.sql
+.\scripts\restore-db.ps1 -File ... -Database workadapt_test -Force
+```
+
+La restauration est destructive : la sauvegarde contient les ordres de
+suppression et de recréation. Le script refuse donc de restaurer dans
+une base existante sans `-Force`, et il s'arrête au premier ordre en
+erreur (`ON_ERROR_STOP=1`) : une restauration à moitié faite ne passe
+jamais pour une restauration réussie.
+
+### La preuve que la restauration fonctionne
+
+Une sauvegarde dont la restauration n'a jamais été essayée n'est pas une
+sauvegarde : c'est un fichier que l'on découvre le jour du sinistre.
+L'outil suivant **fait** la restauration, sur deux bases jetables, et
+compare ce qui se trouve de l'autre côté :
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.verif_restauration_t9
+```
+
+Il crée deux bases `workadapt_restaure_*`, y installe un marqueur
+(empreinte, nombre de lignes, somme des mesures), produit une sauvegarde
+avec `pg_dump`, la restaure avec `psql`, puis compare source et cible.
+Les bases jetables sont supprimées à la fin ; aucune base de travail
+n'est touchée. Le test `tests/test_restauration.py` rejoue cette preuve
+dans la suite de tests.
+
+### Installer la base comme service Windows
+
+```powershell
+.\scripts\install-db-service.ps1       # PowerShell administrateur
+.\scripts\install-db-service.ps1 -Remove
+```
+
+Le service est enregistré avec `pg_ctl register`, démarré
+automatiquement, et surveillé par le superviseur Windows : en cas
+d'arrêt inattendu, il redémarre trois fois, avec une minute d'attente
+entre chaque tentative.
+
+> L'enregistrement d'un service exige un **PowerShell élevé**. Le service
+> s'exécute avec le compte local système, qui doit avoir accès au
+> répertoire de données.
+
 ## API et environnement
 
 ```powershell

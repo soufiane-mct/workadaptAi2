@@ -1,4 +1,4 @@
-<#
+﻿<#
 Ouvre un client psql sur la base WorkAdapt.
 
   .\scripts\psql.ps1

@@ -63,11 +63,23 @@ EXTENSIONS = {
     ".xml",
 }
 
+#: Extensions pour lesquelles un BOM UTF-8 est **requis**.
+#:
+#: Windows PowerShell 5.1 — le seul interpréteur présent sur les machines
+#: d'exploitation — ne décode un fichier `.ps1` en UTF-8 que si le
+#: marqueur d'ordre des octets est là. Sans lui, les accents des messages
+#: d'exploitation s'affichent dégradés dans la console : c'est exactement
+#: le défaut que ce contrôle cherche à empêcher, mais déplacé de Python
+#: vers PowerShell. Le marqueur est donc **exigé** pour ces fichiers, et
+#: **interdit** partout ailleurs.
+EXTENSIONS_BOM_REQUIS = {".ps1"}
+
 #: Fichiers dont le contenu vient d'un outil externe et n'est pas du texte
 #: français : ils sont contrôlés pour l'encodage, mais pas pour les accents.
 BINAIRES_OU_EXTERNES = {
     "frontend/package-lock.json",
 }
+
 
 def fichiers_texte() -> list[Path]:
     """Tous les fichiers textuels du dépôt, hors dépendances et artefacts."""
@@ -92,10 +104,18 @@ def main() -> int:  # pragma: no cover - outil de vérification
         relatif = chemin.relative_to(RACINE).as_posix()
         controles += 1
         octets = chemin.read_bytes()
-        if octets.startswith(b"\xef\xbb\xbf"):
+        a_bom = octets.startswith(b"\xef\xbb\xbf")
+        bom_attendu = chemin.suffix.lower() in EXTENSIONS_BOM_REQUIS
+        if a_bom and not bom_attendu:
             problemes.append(f"{relatif} : marque d'ordre des octets (BOM)")
+        if bom_attendu and not a_bom:
+            problemes.append(
+                f"{relatif} : marque d'ordre des octets (BOM) absent — "
+                "Windows PowerShell 5.1 dégraderait les accents de ce fichier"
+            )
+        contenu = octets[3:] if a_bom else octets
         try:
-            texte = octets.decode("utf-8")
+            texte = contenu.decode("utf-8")
         except UnicodeDecodeError as erreur:
             problemes.append(f"{relatif} : encodage non UTF-8 ({erreur})")
             continue
@@ -113,7 +133,8 @@ def main() -> int:  # pragma: no cover - outil de vérification
         for probleme in problemes:
             print(f"PROBLEME : {probleme}")
         return 1
-    print("OK : encodage UTF-8 sans BOM et aucun caractère parasite dans le dépôt.")
+    print("OK : encodage UTF-8 vérifié partout, BOM exigé pour les seuls scripts")
+    print("PowerShell, et aucun caractère parasite dans le dépôt.")
     return 0
 
 

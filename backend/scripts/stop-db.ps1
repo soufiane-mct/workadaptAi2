@@ -1,4 +1,4 @@
-<#
+﻿<#
 Arrête l'instance PostgreSQL locale de WorkAdapt.
 
   .\scripts\stop-db.ps1

@@ -1,4 +1,4 @@
-<#
+﻿<#
 Sauvegarde la base WorkAdapt (structure et données) dans un fichier SQL.
 
   .\scripts\dump-db.ps1                    # backend\backup\workadapt-AAAA-MM-JJ.sql

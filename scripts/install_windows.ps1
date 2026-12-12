@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$ExePath = "",
     [string]$TaskName = "WorkAdaptAgent",
     [switch]$Disabled

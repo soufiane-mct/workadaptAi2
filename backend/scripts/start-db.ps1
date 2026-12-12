@@ -1,4 +1,4 @@
-<#
+﻿<#
 Démarre l'instance PostgreSQL locale de WorkAdapt (installation portable).
 
   .\scripts\start-db.ps1

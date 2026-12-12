@@ -1,4 +1,4 @@
-<#
+﻿<#
 Démarre la base WorkAdapt puis ouvre pgAdmin 4 avec la carte de connexion.
 
   .\scripts\open-pgadmin.ps1
