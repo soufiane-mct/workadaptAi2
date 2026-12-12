@@ -174,6 +174,20 @@ export interface ServerGap {
   priority_updated_at: string;
   confidence: number;
   inference: string;
+  /**
+   * Origine de l'inférence : règle du serveur, ou rédaction par un agent.
+   *
+   * Décidée par le serveur : l'interface ne la devine pas.
+   */
+  inference_origin: string;
+  /** Modèle **réellement** utilisé, quand l'inférence vient d'un agent. */
+  inference_model?: string | null;
+  /** Date de production de l'inférence. */
+  inference_at?: string | null;
+  /** Faits **cités** par l'inférence, avec leur portée. */
+  inference_sources?: { id: string; portee: string }[];
+  /** Divergence détectée par le serveur entre déclaration et observation. */
+  inference_divergence?: { nature: string; texte: string } | null;
   sources: string[];
   recommended_formats: string[];
   observed_facts: ServerObservedFact[];

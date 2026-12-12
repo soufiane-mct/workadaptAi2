@@ -174,7 +174,20 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
                 priority=ecart.priority,
                 priority_updated_at=ecart.priority_updated_at,
                 confidence=confiance,
-                inference=ecart.inference,
+                # Le texte servi est celui que le serveur compose : une
+                # inférence d'agent est reprise telle quelle, une règle du
+                # serveur porte toujours son marqueur. L'interface ne
+                # décide jamais de la provenance.
+                inference=analysis.inference_ecart(ecart, session=session),
+                inference_origin=ecart.inference_origin,
+                inference_model=ecart.inference_model,
+                inference_at=ecart.inference_at,
+                inference_sources=list(ecart.inference_sources or []),
+                inference_divergence=(
+                    dict(ecart.inference_divergence)
+                    if ecart.inference_divergence
+                    else None
+                ),
                 sources=list(ecart.sources or []),
                 recommended_formats=list(ecart.recommended_formats or []),
                 observed_facts=[

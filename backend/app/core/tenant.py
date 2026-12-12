@@ -137,6 +137,24 @@ def contexte_organization(organisation: uuid.UUID | str) -> Iterator[uuid.UUID]:
         _organisation_courante.reset(jeton)
 
 
+def slug_organisation_courante(session: Session) -> str | None:
+    """Slug de l'organisation courante, ou `None` si elle n'est pas connue.
+
+    Le registre des entreprises est **global** : cette lecture ne porte
+    sur aucune donnée d'entreprise, seulement sur la ligne qui nomme le
+    périmètre courant.
+    """
+    from app.models import Organization
+
+    organisation = organization_courante()
+    if organisation is None:
+        return None
+    slug = session.scalar(
+        select(Organization.slug).where(Organization.id == organisation)
+    )
+    return str(slug) if slug else None
+
+
 @contextmanager
 def _exception_cloisonnement() -> Iterator[None]:
     """Suspend temporairement le cloisonnement."""

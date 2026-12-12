@@ -5,6 +5,7 @@ import {
   FORMAT_LABELS,
   GAP_LIFECYCLE_LABELS,
   SKILL_SOURCE_LABELS,
+  SkillGap,
   TrainingFormat,
 } from '../../core/models';
 import { DataService } from '../../core/data/data.service';
@@ -107,8 +108,54 @@ import { DataService } from '../../core/data/data.service';
                 }
               </div>
 
-              <h3 class="sub">Inférence de l’IA</h3>
+              <h3 class="sub">{{ inferenceTitle(g) }}</h3>
               <p class="note note--info">{{ g.inference }}</p>
+
+              <div class="chips" style="margin-top: 8px">
+                <span class="wa-chip" [class]="inferenceClass(g)">{{ inferenceLabel(g) }}</span>
+                @if (g.inferenceOrigin === 'AGENT') {
+                  @if (g.inferenceAt) {
+                    <span class="wa-chip wa-chip--neutral">le {{ day(g.inferenceAt) }}</span>
+                  }
+                  @if (g.inferenceModel) {
+                    <span class="wa-chip wa-chip--neutral">modèle {{ g.inferenceModel }}</span>
+                  }
+                }
+              </div>
+
+              @if (g.inferenceOrigin === 'AGENT') {
+                <p class="wa-small wa-muted" style="margin-top: 8px">
+                  Ce texte a été rédigé par un agent à partir des faits listés ci-dessus, puis
+                  validé par le serveur. Aucun niveau, aucune cible, aucune priorité et aucun
+                  statut n’a été modifié par l’agent.
+                </p>
+              } @else {
+                <p class="wa-small wa-muted" style="margin-top: 8px">
+                  Ce texte est produit par les règles du serveur à partir des faits listés
+                  ci-dessus. Aucun agent n’a produit d’inférence pour cet écart.
+                </p>
+              }
+
+              @if (g.inferenceDivergence) {
+                <p class="note" style="margin-top: 10px">
+                  <strong>Divergence détectée par le serveur.</strong>
+                  {{ g.inferenceDivergence.texte }}
+                </p>
+              }
+
+              @if ((g.inferenceSources ?? []).length > 0) {
+                <h4 class="sub">Faits cités par l’inférence</h4>
+                <div class="list">
+                  @for (source of g.inferenceSources; track source.id) {
+                    <div class="row" style="align-items: flex-start">
+                      <span class="icon-round material-symbols-outlined">fact_check</span>
+                      <div class="row__main">
+                        <p>{{ source.portee }}</p>
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
             </section>
 
             <section class="panel">
@@ -307,6 +354,33 @@ export class GapDetailPage {
       SKILL_SOURCE_LABELS[source as keyof typeof SKILL_SOURCE_LABELS] ??
       source
     );
+  }
+
+  /**
+   * Titre de la section d'inférence.
+   *
+   * Il suit l'origine réelle de l'inférence : une règle du serveur n'est
+   * jamais présentée comme une production d'IA.
+   */
+  inferenceTitle(gap: SkillGap): string {
+    return gap.inferenceOrigin === 'AGENT'
+      ? 'Inférence de l’IA'
+      : 'Inférence — règle du serveur';
+  }
+
+  /**
+   * Origine de l'inférence : règle du serveur, ou rédaction par un agent.
+   *
+   * La valeur vient du serveur : l'interface ne la devine pas.
+   */
+  inferenceLabel(gap: SkillGap): string {
+    return gap.inferenceOrigin === 'AGENT' ? 'Généré' : 'Règle serveur';
+  }
+
+  inferenceClass(gap: SkillGap): string {
+    return gap.inferenceOrigin === 'AGENT'
+      ? 'wa-chip wa-chip--info'
+      : 'wa-chip wa-chip--neutral';
   }
 
   causeLabel(cause: string): string {

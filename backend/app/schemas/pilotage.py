@@ -43,6 +43,33 @@ class AuditEntryOut(BaseModel):
     ip: str | None
 
 
+class AnalyseQuotidienneOut(BaseModel):
+    """Compte rendu du dépôt de l'analyse quotidienne des écarts.
+
+    Le compte rendu est **agrégé** : il ne contient ni matricule, ni nom, ni
+    e-mail. Il dit ce qui a été examiné, ce qui était déjà à jour, ce qui a
+    été déposé, et — le cas échéant — pourquoi l'analyse n'a pas pu être
+    engagée.
+    """
+
+    #: Nombre d'écarts ouverts examinés par le serveur.
+    ecarts_examines: int
+    #: Nombre d'écarts dont l'inférence était déjà à jour.
+    ecarts_en_cache: int
+    #: Nombre d'écarts retenus pour un lot.
+    ecarts_a_analyser: int
+    #: Nombre de lots déposés dans la file.
+    lots: int
+    #: Nombre de collaborateurs écartés (consentement absent, ou fait absent).
+    collaborateurs_ecartes: int
+    #: Travaux déposés, par identifiant.
+    jobs: list[str] = Field(default_factory=list)
+    #: Motif du blocage, quand l'analyse n'a pas pu être engagée.
+    bloque: str | None = None
+    #: Message lisible, destiné aux ressources humaines.
+    message: str | None = None
+
+
 class KpiOut(BaseModel):
     """Un KPI calculé sur les données réelles."""
 

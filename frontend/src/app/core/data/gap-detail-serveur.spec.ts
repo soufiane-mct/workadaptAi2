@@ -31,6 +31,7 @@ describe('Détail d’un écart — mode serveur', () => {
       priority: 'HIGH',
       confidence: 0.5,
       inference: 'Compétence déclarée dans le profil.',
+      inferenceOrigin: 'DETERMINISTE',
       sources: ['DECLARED'],
       observedFacts: [],
       recommendedFormats: ['PRACTICAL'],

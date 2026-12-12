@@ -31,6 +31,7 @@ from app.models.enums import (
     GapBasis,
     GapLifecycle,
     GapPriority,
+    InferenceOrigin,
     SkillChangeCause,
     SkillSource,
 )
@@ -159,6 +160,68 @@ class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # -- Traçabilité de l'inférence ---------------------------------------
+    #
+    # L'inférence affichée porte toujours son origine : une déduction
+    # rédigée par un agent et une règle du serveur ne se confondent jamais.
+    # Ces informations sont **écrites par le serveur** : elles ne sont
+    # jamais recopiées depuis la sortie du modèle.
+
+    #: Origine de l'inférence : règle du serveur, ou rédaction par un agent.
+    inference_origin: Mapped[InferenceOrigin] = mapped_column(
+        enum_type(InferenceOrigin, "inference_origin"),
+        nullable=False,
+        server_default=InferenceOrigin.DETERMINISTE.value,
+        default=InferenceOrigin.DETERMINISTE,
+        comment="Origine de l'inférence : règle du serveur ou rédaction par un agent",
+    )
+    #: Modèle **réellement** utilisé, quand l'inférence vient d'un agent.
+    inference_model: Mapped[str | None] = mapped_column(
+        String(120),
+        nullable=True,
+        comment="Modèle réellement utilisé pour produire l'inférence",
+    )
+    #: Date de production de l'inférence.
+    inference_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Date de production de l'inférence",
+    )
+    #: Exécution d'agent à l'origine de l'inférence.
+    #:
+    #: Elle est **effacée** si la trace d'exécution disparaît : l'inférence,
+    #: elle, reste affichée telle quelle.
+    inference_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Exécution d'agent ayant produit l'inférence",
+    )
+    #: Empreinte du contenu de l'écart au moment de l'inférence.
+    #:
+    #: C'est la clé de **cache** : à contenu identique, l'inférence n'est
+    #: pas régénérée. À contenu modifié — niveau, faits, divergence — elle
+    #: l'est.
+    inference_hash: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+        comment="Empreinte du contenu de l'écart au moment de l'inférence",
+    )
+    #: Faits **cités** par l'inférence, avec leur portée.
+    inference_sources: Mapped[list[Any]] = mapped_column(
+        JSONType,
+        nullable=False,
+        default=list,
+        comment="Faits cités par l'inférence, avec leur portée",
+    )
+    #: Divergence détectée par le serveur entre déclaration et observation.
+    inference_divergence: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONType,
+        nullable=True,
+        comment="Divergence détectée par le serveur entre déclaration et observation",
+    )
 
 
 class Evidence(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):

@@ -26,7 +26,7 @@ import logging
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -336,6 +336,73 @@ def _controler_ancrages(
 CLES_PRIVEES = ("employee_id", "kind")
 
 
+def _controler_faits(charge: dict[str, Any], payload: dict[str, Any]) -> None:
+    """Refuse une inférence qui ne s'appuie pas sur le catalogue reçu.
+
+    L'agent « analyste » rédige une inférence **par écart**. Il doit
+    reprendre l'identifiant de l'écart tel qu'il lui a été donné, y citer
+    des faits qui appartiennent à cet écart, et y annoncer la cible du
+    serveur. Toute autre production est refusée **entière** : une inférence
+    qui s'appuie sur un fait inventé, ou qui annonce une autre cible, n'est
+    pas une inférence.
+
+    La divergence, elle, est **détectée par le serveur** : l'agent peut la
+    redécliner, il ne peut pas en inventer une.
+    """
+    catalogue = payload.get("ecarts")
+    if not isinstance(catalogue, list) or not catalogue:
+        raise SortieInvalide(
+            "Le travail ne porte aucun catalogue « ecarts » : impossible de "
+            "vérifier l’ancrage de la sortie."
+        )
+
+    cibles = {
+        str(entree.get("id")): entree
+        for entree in catalogue
+        if isinstance(entree, dict) and entree.get("id")
+    }
+    inferences = charge.get("inferences")
+    if not isinstance(inferences, list):
+        raise SortieInvalide(
+            "La sortie de l’agent « analyste » ne porte aucune inférence."
+        )
+
+    for inference in inferences:
+        if not isinstance(inference, dict):
+            continue
+        identifiant = str(inference.get("ecart") or "").strip()
+        cible = cibles.get(identifiant)
+        if cible is None:
+            raise SortieInvalide(
+                "Une inférence ne désigne aucun écart de ce que le serveur a proposé."
+            )
+        if int(inference.get("cible") or 0) != int(cible.get("cible") or 0):
+            raise SortieInvalide(
+                "Une inférence annonce une cible différente de celle du serveur."
+            )
+        faits = inference.get("faits")
+        if not isinstance(faits, list) or not faits:
+            raise SortieInvalide(
+                "Une inférence ne cite aucun fait : elle ne repose sur rien."
+            )
+        connus = {
+            str(fait.get("id"))
+            for fait in (cible.get("faits") or [])
+            if isinstance(fait, dict)
+        }
+        for cite in faits:
+            if not isinstance(cite, dict):
+                continue
+            if str(cite.get("fait") or "").strip() not in connus:
+                raise SortieInvalide(
+                    "Une inférence cite un fait qui n’appartient pas à son écart."
+                )
+        if inference.get("divergence") and not cible.get("divergence"):
+            raise SortieInvalide(
+                "Une inférence annonce une divergence que le serveur n’a pas détectée."
+            )
+
+
 def _applicateur_de(nom_agent: str) -> applicateurs.Applicateur | None:
     """Applicateur d'un agent, s'il en a un.
 
@@ -570,6 +637,10 @@ def traiter_job(
             # une source absente voit sa sortie entière rejetée.
             charge = verifier_et_corriger(charge, job.payload)
             _controler_citations(charge)
+        elif agent.politique_citations == "FAIT":
+            # L'inférence d'écart doit s'appuyer sur les **faits** que le
+            # serveur a proposés, et annoncer la cible du serveur.
+            _controler_faits(charge, job.payload)
         else:
             _controler_ancrages(charge, job.payload, agent.politique_citations)
     except SortieInvalide as erreur:
@@ -723,12 +794,66 @@ def reprendre(session: Session) -> int:
     return nombre
 
 
+#: Horodatage du **dernier** déclenchement de l'analyse quotidienne.
+#:
+#: Il ne sert qu'à limiter la fréquence des lectures : le dépôt, lui, est
+#: idempotent, et le cache par contenu évite tout appel inutile.
+DERNIER_ANALYSE: datetime | None = None
+
+#: Intervalle minimal entre deux déclenchements de l'analyse quotidienne.
+INTERVALLE_ANALYSE_S = 3_600
+
+
+def declencher_analyse_quotidienne(session: Session, *, jour: date | None = None) -> int:
+    """Dépose l'analyse quotidienne, pour chaque organisation de la plateforme.
+
+    Le déclenchement est **idempotent** : le dépôt est absorbé par la clé
+    d'idempotence de la file, et le cache par contenu évite de renvoyer au
+    modèle un écart déjà pourvu. La fonction peut donc être appelée à
+    chaque tour de boucle : elle ne coûte un appel que lorsqu'il y a
+    réellement quelque chose de nouveau à produire.
+
+    Elle renvoie le nombre de lots déposés.
+    """
+    global DERNIER_ANALYSE
+
+    maintenant = datetime.now(UTC)
+    if (
+        DERNIER_ANALYSE is not None
+        and (maintenant - DERNIER_ANALYSE).total_seconds() < INTERVALLE_ANALYSE_S
+    ):
+        return 0
+    DERNIER_ANALYSE = maintenant
+
+    from app.agents import analyst
+    from app.core.tenant import contexte_organization, portee_plateforme
+    from app.models import Organization
+
+    jour = jour or maintenant.date()
+    with portee_plateforme():
+        organisations = list(session.scalars(select(Organization.id)).all())
+
+    total = 0
+    for organisation_id in organisations:
+        with contexte_organization(organisation_id):
+            resultat = analyst.deposer_analyse_quotidienne(session, jour=jour)
+            total += resultat.lots
+    session.commit()
+    if total:
+        journal.info("%d lot(s) d'analyse quotidienne deposes", total)
+    return total
+
+
 def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) -> None:
     """Boucle continue du worker.
 
     Elle est prévue pour un processus dédié (`python -m app.worker`). Le
     service HTTP ne traite aucun job : la séparation évite qu'un pic de
     traffic HTTP retarde une génération.
+
+    L'analyse quotidienne des écarts y est **déclenchée** : une fois par
+    jour, l'analyse est déposée pour chaque organisation, puis c'est la
+    file qui la traite — jamais le service HTTP.
     """
     import time
 
@@ -738,6 +863,7 @@ def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) 
             reprise = reprendre(session)
             if reprise:
                 journal.info("%d job(s) repris", reprise)
+            declencher_analyse_quotidienne(session)
             resultats = executer(session, max_jobs=max_jobs)
             if not resultats:
                 time.sleep(intervalle_s)

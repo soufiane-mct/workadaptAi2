@@ -111,6 +111,7 @@ def charger() -> None:
     niveau du module créerait un cycle.
     """
     from app.agents import (  # noqa: F401  (enregistrent l'applicateur)
+        analyst,
         certifier,
         examiner,
         trainer,

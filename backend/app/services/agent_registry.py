@@ -72,7 +72,10 @@ class Agent:
     #: - `ELEMENT` : chaque élément produit doit désigner un item du
     #:   catalogue d'épreuve fourni par le serveur ;
     #: - `PREUVE` : chaque élément produit doit citer une preuve du
-    #:   dossier fourni par le serveur.
+    #:   dossier fourni par le serveur ;
+    #: - `FAIT` : chaque inférence produite doit citer au moins un fait du
+    #:   fil permanent fourni par le serveur, et la cible qu'elle annonce
+    #:   doit être celle du serveur.
     #:
     #: Un curriculum n'est pas extrait d'un document : il est **composé**
     #: à partir d'un catalogue d'unités déjà écrit par le serveur. Lui
@@ -580,6 +583,140 @@ AGENT_CERTIFICATEUR = declarer(
         description=(
             "Dossier de certification : périmètre attesté, niveau, preuves "
             "mobilisées et limites. La délivrance reste au serveur."
+        ),
+    )
+)
+
+
+class FaitCite(BaseModel):
+    """Un fait cité par l'inférence d'un écart.
+
+    `fait` désigne un fait **fourni par le serveur** : il est repris tel
+    quel, et le serveur refuse toute citation qui n'appartient pas à l'écart
+    concerné.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Identifiant du fait, repris **exactement** tel qu'il figure dans la
+    #: liste des faits reçus.
+    fait: str = Field(
+        min_length=1,
+        max_length=64,
+        description=(
+            "Identifiant du fait, repris **exactement** tel qu'il figure dans "
+            "la liste des faits reçus. Toute autre valeur fait rejeter "
+            "l'inférence entière."
+        ),
+    )
+    #: Ce que ce fait appuie, dans l'inférence.
+    portee: str = Field(
+        min_length=10,
+        max_length=400,
+        description=(
+            "Ce que ce fait appuie, en une phrase : ce que le fait montre et "
+            "pourquoi il fonde l'inférence."
+        ),
+    )
+
+
+class InferenceEcart(BaseModel):
+    """L'inférence d'un écart, rédigée par l'agent « analyste ».
+
+    Elle **cite** la cible et les faits : elle ne les recalcule pas. Elle ne
+    modifie aucun niveau : c'est le serveur qui reste l'autorité.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Identifiant de l'écart, repris tel quel depuis le catalogue reçu.
+    ecart: str = Field(
+        min_length=8,
+        max_length=64,
+        description=(
+            "Identifiant de l'écart, repris **exactement** tel qu'il figure "
+            "dans le catalogue reçu. Toute autre valeur fait rejeter "
+            "l'inférence entière."
+        ),
+    )
+    #: Le texte de l'inférence, en deux à quatre phrases.
+    texte: str = Field(
+        min_length=20,
+        max_length=800,
+        description=(
+            "L'inférence en deux à quatre phrases : ce que les faits montrent, "
+            "ce qui reste non évalué, et ce qui est proposé. Ne prononce "
+            "jamais de verdict sur la maîtrise."
+        ),
+    )
+    #: La cible visée, **citée** et non recalculée.
+    cible: int = Field(
+        description=(
+            "La cible visée, reprise **exactement** depuis le catalogue "
+            "reçu. Ne la recalcule pas et ne l'arrondis pas."
+        ),
+    )
+    #: Les faits cités : au moins un, et tous appartenant à cet écart.
+    faits: list[FaitCite] = Field(
+        min_length=1,
+        max_length=20,
+        description=(
+            "Au moins un fait cité, pris **uniquement** dans la liste des "
+            "faits reçus pour cet écart. Un fait inventé fait rejeter "
+            "l'inférence entière."
+        ),
+    )
+    #: La divergence entre l'entretien et le poste, quand elle existe.
+    divergence: str | None = Field(
+        default=None,
+        max_length=400,
+        description=(
+            "La divergence entre ce que le collaborateur déclare et ce que "
+            "son poste montre, **seulement** si le catalogue en porte une. "
+            "Ne signale aucune divergence qui n'est pas dans le catalogue : "
+            "null sinon."
+        ),
+    )
+
+
+class AnalystOutput(BaseModel):
+    """Sortie de l'agent « analyste » : les inférences d'écart du jour.
+
+    La liste porte **exactement** les écarts du catalogue reçu : le serveur
+    vérifie la couverture, et une inférence redondante ou manquante est
+    refusée dans son intégralité.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Inférences produites, dans l'ordre du catalogue du serveur.
+    inferences: list[InferenceEcart] = Field(
+        min_length=1,
+        max_length=30,
+        description=(
+            "Une inférence par écart reçu, dans l'ordre du catalogue, sans "
+            "doublon et sans oubli."
+        ),
+    )
+
+
+#: Agent « analyste ». Il rédige l'inférence d'un écart à partir des faits
+#: que le serveur lui fournit ; il ne modifie aucun niveau et ne décide de
+#: rien.
+AGENT_ANALYSTE = declarer(
+    Agent(
+        nom="analyst",
+        version=1,
+        fichier_prompt="analyst_v1.md",
+        schema_sortie=AnalystOutput,
+        cle_modele="quotidien",
+        max_tokens=4_096,
+        politique_citations="FAIT",
+        rejouable=True,
+        description=(
+            "Inférence d'écart rédigée à partir des faits datés du "
+            "collaborateur : elle cite ses faits, la cible reste celle du "
+            "serveur, aucun niveau n'est modifié."
         ),
     )
 )

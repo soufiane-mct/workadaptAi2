@@ -31,6 +31,7 @@ import {
   InterviewDiagnosticResult,
   InterviewRelance,
   InterviewSession,
+  InferenceOrigin,
   Kpi,
   KpiUnit,
   OnboardingProfile,
@@ -139,6 +140,9 @@ const GAP_STATUSES: GapLifecycle[] = [
 ];
 
 const GAP_BASES: GapBasis[] = ['VERIFIED', 'EXPOSITION'];
+
+/** Origines d'inférence connues : une valeur inattendue retombe sur le serveur. */
+const INFERENCE_ORIGINS: InferenceOrigin[] = ['DETERMINISTE', 'AGENT'];
 
 const PRIORITIES: GapPriority[] = ['HIGH', 'MEDIUM', 'LOW'];
 
@@ -536,6 +540,20 @@ export function toGap(dto: ServerGap, employeeId: string): SkillGap {
       verified: fait.verified,
     })),
     inference: dto.inference,
+    // L'origine de l'inférence vient du serveur : l'interface ne la devine
+    // pas. Une valeur inattendue retombe sur « règle du serveur », qui est
+    // la valeur prudente — mieux vaut afficher une règle du serveur que
+    // présenter une règle comme une production d'agent.
+    inferenceOrigin: oneOf(dto.inference_origin, INFERENCE_ORIGINS, 'DETERMINISTE'),
+    inferenceModel: dto.inference_model ?? null,
+    inferenceAt: dto.inference_at ?? null,
+    inferenceSources: (dto.inference_sources ?? []).map((source) => ({
+      id: source.id,
+      portee: source.portee,
+    })),
+    inferenceDivergence: dto.inference_divergence
+      ? { nature: dto.inference_divergence.nature, texte: dto.inference_divergence.texte }
+      : null,
     sources: dto.sources.filter((source): source is SkillSource =>
       SKILL_SOURCES.includes(source as SkillSource),
     ),

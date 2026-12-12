@@ -12,11 +12,13 @@ Deux surfaces, deux périmètres :
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from app.agents import analyst
 from app.api.deps import require_role
 from app.core.db import get_db
 from app.models import User
 from app.models.enums import Role
 from app.schemas.pilotage import (
+    AnalyseQuotidienneOut,
     AuditEntryOut,
     BoucleOut,
     CertificationsAgregatOut,
@@ -163,3 +165,35 @@ def capturer(
     """Fige l'état actuel des 13 KPI."""
     del current_user
     return KpiCaptureOut(**pilotage.vue_capture(pilotage.capturer_kpis(session)))
+
+
+@router.post("/rh/analyse-quotidienne", response_model=AnalyseQuotidienneOut)
+def lancer_analyse_quotidienne(
+    current_user: User = Depends(_rh_ou_admin),
+    session: Session = Depends(get_db),
+) -> AnalyseQuotidienneOut:
+    """Dépose l'analyse quotidienne des écarts de l'entreprise.
+
+    L'analyse est **agrégée** : tous les écarts encore ouverts sont
+    regroupés en lots, et chaque lot donne lieu à un seul appel. Le service
+    HTTP ne déclenche **jamais** d'appel au fournisseur : il dépose un
+    travail dans la file, et c'est le worker qui le traite.
+
+    Le compte rendu dit ce qui a été examiné, ce qui était déjà à jour, et
+    — si le transfert de données réelles reste bloqué — **pourquoi** l'analyse
+    n'a pas été engagée. Dans ce cas, les écarts conservent l'inférence des
+    règles du serveur, qui le dit explicitement à l'écran.
+    """
+    del current_user
+    resultat = analyst.deposer_analyse_quotidienne(session)
+    session.commit()
+    return AnalyseQuotidienneOut(
+        ecarts_examines=resultat.ecarts_examines,
+        ecarts_en_cache=resultat.ecarts_en_cache,
+        ecarts_a_analyser=resultat.ecarts_a_analyser,
+        lots=resultat.lots,
+        collaborateurs_ecartes=resultat.collaborateurs_ecartes,
+        jobs=list(resultat.jobs),
+        bloque=resultat.bloque,
+        message=resultat.message,
+    )

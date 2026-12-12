@@ -102,9 +102,27 @@ class Settings(BaseSettings):
     #: synthétiques : le flux de données réelles reste bloqué.
     llm_allow_real_data: bool = False
 
+    #: Organisations dont les données sont **explicitement synthétiques**.
+    #:
+    #: Cette liste est la seule porte d'entrée du chemin « charge utile
+    #: synthétique » : une analyse quotidienne déclarée synthétique n'est
+    #: acceptée que si l'organisation courante figure dans cette liste.
+    #: Sans elle, un appel de preuve pourrait contourner le garde-fou du
+    #: fournisseur en contournant aussi l'exigence de ZDR.
+    llm_synthetic_organization_slugs: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def llm_synthetic_organization_list(self) -> list[str]:
+        """Slugs des organisations explicitement synthétiques."""
+        return [
+            slug.strip().lower()
+            for slug in self.llm_synthetic_organization_slugs.split(",")
+            if slug.strip()
+        ]
 
     @property
     def llm_models_table(self) -> dict[str, str]:

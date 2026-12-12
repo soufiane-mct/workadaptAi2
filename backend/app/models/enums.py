@@ -94,6 +94,25 @@ class GapLifecycle(StrEnum):
     SUSPENDU = "SUSPENDU"
 
 
+class InferenceOrigin(StrEnum):
+    """Origine de l'inférence affichée sur un écart.
+
+    `DETERMINISTE` est l'inférence produite par les **règles du serveur** :
+    c'est le filet de sécurité, toujours présent, et son texte le dit
+    explicitement. `AGENT` est une inférence **rédigée** par l'agent
+    « analyste », à partir des faits que le serveur lui a fournis, puis
+    validée par le serveur.
+
+    La valeur est décidée par le serveur : elle n'est jamais recopiée depuis
+    la sortie du modèle.
+    """
+
+    #: Inférence calculée par les règles du serveur.
+    DETERMINISTE = "DETERMINISTE"
+    #: Inférence rédigée par l'agent, validée par le serveur.
+    AGENT = "AGENT"
+
+
 class CollectionSource(StrEnum):
     CV = "CV"
     INTERVIEW = "INTERVIEW"

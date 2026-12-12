@@ -20,6 +20,17 @@ TEST_DATABASE_URL = os.environ.get(
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL
 
+# La base de test est **synthétique par construction** : elle ne contient que
+# des données inventées. L'organisation de test est donc déclarée synthétique,
+# ce qui autorise le chemin « charge utile synthétique » de l'agent analyste.
+# Sans cela, ce chemin serait fermé — et c'est exactement ce que l'on veut
+# ailleurs.
+#
+# La variable doit être positionnée **avant** l'import de l'application : la
+# configuration est lue une seule fois, au premier import. La valeur est
+# vérifiée plus bas, contre la constante du code.
+os.environ.setdefault("LLM_SYNTHETIC_ORGANIZATION_SLUGS", "default")
+
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 
@@ -37,6 +48,14 @@ from app.models import (  # noqa: E402
     User,
 )
 from app.models.enums import RoleSource  # noqa: E402
+
+# La valeur déclarée doit correspondre à la constante du code : une
+# organisation de test renommée ne doit pas laisser le chemin synthétique
+# ouvert sur une autre organisation, ni fermé sur la bonne.
+assert SLUG_ORGANISATION_DEFAUT == "default", (
+    "le slug de l'organisation de test a changé : la déclaration "
+    "synthétique doit être mise à jour"
+)
 
 
 def _ensure_database() -> None:

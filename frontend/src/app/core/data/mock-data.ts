@@ -323,7 +323,8 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
       evidence('gf-d3', day(-1), 'CONNECTED_APP', 'Deux déploiements manuels successifs sur l’API.', true, 0.8),
     ],
     inference:
-      'L’usage régulier de Docker sans optimisation d’image ni automatisation suggère une maîtrise partielle : les gestes de base sont là, la fiabilité industrielle ne l’est pas.',
+      'Règle serveur : l’usage régulier de Docker sans optimisation d’image ni automatisation indique une maîtrise partielle : les gestes de base sont là, la fiabilité industrielle ne l’est pas.',
+    inferenceOrigin: 'DETERMINISTE',
     sources: ['OBSERVED', 'DECLARED'],
     recommendedFormats: ['PRACTICAL', 'PROJECT', 'SIMULATION', 'MULTIMEDIA'],
     status: 'NOUVEAU',
@@ -345,7 +346,8 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
       evidence('gf-c2', day(-6), 'COLLECTOR', 'Aucune session sur un outil d’intégration continue.', true, 0.55),
     ],
     inference:
-      'La compétence est surtout déclarative : peu de pratique observée, échecs de chaîne d’intégration non traités. Le niveau réel est probablement inférieur au niveau déclaré.',
+      'Règle serveur : la compétence est surtout déclarative — peu de pratique observée, échecs de chaîne d’intégration non traités. Le niveau retenu est prudent et ne vaut pas évaluation.',
+    inferenceOrigin: 'DETERMINISTE',
     sources: ['OBSERVED', 'DECLARED'],
     recommendedFormats: ['PRACTICAL', 'SIMULATION', 'PROJECT', 'MULTIMEDIA'],
     status: 'NOUVEAU',
@@ -367,7 +369,8 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
       evidence('gf-k2', day(-3), 'INTERVIEW', 'Aucune pratique réelle mentionnée.', false, 0.5),
     ],
     inference:
-      'Compétence déclarée non vérifiée : aucun usage observé. Une évaluation pratique serait nécessaire avant de conclure à une lacune réelle.',
+      'Règle serveur : compétence déclarée non vérifiée, aucun usage observé. Une évaluation pratique serait nécessaire avant de conclure à une lacune réelle.',
+    inferenceOrigin: 'DETERMINISTE',
     sources: ['DECLARED'],
     recommendedFormats: ['SIMULATION', 'PRACTICAL', 'PROJECT'],
     status: 'EN_ATTENTE',
@@ -389,7 +392,8 @@ export const INITIAL_GAPS: SkillGap[] = owned<SkillGap>('emp-0001', [
       evidence('gf-a1', day(-11), 'COLLECTOR', 'VS Code sur portail-client 3 h cette semaine.', true, 0.8),
     ],
     inference:
-      'Usage réel mais limité et en baisse. Le niveau cible du poste n’est pas atteint, sans urgence immédiate.',
+      'Règle serveur : usage réel mais limité et en baisse. Le niveau cible du poste n’est pas atteint, sans urgence immédiate.',
+    inferenceOrigin: 'DETERMINISTE',
     sources: ['OBSERVED', 'DECLARED'],
     recommendedFormats: ['PROJECT', 'MULTIMEDIA', 'INTERACTIVE'],
     status: 'RECONNU',

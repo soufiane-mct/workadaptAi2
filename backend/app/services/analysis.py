@@ -59,6 +59,7 @@ from app.models.enums import (
     GapBasis,
     GapLifecycle,
     GapPriority,
+    InferenceOrigin,
     SkillSource,
 )
 from app.services import catalogue, knowledge, notifications
@@ -122,20 +123,20 @@ FORMATS_PAR_DEFAUT = [
 # Inférence affichée pour un écart d'exposition : elle dit explicitement ce
 # que l'observation ne dit pas.
 INFERENCE_EXPOSITION = (
-    "Activité observée sur le poste : le niveau n'est pas évalué. "
-    "Une exposition ne constitue jamais une preuve de maîtrise, "
+    "Règle serveur : activité observée sur le poste, le niveau n'est pas "
+    "évalué. Une exposition ne constitue jamais une preuve de maîtrise, "
     "une évaluation reste nécessaire."
 )
 
 # Repli déterministe de l'inférence d'un écart vérifié.
 #
-# Aucun agent n'est encore branché sur ce crochet : le texte rendu est donc
-# **explicitement étiqueté** comme une analyse déterministe. Il ne prétend
-# jamais être le résultat d'une lecture automatique du document, et il ne
-# sera remplacé que par une infération réellement produite et sourcée.
+# Tant que l'agent analyste n'a rien produit - appel refusé, quota
+# atteint, sortie non conforme - c'est ce texte qui est rendu. Il porte le
+# mot **règle serveur** : le collaborateur sait ce qu'il lit, et ce texte
+# n'est jamais présenté comme le résultat d'une lecture automatique.
 INFERENCE_DECLARATION = (
-    "Analyse déterministe (aucune inférence automatique) : "
-    "compétence déclarée dans le profil, sans manipulation observée — "
+    "Règle serveur (aucune inférence automatique) : "
+    "compétence déclarée dans le profil, sans activité observée sur le poste — "
     "le niveau retenu est prudent et ne vaut pas évaluation."
 )
 
@@ -143,32 +144,78 @@ INFERENCE_DECLARATION = (
 #: n'est branché : le repli déterministe étiqueté est alors rendu.
 _PRODUCTEUR_INFERENCE: Callable[[SkillGap], str] | None = None
 
+#: Marqueur qui annonce une inférence produite par les **règles du serveur**.
+#:
+#: Il est présent dans **tout** texte déterministe servi : une règle du
+#: serveur n'est jamais présentée comme une production d'IA, même lorsque
+#: le texte a été écrit avant que l'origine de l'inférence ne soit
+#: tracée.
+MARQUEUR_REGLE = "Règle serveur"
+
 
 def enregistrer_producteur_inference(producteur: Callable[[SkillGap], str] | None) -> None:
     """Branche (ou retire) le producteur d'inférence d'écart.
 
     C'est le **crochet** prévu pour l'agent d'analyse : tant qu'il n'est
     pas branché, la fiche d'écart rend le repli déterministe. Un agent qui
-    échoue ne fait pas disappear l'inférence : le repli prend le relais.
+    échoue ne fait pas disparaitre l'inférence : le repli prend le relais.
     """
     global _PRODUCTEUR_INFERENCE
     _PRODUCTEUR_INFERENCE = producteur
 
 
-def repli_inference(gap: SkillGap) -> str:
-    """Texte de repli de l'inférence d'un écart, selon sa base."""
+def etiqueter_regle(texte: str) -> str:
+    """Prefixe un texte déterministe par le marqueur des règles du serveur.
+
+    Le marquage est **idempotent** : un texte déjà étiqueté est rendu tel
+    quel. Il est appliqué au moment du service, ce qui garantit la
+    transparence des écarts écrits avant que l'origine de l'inférence ne
+    soit tracée.
+    """
+    nettoye = str(texte or "").strip()
+    if not nettoye:
+        return nettoye
+    if nettoye.startswith(MARQUEUR_REGLE):
+        return nettoye
+    return f"{MARQUEUR_REGLE} : {nettoye}"
+
+
+def repli_inference(gap: SkillGap, *, session: Session | None = None) -> str:
+    """Texte de repli de l'inférence d'un écart, selon sa base.
+
+    Le repli est **toujours étiqueté** : il dit qu'il vient des règles du
+    serveur. Il ne prétend jamais être le résultat d'une lecture
+    automatique par un agent.
+
+    Quand la session est fournie, l'écart d'exposition conserve le
+    détail des faits observés : le repli reste alors aussi précis que
+    l'inférence qu'il remplace.
+    """
     if gap.basis == GapBasis.EXPOSITION:
+        if session is not None:
+            skill = session.get(Skill, gap.skill_id)
+            if skill is not None:
+                return _inference_exposition(session, gap, skill.label)
         return INFERENCE_EXPOSITION
     return INFERENCE_DECLARATION
 
 
-def inference_ecart(gap: SkillGap) -> str:
+def inference_ecart(gap: SkillGap, *, session: Session | None = None) -> str:
     """Texte d'inférence affiché sur la fiche d'écart.
 
-    L'agent d'analyse, quand il est branché, produit ce texte. En son
-    absence — ou en cas d'échec — c'est le repli déterministe étiqueté qui
-    est rendu : l'interface ne montre jamais une inférence absente.
+    L'inférence **stockée** par l'agent « analyste » est consommée en
+    priorité : elle porte sa date, son modèle et les faits qu'elle cite.
+
+    En son absence — ou en cas d'échec — c'est le texte des **règles du
+    serveur** qui est rendu, et il porte toujours son marqueur : il dit
+    qu'il n'est pas le résultat d'une lecture automatique par un agent.
+    L'interface ne montre jamais une inférence absente, et ne présente
+    jamais une règle du serveur comme le produit d'un agent.
     """
+    if gap.inference_origin == InferenceOrigin.AGENT:
+        stocke = str(gap.inference or "").strip()
+        if stocke:
+            return stocke
     if _PRODUCTEUR_INFERENCE is not None:
         try:
             produit = _PRODUCTEUR_INFERENCE(gap)
@@ -176,12 +223,17 @@ def inference_ecart(gap: SkillGap) -> str:
             produit = ""
         if isinstance(produit, str) and produit.strip():
             return produit.strip()
-    return repli_inference(gap)
+    stocke = str(gap.inference or "").strip()
+    if stocke:
+        # Le texte des règles du serveur reste précis — mais il doit dire
+        # qu'il en est une.
+        return etiqueter_regle(stocke)
+    return repli_inference(gap, session=session)
 
 
-def appliquer_inference(gap: SkillGap) -> str:
+def appliquer_inference(gap: SkillGap, *, session: Session | None = None) -> str:
     """Calcule l'inférence d'un écart et l'applique à la fiche."""
-    gap.inference = inference_ecart(gap)
+    gap.inference = inference_ecart(gap, session=session)
     return gap.inference
 
 
@@ -403,8 +455,8 @@ def _inference_exposition(session: Session, gap: SkillGap, label: str) -> str:
     else:
         moments = f"du {premier.date().isoformat()} au {dernier.date().isoformat()}"
     return (
-        f"{len(faits)} activité(s) observée(s) sur {label}, {moments} : "
-        "le niveau reste « non évalué ». "
+        f"Règle serveur : {len(faits)} activité(s) observée(s) sur {label}, "
+        f"{moments} : le niveau reste « non évalué ». "
         "Une exposition ne constitue jamais une preuve de maîtrise, "
         "une évaluation reste nécessaire."
     )
@@ -606,7 +658,7 @@ def declarer(
         # L'inférence affichée passe par le crochet : le repli déterministe
         # est étiqueté comme tel, et l'agent d'analyse le remplacera quand
         # il sera branché.
-        appliquer_inference(ecart)
+        appliquer_inference(ecart, session=session)
         resultat.nouveaux_ecarts += 1
 
         notifications.notifier(

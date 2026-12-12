@@ -233,7 +233,10 @@ export class GapService {
         priority: gapSize >= 30 ? 'HIGH' : gapSize >= 15 ? 'MEDIUM' : 'LOW',
         confidence: skill.confidence,
         observedFacts: skill.evidence.slice(0, 3),
-        inference: `Niveau estimé ${skill.level}/100 contre ${skill.target}/100 attendu pour le poste. L’estimation s’appuie sur ${skill.evidence.length} preuve(s) de source ${skill.source.toLowerCase()}.`,
+        inference: `Règle serveur : niveau estimé ${skill.level}/100 contre ${skill.target}/100 attendu pour le poste. L’estimation s’appuie sur ${skill.evidence.length} preuve(s) de source ${skill.source.toLowerCase()}.`,
+        // La démonstration ne fait appel à aucun agent : l'inférence affichée
+        // est celle des règles du serveur, et elle le dit.
+        inferenceOrigin: 'DETERMINISTE',
         sources: [skill.source],
         recommendedFormats: formatsForSkill(skill.code),
         status: activeTraining ? 'EN_ATTENTE' : 'NOUVEAU',
@@ -281,6 +284,9 @@ export class GapService {
       confidence: input.confidence,
       observedFacts: [input.evidence],
       inference: input.inference,
+      // La démonstration ne fait appel à aucun agent : l'inférence affichée
+      // est celle des règles du serveur, et elle le dit.
+      inferenceOrigin: 'DETERMINISTE',
       sources: ['OBSERVED'],
       recommendedFormats: formatsForSkill(input.skillCode),
       status: 'NOUVEAU',

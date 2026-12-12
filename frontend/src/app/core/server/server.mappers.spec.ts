@@ -163,6 +163,7 @@ describe('Conversion des charges utiles serveur', () => {
       priority_updated_at: '2026-11-03T10:00:00Z',
       confidence: 0.8,
       inference: 'Écart déduit d’une observation.',
+      inference_origin: 'DETERMINISTE',
       sources: ['OBSERVED'],
       recommended_formats: ['PRACTICAL', 'FORMAT_INCONNU'],
       observed_facts: [],
@@ -211,6 +212,7 @@ describe('Conversion des charges utiles serveur', () => {
       priority_updated_at: '2026-11-03T10:00:00Z',
       confidence: 0,
       inference: 'Activité observée : le niveau n’est pas évalué.',
+      inference_origin: 'DETERMINISTE',
       sources: ['COLLECTOR'],
       recommended_formats: [],
       observed_facts: [],
@@ -241,6 +243,7 @@ describe('Conversion des charges utiles serveur', () => {
       priority_updated_at: '2026-11-03T10:00:00Z',
       confidence: 0.5,
       inference: 'Analyse déterministe (aucune inférence automatique) : compétence déclarée.',
+      inference_origin: 'DETERMINISTE',
       sources: ['DECLARED'],
       recommended_formats: [],
       observed_facts: [],
@@ -268,6 +271,7 @@ describe('Conversion des charges utiles serveur', () => {
       priority_updated_at: '2026-11-03T23:05:02Z',
       confidence: 0,
       inference: '1 activité(s) observée(s) sur Angular : le niveau reste « non évalué ».',
+      inference_origin: 'DETERMINISTE',
       sources: ['COLLECTOR'],
       recommended_formats: [],
       observed_facts: [
@@ -302,6 +306,76 @@ describe('Conversion des charges utiles serveur', () => {
     // Une source inconnue retombe sur la plus prudente, jamais sur une invention.
     expect(ecart.observedFacts[1].source).toBe('COLLECTOR');
     expect(ecart.observedFacts[1].verified).toBe(true);
+  });
+
+  it('expose l’origine de l’inférence, le modèle et les faits cités', () => {
+    const gap: ServerGap = {
+      id: 'gap-5',
+      skill_code: 'DOCKER',
+      skill_label: 'Docker',
+      current_level: 30,
+      target_level: 80,
+      gap: 50,
+      basis: 'VERIFIED',
+      evaluated: false,
+      priority: 'HIGH',
+      priority_updated_at: '2026-12-12T08:00:00Z',
+      confidence: 0.5,
+      inference: 'Une inférence rédigée par l’agent analyste.',
+      inference_origin: 'AGENT',
+      inference_model: 'openai/gpt-oss-20b',
+      inference_at: '2026-12-12T08:00:00Z',
+      inference_sources: [{ id: 'fait-1', portee: 'Ce fait appuie l’inférence.' }],
+      inference_divergence: {
+        nature: 'declaration_sans_observation',
+        texte: 'La compétence est déclarée, mais aucune activité ne correspond.',
+      },
+      sources: ['DECLARED'],
+      recommended_formats: [],
+      observed_facts: [],
+      status: 'NOUVEAU',
+      detected_at: '2026-12-12T08:00:00Z',
+    };
+
+    const ecart = toGap(gap, 'emp-1');
+
+    // L'origine vient du serveur : le navigateur ne la devine pas.
+    expect(ecart.inferenceOrigin).toBe('AGENT');
+    expect(ecart.inferenceModel).toBe('openai/gpt-oss-20b');
+    expect(ecart.inferenceAt).toBe('2026-12-12T08:00:00Z');
+    expect(ecart.inferenceSources?.[0].id).toBe('fait-1');
+    expect(ecart.inferenceDivergence?.nature).toBe('declaration_sans_observation');
+  });
+
+  it('retombe sur la règle du serveur quand l’origine est inconnue', () => {
+    const gap: ServerGap = {
+      id: 'gap-6',
+      skill_code: 'DOCKER',
+      skill_label: 'Docker',
+      current_level: 30,
+      target_level: 80,
+      gap: 50,
+      basis: 'VERIFIED',
+      evaluated: false,
+      priority: 'HIGH',
+      priority_updated_at: '2026-12-12T08:00:00Z',
+      confidence: 0.5,
+      inference: 'Une inférence affichée.',
+      inference_origin: 'ORIGINE_INCONNUE',
+      sources: ['DECLARED'],
+      recommended_formats: [],
+      observed_facts: [],
+      status: 'NOUVEAU',
+      detected_at: '2026-12-12T08:00:00Z',
+    };
+
+    const ecart = toGap(gap, 'emp-1');
+
+    // Mieux vaut afficher une règle du serveur que présenter une règle
+    // comme une production d'agent.
+    expect(ecart.inferenceOrigin).toBe('DETERMINISTE');
+    expect(ecart.inferenceSources).toEqual([]);
+    expect(ecart.inferenceDivergence).toBeNull();
   });
 
   it('convertit une demande de formation avec les champs exposés par l’interface', () => {

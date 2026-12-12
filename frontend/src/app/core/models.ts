@@ -410,6 +410,47 @@ export interface SkillHistoryEntry {
 
 export type GapPriority = 'HIGH' | 'MEDIUM' | 'LOW';
 
+/**
+ * Origine de l'inférence affichée sur un écart.
+ *
+ * `DETERMINISTE` est l'inférence produite par les **règles du serveur** :
+ * son texte le dit explicitement, et le badge « Règle serveur » le
+ * rappelle. `AGENT` est une inférence **rédigée** par l'agent
+ * « analyste », à partir des faits fournis par le serveur, puis validée
+ * par celui-ci.
+ *
+ * La valeur est décidée par le serveur : l'interface ne la devine pas.
+ */
+export type InferenceOrigin = 'DETERMINISTE' | 'AGENT';
+
+/**
+ * Un fait **cité** par l'inférence, avec la portée que l'agent lui a
+ * donnée.
+ *
+ * Le fait est identifié par son identifiant de fil permanent : le
+ * collaborateur peut le relire dans la liste des faits observés.
+ */
+export interface InferenceSource {
+  /** Identifiant du fait, tel que le serveur l'a fourni. */
+  id: string;
+  /** Ce que ce fait appuie, dans l'inférence. */
+  portee: string;
+}
+
+/**
+ * Divergence détectée par le **serveur** entre ce que le collaborateur
+ * déclare et ce que son poste montre.
+ *
+ * L'agent peut la redécliner dans son texte ; il ne peut ni la créer ni
+ * la supprimer. Elle est donc toujours celle du serveur.
+ */
+export interface InferenceDivergence {
+  /** Nature de la divergence, telle que le serveur l'a nommée. */
+  nature: string;
+  /** Formulation serveur de la divergence. */
+  texte: string;
+}
+
 export interface SkillGap {
   /** Employé propriétaire de l'écart. */
   employeeId: string;
@@ -431,6 +472,22 @@ export interface SkillGap {
   observedFacts: EvidenceRef[];
   /** Ce que l'IA en déduit, formulé comme une inférence. */
   inference: string;
+  /**
+   * Origine de l'inférence : règle du serveur, ou rédaction par un agent.
+   *
+   * L'interface affiche un badge différent selon cette valeur : une
+   * inférence rédigée par un agent n'est jamais confondue avec une règle
+   * du serveur.
+   */
+  inferenceOrigin: InferenceOrigin;
+  /** Modèle **réellement** utilisé, quand l'inférence vient d'un agent. */
+  inferenceModel?: string | null;
+  /** Date de production de l'inférence. */
+  inferenceAt?: string | null;
+  /** Faits **cités** par l'inférence, avec leur portée. */
+  inferenceSources?: InferenceSource[];
+  /** Divergence détectée par le serveur, quand il y en a une. */
+  inferenceDivergence?: InferenceDivergence | null;
   sources: SkillSource[];
   recommendedFormats: TrainingFormat[];
   status: GapLifecycle;

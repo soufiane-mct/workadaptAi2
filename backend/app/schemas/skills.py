@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.models.enums import GapBasis, GapPriority, SkillSource
+from app.models.enums import GapBasis, GapPriority, InferenceOrigin, SkillSource
 
 
 class SkillOut(BaseModel):
@@ -97,6 +97,20 @@ class GapOut(BaseModel):
     priority_updated_at: datetime
     confidence: float
     inference: str
+    #: Origine de l'inférence : règle du serveur, ou rédaction par un agent.
+    #:
+    #: L'interface affiche un badge différent selon cette valeur : une
+    #: inférence rédigée par un agent n'est jamais confondue avec une règle
+    #: du serveur.
+    inference_origin: InferenceOrigin
+    #: Modèle **réellement** utilisé, quand l'inférence vient d'un agent.
+    inference_model: str | None = None
+    #: Date de production de l'inférence.
+    inference_at: datetime | None = None
+    #: Faits **cités** par l'inférence, avec leur portée.
+    inference_sources: list[Any] = Field(default_factory=list)
+    #: Divergence détectée par le serveur entre déclaration et observation.
+    inference_divergence: dict[str, Any] | None = None
     sources: list[Any] = Field(default_factory=list)
     recommended_formats: list[Any] = Field(default_factory=list)
     observed_facts: list[ObservedFactOut] = Field(default_factory=list)

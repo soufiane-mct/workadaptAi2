@@ -75,7 +75,7 @@ export class TechWatchService {
       currentLevel: 25,
       targetLevel: 60,
       confidence: 0.6,
-      inference: `La veille identifie ${signal.technology} comme pertinente (${signal.relevance.toLowerCase()}). Aucune pratique observée pour l’instant : le niveau est estimé bas et devra être confirmé par une évaluation.`,
+      inference: `Règle serveur : la veille identifie ${signal.technology} comme pertinente (${signal.relevance.toLowerCase()}). Aucune pratique observée pour l’instant : le niveau est estimé bas et devra être confirmé par une évaluation.`,
       evidence,
     });
 

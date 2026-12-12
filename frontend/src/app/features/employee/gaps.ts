@@ -87,6 +87,7 @@ import { DataService } from '../../core/data/data.service';
                     <span class="wa-chip" [class]="statusClass(gap.status)">{{ lifecycle[gap.status] }}</span>
                     <span class="wa-chip wa-chip--neutral">{{ priorityLabel(gap.priority) }}</span>
                     <span class="wa-chip wa-chip--neutral">confiance {{ Math.round(gap.confidence * 100) }} %</span>
+                    <span class="wa-chip" [class]="inferenceClass(gap)">{{ inferenceLabel(gap) }}</span>
                   </div>
                 </div>
                 <div class="gap-card__actions">
@@ -138,6 +139,15 @@ import { DataService } from '../../core/data/data.service';
                   {{ gap.observedFacts.length }} fait(s) observé(s)
                 </span>
                 <span>Détecté le {{ day(gap.detectedAt) }}</span>
+                @if (gap.inferenceOrigin === 'AGENT') {
+                  <span>
+                    <span class="material-symbols-outlined">auto_awesome</span>
+                    Inférence {{ gap.inferenceAt ? 'du ' + day(gap.inferenceAt) : 'générée' }}
+                    @if (gap.inferenceModel) {
+                      par {{ gap.inferenceModel }}
+                    }
+                  </span>
+                }
                 <span class="wa-small wa-muted">
                   Formats conseillés :
                   @for (format of gap.recommendedFormats; track format) {
@@ -286,6 +296,23 @@ export class GapsPage {
       default:
         return 'wa-chip wa-chip--neutral';
     }
+  }
+
+  /**
+   * Origine de l'inférence affichée sur l'écart.
+   *
+   * La valeur vient du serveur : l'interface ne la devine pas. Une
+   * inférence rédigée par un agent et une règle du serveur ne se
+   * confondent jamais — c'est le rôle de ce badge que de le dire.
+   */
+  inferenceLabel(gap: SkillGap): string {
+    return gap.inferenceOrigin === 'AGENT' ? 'Généré' : 'Règle serveur';
+  }
+
+  inferenceClass(gap: SkillGap): string {
+    return gap.inferenceOrigin === 'AGENT'
+      ? 'wa-chip wa-chip--info'
+      : 'wa-chip wa-chip--neutral';
   }
 
   day(value: string): string {

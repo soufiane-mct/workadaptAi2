@@ -113,8 +113,12 @@ def consommation_du_jour(
 ) -> Consommation:
     """Consommation réelle de la journée, lue dans les exécutions.
 
-    Seules les exécutions **réussies ou rejetées** comptent : une
-    exécution qui n'a jamais atteint le fournisseur n'a rien consommé.
+    Le comptage est **conservateur** : une exécution qui a échoué est
+    comptée comme une exécution qui a réussi. Un appel parti chez le
+    fournisseur mais dont la réponse a été refusée ou invalidée a bien
+    consomme une requête de son quota : le compter « pour rien » serait
+    une illusion de marge. Seules les exécutions terminées comptent —
+    une exécution jamais menée (annulée, en attente) n'a rien consommé.
     """
     debut = _debut_de_journee(instant)
     ligne = session.execute(
