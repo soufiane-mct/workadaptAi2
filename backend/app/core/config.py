@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     refresh_token_days: int = 30
 
     # Frontend Angular.
+    #
+    # En production, cette liste doit être **explicite** : une origine
+    # locale (`localhost`) n'est pas acceptable, et la garde de démarrage
+    # refuse de lancer le service dans ce cas.
     cors_origins: str = "http://localhost:4200"
 
     # Comptes de démonstration créés par le seed.
@@ -158,6 +162,24 @@ class Settings(BaseSettings):
 
     #: Nombre maximal de requêtes web émises lors d'une passe de veille.
     watch_max_queries_per_run: int = 5
+
+    # ------------------------------------------------------------------ *
+    # Session et sécurité de production
+    # ------------------------------------------------------------------ *
+    #
+    # La session est ouverte de deux façons, et le mode est **explicite** :
+    #
+    # - `bearer` — les jetons sont renvoyés dans le corps de la réponse. C'est
+    #   le mode de développement : les tests, la ligne de commande et le
+    #   collecteur utilisent l'en-tête `Authorization`.
+    # - `cookie` — la session vit dans des cookies `httpOnly` posés par le
+    #   serveur. Le navigateur ne détient aucun jeton, et rien n'est écrit
+    #   dans son stockage local. C'est le mode attendu en production, et le
+    #   seul que la garde de démarrage accepte hors développement.
+    auth_mode: str = "bearer"
+
+    #: Longueur minimale du secret de signature des jetons, en production.
+    jwt_secret_min_length: int = 32
 
     @property
     def cors_origin_list(self) -> list[str]:

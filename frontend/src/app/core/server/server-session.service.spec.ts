@@ -149,6 +149,28 @@ describe('Session serveur', () => {
     expect(jetons().hasSession()).toBe(false);
     expect(session().isAuthenticated()).toBe(false);
   });
+
+  it('restaure une session portée par un cookie, sans jeton local', async () => {
+    api.me.mockResolvedValue(compteDeBase());
+
+    const user = await session().restore();
+
+    expect(user?.role).toBe('MANAGER');
+    expect(api.me).toHaveBeenCalled();
+    expect(session().restored()).toBe(true);
+  });
+
+  it('ferme une session par cookie sans jeton à transmettre', async () => {
+    api.login.mockResolvedValue(coupleDeJetonCookie());
+    api.me.mockResolvedValue(compteDeBase());
+    await session().login('nora.martin@exemple.fr', 'motdepasse1');
+
+    await session().logout();
+
+    expect(api.logout).toHaveBeenCalledWith('');
+    expect(jetons().hasSession()).toBe(false);
+    expect(session().isAuthenticated()).toBe(false);
+  });
 });
 
 function coupleDeJetons(): ServerTokenPair {
@@ -157,6 +179,17 @@ function coupleDeJetons(): ServerTokenPair {
     refresh_token: 'refresh-1',
     token_type: 'bearer',
     expires_in: 900,
+  };
+}
+
+/** Session par cookie httpOnly : le navigateur ne détient aucun jeton. */
+function coupleDeJetonCookie(): ServerTokenPair {
+  return {
+    access_token: '',
+    refresh_token: '',
+    token_type: 'bearer',
+    expires_in: 900,
+    mode: 'cookie',
   };
 }
 

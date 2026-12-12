@@ -17,4 +17,10 @@ export const environment: AppEnvironment = {
    */
   apiBaseUrl: 'http://127.0.0.1:8010/api/v1',
   demoLatencyMs: 0,
+  /**
+   * En développement, la session est conservée pour survivre à un
+   * rechargement de page. En déploiement, ce serait une faille : le
+   * déploiement utilise un cookie httpOnly et `persistSession: false`.
+   */
+  persistSession: true,
 };

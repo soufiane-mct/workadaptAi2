@@ -15,11 +15,20 @@ import { EvaluationMethod, Role, TrainingFormat } from '../models';
 /* Authentification                                                            */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Couple de jetons renvoyé par le serveur.
+ *
+ * En mode `cookie`, les jetons sont **vides** : la session vit dans un
+ * cookie `httpOnly` que le navigateur ne peut pas lire. Le champ `mode`
+ * indique au client comment la session doit être entretenue.
+ */
 export interface ServerTokenPair {
   access_token: string;
   refresh_token: string;
   token_type: string;
   expires_in: number;
+  /** Mode de session : `bearer` (jetons) ou `cookie` (cookie httpOnly). */
+  mode?: 'bearer' | 'cookie';
 }
 
 export interface ServerUser {

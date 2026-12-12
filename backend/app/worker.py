@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from app.agents import applicateurs
 from app.core.config import settings
 from app.core.db import SessionLocal
+from app.core.production_guard import verifier as verifier_configuration
 from app.core.tenant import contexte_organization, exiger_organization, portee_plateforme
 from app.models import AgentArtifact, AgentJob, AgentPrompt, AgentRun, Consent
 from app.models.enums import AgentJobStatus, AgentRunStatus
@@ -999,6 +1000,12 @@ def main() -> int:  # pragma: no cover - point d'entrée du processus
     )
     session = SessionLocal()
     try:
+        # Le worker est un **processus** à part entière : il applique la
+        # même garde de démarrage que l'API. Un worker mal configuré qui
+        # appelle Groq avec une clé absente, ou qui laisse passer une
+        # session en jetons lisibles, serait une faille invisible depuis
+        # l'API.
+        verifier_configuration()
         boucle(session)
     except KeyboardInterrupt:
         journal.info("worker arrete")

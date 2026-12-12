@@ -12,4 +12,5 @@ export const environment: AppEnvironment = {
   apiMode: 'demo',
   apiBaseUrl: '',
   demoLatencyMs: 0,
+  persistSession: true,
 };

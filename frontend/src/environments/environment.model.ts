@@ -14,4 +14,12 @@ export interface AppEnvironment {
    * Zéro conserve une expérience instantanée.
    */
   demoLatencyMs: number;
+  /**
+   * Le stockage local des jetons est-il autorisé ?
+   *
+   * En déploiement, la session vit dans un **cookie httpOnly** : le
+   * navigateur n'a alors aucun jeton à conserver, et rien n'est écrit dans
+   * le stockage local. Cette bascule n'existe que pour le mode serveur.
+   */
+  persistSession: boolean;
 }

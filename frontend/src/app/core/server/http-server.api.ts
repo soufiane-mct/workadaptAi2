@@ -100,13 +100,26 @@ export class HttpServerApi extends ServerApi {
     return this.post('/auth/login', input, false);
   }
 
+  /**
+   * Échange le jeton de rafraîchissement contre un nouveau couple.
+   *
+   * En mode `cookie`, aucun jeton n'est transmis : le serveur lit le
+   * cookie `httpOnly` et en pose un nouveau.
+   */
   refresh(refreshToken: string): Promise<ServerTokenPair> {
+    if (this.tokens.isCookieSession()) {
+      return this.post('/auth/refresh', {}, false);
+    }
     return this.post('/auth/refresh', { refresh_token: refreshToken }, false);
   }
 
   async logout(refreshToken: string): Promise<void> {
     try {
-      await this.post<void>('/auth/logout', { refresh_token: refreshToken });
+      if (this.tokens.isCookieSession()) {
+        await this.post<void>('/auth/logout', {});
+      } else {
+        await this.post<void>('/auth/logout', { refresh_token: refreshToken });
+      }
     } catch {
       // La session locale est fermée quoi qu'il arrive : l'utilisateur
       // ne doit pas rester bloqué sur une erreur réseau.
@@ -615,7 +628,7 @@ export class HttpServerApi extends ServerApi {
     authenticated: boolean,
     renewed = false,
   ): Promise<T> {
-    if (authenticated && !this.tokens.accessToken()) {
+    if (authenticated && this.needsRenewalBeforeSending()) {
       // Aucun jeton d'accès disponible : la session a été fermée ou doit être
       // renouvelée. Interrompre ici évite un aller-retour inutile et un
       // message d'erreur technique dans la console.
@@ -650,18 +663,37 @@ export class HttpServerApi extends ServerApi {
     const token = this.tokens.accessToken();
     const headers =
       authenticated && token ? { Authorization: `Bearer ${token}` } : undefined;
+    // Les cookies de session sont toujours envoyés : en mode `cookie`,
+    // c'est le seul moyen d'authentifier la requête.
+    const options = { headers, withCredentials: true };
     switch (method) {
       case 'GET':
-        return this.http.get<T>(url, { headers });
+        return this.http.get<T>(url, options);
       case 'POST':
-        return this.http.post<T>(url, body ?? {}, { headers });
+        return this.http.post<T>(url, body ?? {}, options);
       case 'PUT':
-        return this.http.put<T>(url, body ?? {}, { headers });
+        return this.http.put<T>(url, body ?? {}, options);
       case 'PATCH':
-        return this.http.patch<T>(url, body ?? {}, { headers });
+        return this.http.patch<T>(url, body ?? {}, options);
       case 'DELETE':
-        return this.http.delete<T>(url, { headers });
+        return this.http.delete<T>(url, options);
     }
+  }
+
+  /**
+   * Faut-il renouveler la session avant d'envoyer la requête ?
+   *
+   * En mode `bearer`, c'est simple : sans jeton d'accès, la requête serait
+   * refusée. En mode `cookie`, le navigateur possède peut-être encore un
+   * cookie valide — et un rechargement de page l'a peut-être conservé. La
+   * requête part donc, et c'est son refus éventuel qui déclenchera le
+   * renouvellement.
+   */
+  private needsRenewalBeforeSending(): boolean {
+    if (this.tokens.isCookieSession()) {
+      return false;
+    }
+    return !this.tokens.accessToken();
   }
 
   /**
@@ -669,16 +701,20 @@ export class HttpServerApi extends ServerApi {
    *
    * L'ancien jeton est révoqué par le serveur au moment de l'échange :
    * une seule rotation à la fois est partagée par les requêtes concurrentes.
+   *
+   * En mode `cookie`, il n'y a rien à fournir : le serveur lit le cookie
+   * `httpOnly` et en pose un nouveau.
    */
   private renew(): Promise<boolean> {
     if (this.refreshing) {
       return this.refreshing;
     }
+    const cookieSession = this.tokens.isCookieSession();
     const refreshToken = this.tokens.refreshToken();
-    if (!refreshToken) {
+    if (!cookieSession && !refreshToken) {
       return Promise.resolve(false);
     }
-    this.refreshing = this.refresh(refreshToken)
+    this.refreshing = this.refresh(refreshToken ?? '')
       .then((pair) => {
         this.tokens.save(pair);
         return true;

@@ -75,6 +75,40 @@ describe('Adaptateur HTTP serveur', () => {
     await promesse;
   });
 
+  it('envoie toujours les cookies de session', async () => {
+    jetons().save({
+      access_token: 'access-1',
+      refresh_token: 'refresh-1',
+      token_type: 'bearer',
+      expires_in: 900,
+    });
+
+    const promesse = api().profile();
+    const requete = controller().expectOne((candidat) => chemin(candidat.url) === '/profil');
+
+    expect(requete.request.withCredentials).toBe(true);
+    requete.flush({ employee_id: 'emp-1' });
+    await promesse;
+  });
+
+  it('n’envoie aucun jeton d’accès quand la session repose sur un cookie', async () => {
+    jetons().save({
+      access_token: '',
+      refresh_token: '',
+      token_type: 'bearer',
+      expires_in: 900,
+      mode: 'cookie',
+    });
+
+    const promesse = api().profile();
+    const requete = controller().expectOne((candidat) => chemin(candidat.url) === '/profil');
+
+    expect(requete.request.headers.has('Authorization')).toBe(false);
+    expect(requete.request.withCredentials).toBe(true);
+    requete.flush({ employee_id: 'emp-1' });
+    await promesse;
+  });
+
   it('renouvelle la session et rejoue la requête après un refus d’accès', async () => {
     jetons().save({
       access_token: 'access-1',

@@ -94,4 +94,42 @@ describe('Conservation des jetons serveur', () => {
     expect(relu.hasSession()).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
+
+  it('ne détient aucun jeton quand la session repose sur un cookie', () => {
+    store().save({
+      access_token: '',
+      refresh_token: '',
+      token_type: 'bearer',
+      expires_in: 900,
+      mode: 'cookie',
+    });
+
+    expect(store().accessToken()).toBeNull();
+    expect(store().refreshToken()).toBeNull();
+    expect(store().isCookieSession()).toBe(true);
+    expect(store().hasSession()).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it('efface les jetons conservés quand la session bascule en cookie', () => {
+    const jetons = store();
+    jetons.save({
+      access_token: 'access-1',
+      refresh_token: 'refresh-1',
+      token_type: 'bearer',
+      expires_in: 900,
+    });
+
+    jetons.save({
+      access_token: '',
+      refresh_token: '',
+      token_type: 'bearer',
+      expires_in: 900,
+      mode: 'cookie',
+    });
+
+    expect(jetons.accessToken()).toBeNull();
+    expect(jetons.refreshToken()).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
 });

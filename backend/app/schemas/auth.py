@@ -51,15 +51,23 @@ class LoginInput(BaseModel):
 
 
 class RefreshInput(BaseModel):
-    """Échange d'un jeton de rafraîchissement."""
+    """Échange d'un jeton de rafraîchissement.
 
-    refresh_token: str = Field(min_length=20, max_length=200)
+    En mode `cookie`, le corps est vide : le serveur lit le cookie
+    `httpOnly`, que le navigateur ne peut pas lui transmettre autrement.
+    """
+
+    refresh_token: str = Field(default="", max_length=200)
 
 
 class LogoutInput(BaseModel):
-    """Fermeture de session : le jeton de rafraîchissement est révoqué."""
+    """Fermeture de session : le jeton de rafraîchissement est révoqué.
 
-    refresh_token: str = Field(min_length=20, max_length=200)
+    En mode `cookie`, le corps est vide : c'est le cookie qui porte la
+    session à révoquer.
+    """
+
+    refresh_token: str = Field(default="", max_length=200)
 
 
 class RefuseRoleIn(BaseModel):
@@ -98,12 +106,19 @@ class ManagerAssignmentIn(BaseModel):
 
 
 class TokenPair(BaseModel):
-    """Jetons d'accès et de rafraîchissement."""
+    """Jetons d'accès et de rafraîchissement.
+
+    En mode `cookie`, les deux jetons sont **vides** : la session vit dans
+    des cookies `httpOnly` posés par le serveur, et le champ `mode` indique
+    au client qu'il n'a rien à conserver.
+    """
 
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+    #: Mode de session : `bearer` (jetons dans le corps) ou `cookie`.
+    mode: str = "bearer"
 
 
 class UserOut(BaseModel):

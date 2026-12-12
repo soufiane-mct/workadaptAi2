@@ -1,6 +1,8 @@
 """Point d'entrée de l'API WorkAdapt AI."""
 
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -12,12 +14,30 @@ from app.api.v1 import router as v1_router
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.core.metrics import middleware_latence
+from app.core.production_guard import verifier as verifier_configuration
 from app.core.security import TokenError, decode_access_token, organization_from_token
+from app.core.session_cookies import lire_cookie_acces
 from app.core.tenant import TenantNonDefini, contexte_installation, contexte_organization
+
+
+@asynccontextmanager
+async def cycle_de_vie(_: FastAPI) -> AsyncIterator[None]:
+    """Démarrage et arrêt du service.
+
+    La configuration est **vérifiée avant** que le service ne serve quoi que
+    ce soit : en production, une configuration invalide empêche le démarrage
+    (secret de signature de développement, session en jetons lisibles, clé du
+    fournisseur IA absente, origine locale en CORS). Le refus est explicite
+    et énumère toutes les anomalies.
+    """
+    verifier_configuration()
+    yield
+
 
 app = FastAPI(
     title="WorkAdapt API",
     version="0.1.0",
+    lifespan=cycle_de_vie,
     description=(
         "API du produit WorkAdapt AI : compétences, formations, évaluations et "
         "certification. Les règles métier et le filtrage par propriétaire sont "
@@ -48,15 +68,22 @@ def _organisation_de_la_requete(request: Request) -> uuid.UUID | None:
     pas — un jeton de synchronisation de poste, ou un jeton trop ancien —
     ne donne aucune organisation : la requête reste alors sans périmètre,
     et toute lecture de donnée cloisonnée échoue.
+
+    La session par cookie `httpOnly` passe par le même chemin : le cookie
+    porte le même jeton d'accès, et il n'est lu qu'ici, par le serveur.
     """
     entete = request.headers.get("authorization")
-    if not entete:
-        return None
-    morceaux = entete.split(None, 1)
-    if len(morceaux) != 2 or morceaux[0].lower() != "bearer":
+    jeton: str | None = None
+    if entete:
+        morceaux = entete.split(None, 1)
+        if len(morceaux) == 2 and morceaux[0].lower() == "bearer":
+            jeton = morceaux[1].strip()
+    if jeton is None:
+        jeton = lire_cookie_acces(request)
+    if not jeton:
         return None
     try:
-        payload = decode_access_token(morceaux[1].strip())
+        payload = decode_access_token(jeton)
     except TokenError:
         return None
     return organization_from_token(payload)

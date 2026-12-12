@@ -78,10 +78,11 @@ export class ServerSessionService {
    */
   async logout(): Promise<void> {
     const refreshToken = this.tokens.refreshToken();
+    const cookieSession = this.tokens.isCookieSession();
     this._user.set(null);
     try {
-      if (refreshToken) {
-        await this.api.logout(refreshToken);
+      if (refreshToken || cookieSession) {
+        await this.api.logout(refreshToken ?? '');
       }
     } finally {
       // Si une nouvelle session a été ouverte entre-temps, ses jetons sont
@@ -101,12 +102,24 @@ export class ServerSessionService {
    *
    * Le renouvellement n'est tenté qu'ensuite. S'il échoue, l'utilisateur
    * repart simplement de l'écran de connexion.
+   *
+   * Quand aucun jeton n'est conservé, le serveur est interrogé directement :
+   * il peut répondre qu'une session par cookie est encore ouverte.
    */
   async restore(): Promise<User | null> {
     const refreshToken = this.tokens.refreshToken();
     if (!refreshToken) {
+      // Aucun jeton conservé : c'est le cas d'un déploiement, où la session
+      // vit dans un cookie `httpOnly`. Le serveur est simplement interrogé :
+      // c'est lui qui décide si une session est encore ouverte.
+      try {
+        this._user.set(toUser(await this.api.me()));
+      } catch {
+        // Aucune session ouverte : l'écran de connexion est proposé.
+        this._user.set(null);
+      }
       this._restored.set(true);
-      return null;
+      return this._user();
     }
 
     if (this.tokens.accessToken()) {

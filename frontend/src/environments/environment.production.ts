@@ -1,14 +1,17 @@
 import { AppEnvironment } from './environment.model';
 
 /**
- * Configuration de production.
+ * Configuration du **build de démonstration** (produit autonome).
  *
- * La démonstration reste autonome : `apiMode` passe à `server` le jour où le
- * contrat OpenAPI est branché, sans toucher aux composants.
+ * Ce build ne parle à aucun serveur : il sert la vitrine du produit, avec
+ * ses données de démonstration. Le build de déploiement réel est produit
+ * par la configuration `deploiement` (`environment.deploiement.ts`), qui
+ * appelle l'API et n'écrit aucun jeton dans le stockage local.
  */
 export const environment: AppEnvironment = {
   production: true,
   apiMode: 'demo',
   apiBaseUrl: '/api',
   demoLatencyMs: 0,
+  persistSession: false,
 };
