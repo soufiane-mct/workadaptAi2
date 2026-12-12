@@ -182,11 +182,11 @@ def test_seules_les_fenetres_relevantes_sont_extraits() -> None:
     """Un document n'est jamais envoyé en entier : seules les fenêtres utiles."""
     texte = "\n".join(
         [
-            "Ligne 1 :无关.",
+            "Ligne 1 : Rubrique administrative sans intérêt.",
             "Ligne 2 : Docker en production.",
-            "Ligne 3 :无关.",
+            "Ligne 3 : Mention administrative sans intérêt.",
             "Ligne 4 : Kubernetes au quotidien.",
-            "Ligne 5 :无关.",
+            "Ligne 5 : Rubrique administrative sans intérêt.",
         ]
     )
 
@@ -195,7 +195,7 @@ def test_seules_les_fenetres_relevantes_sont_extraits() -> None:
     assert len(fenetres) == 2
     assert fenetres[0].ligne == 2
     assert fenetres[1].ligne == 4
-    assert "无关" not in fenetres[0].texte
+    assert "administrative" not in fenetres[0].texte
 
 
 def test_les_lignes_consecutives_sont_fusionnees() -> None:
