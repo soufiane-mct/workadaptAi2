@@ -57,6 +57,53 @@ class ConsentOut(BaseModel):
     ai_transfer: bool
 
 
+class OrigineContenuOut(BaseModel):
+    """Provenance d'un contenu présenté au collaborateur.
+
+    `origin` vaut `DETERMINISTE` pour un contenu écrit par les règles du
+    serveur, et `AGENT` pour un contenu réellement composé par un modèle.
+    Le modèle n'est nommé que dans ce second cas : un contenu statique
+    n'est jamais présenté comme une production de modèle.
+    """
+
+    #: Nature du contenu : `PARCOURS`, `EPREUVE` ou `ECART`.
+    type: str
+    #: Identifiant du contenu.
+    reference: UUID
+    #: Titre affiché.
+    titre: str
+    #: Origine décidée par le serveur.
+    origin: str
+    #: Modèle réellement utilisé, quand le contenu vient d'un agent.
+    model: str | None = None
+    #: Version du contenu, quand elle existe.
+    version: int | None = None
+    #: Date de production du contenu.
+    generated_at: datetime | None = None
+    #: Libellé lisible, destiné à l'interface.
+    libelle: str
+
+
+class OrigineResumeOut(BaseModel):
+    """Répartition exacte des contenus par origine.
+
+    Elle est calculée sur les données, jamais conjecturée : c'est le
+    décompte de ce que la personne a réellement sous les yeux.
+    """
+
+    total: int
+    par_origine: dict[str, int] = Field(default_factory=dict)
+    produits_par_un_modele: int
+
+
+class OriginsOut(BaseModel):
+    """Provenance de tout le parcours du collaborateur connecté."""
+
+    employee_id: str
+    contenus: list[OrigineContenuOut] = Field(default_factory=list)
+    resume: OrigineResumeOut
+
+
 class InterviewIn(BaseModel):
     """Réponses d'un entretien de diagnostic, transmises au serveur.
 

@@ -245,6 +245,17 @@ a {
   color: #4a5366;
 }
 
+/**
+ * Puce d'origine : le contenu a été **composé par un modèle**, et le
+ * serveur l'a validé. Elle se distingue de la puce « règle serveur » :
+ * un contenu statique n'est jamais présenté comme une production de
+ * modèle.
+ */
+.wa-chip--agent {
+  background: #efe8ff;
+  color: #54219b;
+}
+
 /* ---------- Champs de filtre ---------- */
 .wa-field {
   display: flex;

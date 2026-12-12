@@ -1,0 +1,143 @@
+<div class="page">
+  <header class="page-head">
+    <div>
+      <h1>Comment sont produits vos résultats</h1>
+      <p>
+        Chaque contenu que vous lisez — une explication d’écart, un parcours de formation,
+        une épreuve — porte son origine. Une règle du serveur est dite comme telle. Un contenu
+        composé par un modèle porte le nom du modèle, sa date et sa version. Rien n’est
+        présenté comme généré par une IA quand il ne l’a pas été.
+      </p>
+    </div>
+    <div class="page-head__actions">
+      @if (serverMode && resume(); as resume) {
+        <span class="wa-chip wa-chip--neutral">{{ resume.total }} contenu(s)</span>
+        <span class="wa-chip wa-chip--agent">
+          {{ resume.produits_par_un_modele }} par un modèle
+        </span>
+      }
+    </div>
+  </header>
+
+  @if (!serverMode) {
+    <section class="panel">
+      <h2>Provenance des contenus</h2>
+      <p class="panel__sub">
+        Cette démonstration fonctionne entièrement dans le navigateur : aucun serveur n’est
+        connecté, et aucune provenance réelle ne peut être affichée. La page existe dans le
+        produit déployé, où le serveur lit l’origine de chaque contenu dans la base et nomme le
+        modèle réellement utilisé.
+      </p>
+    </section>
+  } @else {
+    @if (error()) {
+      <p class="note note--danger" role="alert">{{ error() }}</p>
+    }
+
+    @if (busy() && contenus().length === 0) {
+      <p class="note note--info">Lecture de la provenance…</p>
+    }
+
+    @if (!busy() && contenus().length === 0 && !error()) {
+      <section class="panel">
+        <h2>Aucun contenu pour le moment</h2>
+        <p class="panel__sub" style="margin-bottom: 0">
+          Votre parcours est vide : aucune formation, aucune épreuve et aucun écart ne vous
+          est encore attribué. Dès qu’il y en aura, cette page indiquera pour chacun s’il vient
+          des règles du serveur ou d’un modèle.
+        </p>
+      </section>
+    }
+
+    @if (contenus().length > 0) {
+      <section class="panel">
+        <h2>Contenu par contenu</h2>
+        <p class="panel__sub">
+          La provenance est décidée par le serveur et lue dans la base : l’interface ne la
+          recompose pas, et ne peut pas annoncer un modèle que le serveur n’a pas enregistré.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Contenu</th>
+                <th>Type</th>
+                <th>Origine</th>
+                <th>Modèle</th>
+                <th>Date</th>
+                <th>Version</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (contenu of contenus(); track contenu.type + contenu.reference) {
+                <tr>
+                  <td>
+                    <strong>{{ contenu.titre }}</strong>
+                    <p class="wa-small wa-muted" style="margin: 4px 0 0">
+                      {{ contenu.libelle }}
+                    </p>
+                  </td>
+                  <td>{{ typeLabel(contenu.type) }}</td>
+                  <td>
+                    <span class="wa-chip" [class]="originClass(contenu.origin)">
+                      {{ contenu.origin === 'AGENT' ? 'Modèle' : 'Règle serveur' }}
+                    </span>
+                  </td>
+                  <td>
+                    @if (contenu.model) {
+                      <code>{{ contenu.model }}</code>
+                    } @else {
+                      <span class="wa-small wa-muted">—</span>
+                    }
+                  </td>
+                  <td>
+                    @if (contenu.generated_at) {
+                      {{ contenu.generated_at | date: 'dd/MM/yyyy' }}
+                    } @else {
+                      <span class="wa-small wa-muted">—</span>
+                    }
+                  </td>
+                  <td>
+                    @if (contenu.version !== null) {
+                      v{{ contenu.version }}
+                    } @else {
+                      <span class="wa-small wa-muted">—</span>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="split split--even">
+        <section class="panel">
+          <h2>Ce que le modèle ne fait pas</h2>
+          <ul class="rules">
+            <li>Le barème d’une épreuve, ses points et son seuil restent ceux du serveur.</li>
+            <li>La correction est faite par le serveur, jamais par un modèle.</li>
+            <li>Le certificat est délivré par le serveur, après réussite.</li>
+            <li>Les niveaux affichés sont mesurés : une exposition n’est jamais une évaluation.</li>
+            <li>Une proposition de veille n’entre jamais au catalogue sans validation humaine.</li>
+          </ul>
+        </section>
+
+        <section class="panel">
+          <h2>Ce que vous pouvez faire</h2>
+          <ul class="rules">
+            <li>Contester une inférence : elle est fondée sur des faits datés et citables.</li>
+            <li>Retirer le transfert vers le fournisseur IA : aucun appel sortant n’est alors fait.</li>
+            <li>Demander l’effacement de vos données brutes de collecte, à tout moment.</li>
+            <li>Consulter le journal d’audit, qui retrace les décisions prises sur votre parcours.</li>
+          </ul>
+          <p class="wa-small wa-muted" style="margin-top: 10px">
+            Les règles du serveur et le modèle ne sont pas des concurrents : le modèle propose
+            une rédaction, le serveur garde la décision.
+          </p>
+        </section>
+      </div>
+    }
+  }
+</div>

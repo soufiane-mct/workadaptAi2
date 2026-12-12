@@ -155,6 +155,14 @@ export const routes: Routes = [
         loadComponent: () => import('./features/security/security').then((m) => m.SecurityPage),
       },
       {
+        // Provenance des contenus : pour chaque résultat, la règle qui l'a
+        // produit. La page est ouverte à tous les rôles : le collaborateur
+        // y voit son parcours, l'encadrement voit le sien.
+        path: 'origines',
+        title: 'Comment sont produits vos résultats — WorkAdapt AI',
+        loadComponent: () => import('./features/origines/origins').then((m) => m.OriginsPage),
+      },
+      {
         // La décision d'approuver un curriculum est réservée au superviseur :
         // aucun rôle technique ne peut le faire.
         path: 'validations',

@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 from app.api.deps import employee_id_de, require_role, require_validated_account
 from app.core.db import get_db
 from app.models import (
-    AgentRun,
     EmployeeProfile,
     EvaluationRecord,
     Program,
@@ -25,7 +24,7 @@ from app.models import (
     TrainingRequest,
     User,
 )
-from app.models.enums import Domain, ProgramOrigin, Role
+from app.models.enums import Domain, Role
 from app.schemas.training import (
     CapstoneIn,
     CurriculumAgentOut,
@@ -45,6 +44,7 @@ from app.schemas.training import (
 from app.services import drill_scoring, training
 from app.services import equipe as equipe_service
 from app.services.drill_scoring import DeckIntrouvable
+from app.services.origines import programme as origine_programme
 from app.services.training import (
     ConsentSuspended,
     CurriculumNonRegenerable,
@@ -351,29 +351,11 @@ def lire_programme(
 def _origine_programme(session: Session, program: Program) -> ProgramOriginOut:
     """Origine d'un parcours, et modèle qui l'a composé.
 
-    L'origine est une donnée du parcours, pas une promesse d'interface :
-    elle vient de la base, et elle est décidée par le serveur.
+    Le calcul est **délégué** au service de provenance : la page
+    « Comment sont produits vos résultats » et cette route disent la même
+    chose, et ne peuvent donc pas diverger.
     """
-    model: str | None = None
-    if program.generator_run_id is not None:
-        run = session.get(AgentRun, program.generator_run_id)
-        if run is not None:
-            model = run.model
-    if program.origin == ProgramOrigin.AGENT:
-        libelle = (
-            f"Curriculum composé par le modèle {model}"
-            if model
-            else "Curriculum composé par un agent, validé par le serveur"
-        )
-    else:
-        libelle = "Curriculum écrit par les règles du serveur"
-    return ProgramOriginOut(
-        origin=program.origin,
-        version=program.version,
-        generator_run_id=program.generator_run_id,
-        model=model,
-        libelle=libelle,
-    )
+    return origine_programme(session, program)
 
 
 @router.get("/demandes/{request_id}/programme/origine", response_model=ProgramOriginOut)

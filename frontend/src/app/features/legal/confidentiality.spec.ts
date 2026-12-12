@@ -37,3 +37,49 @@ describe('Confidentialité — visibilité du journal d’audit', () => {
     expect(cells[4]).toBe('Lecture');
   });
 });
+
+/**
+ * Consentement au transfert vers le fournisseur IA.
+ *
+ * Il est **distinct** des deux autres : il nomme le fournisseur (Groq) et
+ * le transfert hors Union européenne, et son retrait est immédiat. Les
+ * durées affichées doivent, elles, correspondre à la politique de
+ * conservation réellement appliquée.
+ */
+describe('Confidentialité — transfert vers le fournisseur IA', () => {
+  let fixture: ComponentFixture<ConfidentialityPage>;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ imports: [ConfidentialityPage] });
+    TestBed.inject(AuthService).login('EMPLOYEE');
+    fixture = TestBed.createComponent(ConfidentialityPage);
+    fixture.detectChanges();
+  });
+
+  it('propose un consentement distinct de la collecte et du partage', () => {
+    const root = fixture.nativeElement as HTMLElement;
+    const cases = root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+
+    expect(cases.length).toBe(3);
+  });
+
+  it('nomme Groq et le transfert hors Union européenne', () => {
+    const root = fixture.nativeElement as HTMLElement;
+    const texte = root.textContent ?? '';
+
+    expect(texte).toContain('Groq');
+    expect(texte).toContain('États-Unis');
+    expect(texte).toContain('immédiat');
+  });
+
+  it('annonce des durées compatibles avec la politique de conservation', () => {
+    const root = fixture.nativeElement as HTMLElement;
+    const texte = root.textContent ?? '';
+
+    expect(texte).toContain('30 jours');
+    expect(texte).toContain('6 ans');
+    // Les anciennes durées (24 et 36 mois) ne sont plus celles appliquées.
+    expect(texte).not.toContain('24 mois');
+    expect(texte).not.toContain('36 mois');
+  });
+});

@@ -117,6 +117,7 @@ export class Shell implements OnInit, OnDestroy {
           items: [
             { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
             { label: 'Sécurité', icon: 'phonelink_lock', path: '/app/securite' },
+            { label: 'Origine des résultats', icon: 'history_edu', path: '/app/origines' },
             { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
           ],
         },
@@ -142,6 +143,7 @@ export class Shell implements OnInit, OnDestroy {
           items: [
             { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
             { label: 'Sécurité', icon: 'phonelink_lock', path: '/app/securite' },
+            { label: 'Origine des résultats', icon: 'history_edu', path: '/app/origines' },
             { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
           ],
         },
@@ -173,6 +175,7 @@ export class Shell implements OnInit, OnDestroy {
           items: [
             { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
             { label: 'Sécurité', icon: 'phonelink_lock', path: '/app/securite' },
+            { label: 'Origine des résultats', icon: 'history_edu', path: '/app/origines' },
             { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
           ],
         },
@@ -197,6 +200,7 @@ export class Shell implements OnInit, OnDestroy {
           { label: 'Entretien', icon: 'record_voice_over', path: '/app/entretien' },
           { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
           { label: 'Sécurité', icon: 'phonelink_lock', path: '/app/securite' },
+          { label: 'Origine des résultats', icon: 'history_edu', path: '/app/origines' },
           { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
         ],
       },

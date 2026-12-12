@@ -18,6 +18,9 @@ import { DataService } from '../../core/data/data.service';
         </div>
         <div class="page-head__actions">
           <span class="wa-chip wa-chip--success">Consentement {{ consent() ? 'actif' : 'retiré' }}</span>
+          <span class="wa-chip" [class]="aiTransfer() ? 'wa-chip wa-chip--warning' : 'wa-chip wa-chip--neutral'">
+            {{ aiTransfer() ? 'Transfert IA autorisé' : 'Transfert IA retiré' }}
+          </span>
         </div>
       </header>
 
@@ -114,33 +117,50 @@ import { DataService } from '../../core/data/data.service';
             <h2>Durées et droits</h2>
             <div class="kv-grid">
               <div class="kv">
-                <span>Données de collecte</span>
-                <strong>24 mois</strong>
+                <span>Données brutes de collecte</span>
+                <strong>30 jours</strong>
                 <p class="wa-small wa-muted" style="margin: 4px 0 0">
-                  Puis agrégation et suppression des détails.
+                  Relevés, exécutions et preuves de collecte : effacés automatiquement, chaque
+                  jour, par le service de conservation.
                 </p>
               </div>
               <div class="kv">
-                <span>Évaluations</span>
-                <strong>36 mois</strong>
+                <span>Parcours, épreuves et certificats</span>
+                <strong>6 ans</strong>
                 <p class="wa-small wa-muted" style="margin: 4px 0 0">
-                  Conservées comme preuve de certification.
+                  Conservés comme preuve de formation et de certification ; jamais effacés
+                  automatiquement.
+                </p>
+              </div>
+              <div class="kv">
+                <span>Niveaux et historique</span>
+                <strong>5 ans</strong>
+                <p class="wa-small wa-muted" style="margin: 4px 0 0">
+                  Preuve de compétence et de parcours professionnel.
                 </p>
               </div>
               <div class="kv">
                 <span>Journal d’audit</span>
-                <strong>12 mois</strong>
+                <strong>10 ans</strong>
                 <p class="wa-small wa-muted" style="margin: 4px 0 0">
-                  Accès et décisions tracés, horodatés.
+                  Accès et décisions tracés, horodatés, non supprimables par un administrateur.
                 </p>
               </div>
             </div>
             <ul class="rules" style="margin-top: 12px">
               <li>Droit d’accès : exporter votre profil et vos preuves.</li>
               <li>Droit de rectification : corriger une donnée déclarée inexacte.</li>
-              <li>Droit de retrait : couper la collecte, ce qui suspend le diagnostic.</li>
+              <li>
+                Droit de retrait : couper la collecte, ce qui suspend le diagnostic, ou retirer le
+                transfert vers le fournisseur IA, ce qui coupe immédiatement tout appel sortant.
+              </li>
               <li>Droit d’opposition : refuser le partage avec le superviseur, sans perte de certificat déjà obtenu.</li>
             </ul>
+            <p class="wa-small wa-muted" style="margin-top: 10px">
+              Ces durées sont celles appliquées par l’installation. Elles sont paramétrables par
+              l’entreprise cliente et décrites dans la politique de conservation remise avec le
+              produit.
+            </p>
           </section>
         </div>
 
@@ -169,6 +189,25 @@ import { DataService } from '../../core/data/data.service';
                   </span>
                 </span>
               </label>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  [checked]="aiTransfer()"
+                  (change)="toggleAiTransfer($any($event.target).checked)"
+                />
+                <span>
+                  <strong>Transfert vers le fournisseur IA (Groq, hors Union européenne)</strong><br />
+                  <span class="wa-small wa-muted">
+                    Ce consentement est <strong>distinct</strong> des deux précédents. Il autorise
+                    l’envoi de faits minimisés et pseudonymisés à <strong>Groq</strong>, un
+                    fournisseur établi aux <strong>États-Unis</strong> : les données quittent donc
+                    l’Union européenne. Sans lui, aucun appel n’est fait vers un modèle : les
+                    contenus produits par les règles du serveur continuent de fonctionner, et le
+                    diagnostic n’est pas suspendu. Son retrait est <strong>immédiat</strong> : le
+                    travail en file est refusé avant tout appel sortant.
+                  </span>
+                </span>
+              </label>
             </div>
             <p class="note" style="margin-top: 10px">
               Retirer un consentement prend effet immédiatement. Les parcours en cours sont
@@ -186,7 +225,19 @@ import { DataService } from '../../core/data/data.service';
               <li>Les faits observés portent leur source et leur date.</li>
               <li>Les déclarations sont marquées comme déclaratives.</li>
               <li>Les décisions de validation restent humaines.</li>
+              <li>
+                Le fournisseur IA du V1 est <strong>Groq</strong>. Avant tout envoi, les données
+                sont minimisées et pseudonymisées : ni nom, ni adresse, ni matricule, ni verbatim.
+              </li>
+              <li>
+                Le barème, les seuils, la correction et les certificats restent produits par le
+                serveur : un modèle rédige, il ne décide rien.
+              </li>
             </ul>
+            <p class="wa-small wa-muted" style="margin-top: 10px">
+              La page « Origine des résultats » indique, pour chaque contenu que vous lisez, s’il
+              vient des règles du serveur ou d’un modèle — et, dans ce cas, lequel.
+            </p>
           </section>
 
           <section class="panel">
@@ -226,6 +277,7 @@ export class ConfidentialityPage {
   readonly sources = this.data.dataSources;
   readonly consent = computed(() => this.data.profile().consent.collect);
   readonly share = computed(() => this.data.profile().consent.shareWithSupervisor);
+  readonly aiTransfer = computed(() => this.data.profile().consent.aiTransfer);
 
   async toggleConsent(value: boolean): Promise<void> {
     await this.data.setConsent({ collect: value });
@@ -233,6 +285,10 @@ export class ConfidentialityPage {
 
   async toggleShare(value: boolean): Promise<void> {
     await this.data.setConsent({ shareWithSupervisor: value });
+  }
+
+  async toggleAiTransfer(value: boolean): Promise<void> {
+    await this.data.setConsent({ aiTransfer: value });
   }
 
   statusLabel(status: string): string {

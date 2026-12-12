@@ -124,8 +124,46 @@ export interface ServerConsent {
   ai_transfer: boolean;
 }
 
-/** Élément extrait d'un document par un agent, avec sa citation vérifiée. */
-export interface ServerAgentElement {
+/**
+ * Provenance d'un contenu présenté au collaborateur.
+ *
+ * `origin` vaut `DETERMINISTE` pour un contenu écrit par les règles du
+ * serveur, et `AGENT` pour un contenu réellement composé par un modèle.
+ * Le modèle n'est nommé que dans ce second cas : un contenu statique n'est
+ * jamais présenté comme une production de modèle.
+ */
+export interface ServerOrigineContenu {
+  /** Nature du contenu : `PARCOURS`, `EPREUVE` ou `ECART`. */
+  type: 'PARCOURS' | 'EPREUVE' | 'ECART';
+  /** Identifiant du contenu. */
+  reference: string;
+  /** Titre affiché. */
+  titre: string;
+  /** Origine : règle du serveur, ou modèle. */
+  origin: 'DETERMINISTE' | 'AGENT';
+  /** Modèle réellement utilisé, quand le contenu vient d'un agent. */
+  model: string | null;
+  /** Version du contenu, quand elle existe. */
+  version: number | null;
+  /** Date de production du contenu. */
+  generated_at: string | null;
+  /** Libellé lisible, destiné à l'interface. */
+  libelle: string;
+}
+
+/** Provenance de tout le parcours du collaborateur connecté. */
+export interface ServerOrigins {
+  employee_id: string;
+  contenus: ServerOrigineContenu[];
+  /** Répartition exacte des contenus par origine. */
+  resume: {
+    total: number;
+    par_origine: Record<string, number>;
+    produits_par_un_modele: number;
+  };
+}
+
+/** Élément extrait d'un document par un agent, avec sa citation vérifiée. */export interface ServerAgentElement {
   intitule: string;
   organisation?: string | null;
   debut?: string | null;
@@ -989,6 +1027,15 @@ export abstract class ServerApi {
   abstract gaps(): Promise<ServerGap[]>;
 
   abstract skillHistory(): Promise<ServerSkillHistory[]>;
+
+  /**
+   * Provenance de tout le parcours du collaborateur connecté.
+   *
+   * Elle dit, pour chaque contenu, s'il a été écrit par les **règles du
+   * serveur** ou composé par un **modèle** — et, dans ce cas, lequel, à
+   * quelle date et dans quelle version.
+   */
+  abstract origins(): Promise<ServerOrigins>;
 
   /* Collecte */
   abstract collectionEvents(jours?: number): Promise<ServerCollectionEvent[]>;

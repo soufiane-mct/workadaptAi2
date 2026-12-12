@@ -14,14 +14,13 @@ from sqlalchemy.orm import Session
 from app.api.deps import employee_id_de, require_validated_account
 from app.core.db import get_db
 from app.models import (
-    AgentRun,
     Certificate,
     Evaluation,
     EvaluationRecord,
     Remediation,
     User,
 )
-from app.models.enums import EvaluationMethod, EvaluationOrigin, Role
+from app.models.enums import EvaluationMethod, Role
 from app.schemas.evaluation import (
     CertificateOut,
     EvaluationAnswersIn,
@@ -35,6 +34,7 @@ from app.schemas.evaluation import (
 )
 from app.services import equipe as equipe_service
 from app.services import evaluation, training
+from app.services.origines import epreuve as origine_epreuve
 
 router = APIRouter(prefix="/evaluations", tags=["evaluation"])
 
@@ -264,6 +264,10 @@ def origine(
     Le libellé et le modèle viennent du **serveur** : l'interface ne
     recompose jamais un nom de modèle, et ne peut pas annoncer un modèle
     que la base n'a pas enregistré.
+
+    Le calcul est **délégué** au service de provenance : cette route et la
+    page « Comment sont produits vos résultats » disent la même chose, et
+    ne peuvent donc pas diverger.
     """
     from app.agents import examiner
 
@@ -280,28 +284,7 @@ def origine(
             detail="Cette épreuve ne vous appartient pas.",
         ) from error
 
-    etat = examiner.etat(session, item.id)
-    modele: str | None = None
-    if item.generator_run_id is not None:
-        run = session.get(AgentRun, item.generator_run_id)
-        modele = run.model if run is not None else None
-    if item.origin == EvaluationOrigin.AGENT:
-        libelle = (
-            f"Épreuve composée par le modèle {modele}"
-            if modele
-            else "Épreuve composée par un agent"
-        )
-    else:
-        libelle = "Épreuve construite par les règles du serveur"
-    return EvaluationOriginOut(
-        origin=item.origin,
-        version=1,
-        model=modele,
-        label=libelle,
-        generated_at=(item.document or {}).get("generatedAt"),
-        agent_status=str(etat.get("statut") or "NON_DEMANDE"),
-        agent_message=str(etat.get("message") or ""),
-    )
+    return origine_epreuve(session, item, etat=examiner.etat(session, item.id))
 
 
 @router.post("/epreuves/{evaluation_id}/demarrer", response_model=EvaluationOut)

@@ -916,6 +916,13 @@ INTERVALLE_ANALYSE_S = 3_600
 #: à rien, et les garder ne ferait que grossir la table.
 DERNIERE_PURGE_COMPTEURS: datetime | None = None
 
+#: Horodatage de la **dernière purge de conservation**.
+#:
+#: Elle est faite une fois par jour, au premier tour de boucle : les durées
+#: annoncées dans `POLITIQUE_DE_CONSERVATION.md` sont ainsi appliquées
+#: sans attendre une intervention, et sans écrire en base à chaque tour.
+DERNIERE_PURGE_CONSERVATION: datetime | None = None
+
 
 def declencher_analyse_quotidienne(session: Session, *, jour: date | None = None) -> int:
     """Dépose l'analyse quotidienne, pour chaque organisation de la plateforme.
@@ -1003,6 +1010,40 @@ def _purger_compteurs_de_debit(session: Session) -> None:
         session.rollback()
 
 
+def _purger_conservation(session: Session) -> None:
+    """Applique les durées de conservation, une fois par jour.
+
+    Une politique de conservation qui n'est pas appliquée est une
+    déclaration sans valeur : c'est donc le worker qui la met en œuvre,
+    sur le même rythme que la purge des compteurs de débit.
+
+    Ce qui porte une preuve n'est **jamais** effacé : la purge ne touche
+    que les données brutes et les traces sans portée probante. Chaque
+    entreprise concernée reçoit une entrée de journal d'audit détaillant
+    ce qui a été retiré.
+    """
+    global DERNIERE_PURGE_CONSERVATION
+
+    maintenant = datetime.now(UTC)
+    if (
+        DERNIERE_PURGE_CONSERVATION is not None
+        and (maintenant - DERNIERE_PURGE_CONSERVATION).total_seconds() < 86_400
+    ):
+        return
+    DERNIERE_PURGE_CONSERVATION = maintenant
+
+    from app.services.retention import purger
+
+    try:
+        rapport = purger(session)
+        session.commit()
+        if rapport.total:
+            journal.info("purge de conservation : %s", rapport.resume())
+    except Exception:  # pragma: no cover - jamais une boucle cassée
+        journal.exception("purge de conservation impossible")
+        session.rollback()
+
+
 def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) -> None:
     """Boucle continue du worker.
 
@@ -1024,6 +1065,7 @@ def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) 
                 journal.info("%d job(s) repris", reprise)
             _rafraichir_catalogue(session)
             _purger_compteurs_de_debit(session)
+            _purger_conservation(session)
             declencher_analyse_quotidienne(session)
             resultats = executer(session, max_jobs=max_jobs)
             if not resultats:

@@ -18,6 +18,9 @@ from app.schemas.profile import (
     ConsentUpdate,
     InterviewIn,
     InterviewOut,
+    OrigineContenuOut,
+    OrigineResumeOut,
+    OriginsOut,
     ProfileOut,
     ProfileUpdate,
     PurgeReportOut,
@@ -27,6 +30,8 @@ from app.schemas.profile import (
 )
 from app.schemas.skills import GapOut, SkillsOverview
 from app.services import analysis, collection, cv, interview
+from app.services.origines import contenus_du_collaborateur
+from app.services.origines import resume as resume_origines
 from app.services.profile import (
     UnknownProfile,
     consentement_de,
@@ -395,6 +400,46 @@ def lire_ecarts(
 ) -> list[GapOut]:
     """Écarts actionnables du collaborateur connecté."""
     return ecarts_du_collaborateur(session, employee_id)
+
+
+@router.get("/origines", response_model=OriginsOut)
+def lire_origines(
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> OriginsOut:
+    """Provenance de tout le parcours du collaborateur connecté.
+
+    La page « Comment sont produits vos résultats » consomme cette route
+    **unique** : elle ne fait pas un appel par contenu, et elle ne compose
+    rien. Le serveur décide de l'origine, lit le modèle réellement utilisé
+    dans la base et écrit la date ; l'interface restitue.
+
+    Un contenu écrit par les règles du serveur reste étiqueté « règle
+    serveur » : il n'est jamais présenté comme une production de modèle.
+    """
+    contenus = contenus_du_collaborateur(session, employee_id)
+    resume = resume_origines(contenus)
+    return OriginsOut(
+        employee_id=employee_id,
+        contenus=[
+            OrigineContenuOut(
+                type=contenu.type,
+                reference=contenu.reference,
+                titre=contenu.titre,
+                origin=contenu.origin,
+                model=contenu.model,
+                version=contenu.version,
+                generated_at=contenu.generated_at,
+                libelle=contenu.libelle,
+            )
+            for contenu in contenus
+        ],
+        resume=OrigineResumeOut(
+            total=int(resume["total"]),
+            par_origine=dict(resume["par_origine"]),
+            produits_par_un_modele=int(resume["produits_par_un_modele"]),
+        ),
+    )
 
 
 @router.get("/competences/historique", response_model=list[SkillHistoryOut])

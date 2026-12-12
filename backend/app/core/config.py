@@ -229,6 +229,32 @@ class Settings(BaseSettings):
     rate_limit_counter_retention_days: int = 7
 
     # ------------------------------------------------------------------ *
+    # Conservation des données
+    # ------------------------------------------------------------------ *
+    #
+    # Les durées sont annoncées dans `POLITIQUE_DE_CONSERVATION.md` et
+    # appliquées chaque jour par le worker. Elles sont **paramétrables** :
+    # c'est l'exploitant qui décide, et le code ne tranche pas.
+    #
+    # Seules les données **brutes** sont concernées. Ce qui porte une
+    # preuve — niveaux vérifiés, historique de formation et d'évaluation,
+    # certificats, journal d'audit — n'est jamais effacé automatiquement.
+
+    #: Durée de conservation des faits bruts de collecte, en jours.
+    retention_collecte_jours: int = 30
+
+    #: Durée de conservation des productions d'agents, en jours.
+    #:
+    #: Les **traces** d'exécution (modèle, empreintes, tokens, coût,
+    #: latence) sont conservées au-delà : elles ne contiennent aucune donnée
+    #: personnelle et elles portent le registre des usages exigé par le
+    #: règlement européen sur l'intelligence artificielle.
+    retention_agents_jours: int = 365
+
+    #: Durée de conservation des jetons de session révoqués, en jours.
+    retention_jetons_jours: int = 30
+
+    # ------------------------------------------------------------------ *
     # Double authentification (TOTP)
     # ------------------------------------------------------------------ *
     #

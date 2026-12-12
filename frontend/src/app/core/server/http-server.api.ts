@@ -35,6 +35,7 @@ import {
   ServerLoginResponse,
   ServerMfaEnrollement,
   ServerMfaState,
+  ServerOrigins,
   ServerProgram,
   ServerProgramOrigin,
   ServerPurgeReport,
@@ -341,6 +342,10 @@ export class HttpServerApi extends ServerApi {
 
   skillHistory(): Promise<ServerSkillHistory[]> {
     return this.get('/profil/competences/historique');
+  }
+
+  origins(): Promise<ServerOrigins> {
+    return this.get('/profil/origines');
   }
 
   /* ------------------------------------------------------------------ *
