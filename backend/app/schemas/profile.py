@@ -43,11 +43,18 @@ class ProfileUpdate(BaseModel):
 
 
 class ConsentOut(BaseModel):
-    """État des deux consentements distincts."""
+    """État des trois consentements distincts.
+
+    `ai_transfer` porte le consentement au transfert vers le fournisseur
+    IA (Groq, hors Union européenne). Il est **distinct** des deux autres :
+    les confondre ferait dépendre un transfert vers un tiers d'un clic
+    destiné à autre chose.
+    """
 
     employee_id: str
     collect: bool
     share_with_supervisor: bool
+    ai_transfer: bool
 
 
 class InterviewIn(BaseModel):
@@ -56,12 +63,16 @@ class InterviewIn(BaseModel):
     Le navigateur n'est pas une autorité : le serveur ne conserve que les
     réponses portant sur un thème du questionnaire, et **recalcule** le
     diagnostic à partir de ces réponses.
+
+    `relances` trace le nombre de relances demandées, par thème. Ce n'est
+    qu'une **trace** : le décompte qui fait foi reste celui du serveur.
     """
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
     answers: dict[str, str] = Field(default_factory=dict)
     statuses: dict[str, str] = Field(default_factory=dict)
+    relances: dict[str, int] = Field(default_factory=dict)
 
 
 class InterviewOut(BaseModel):
@@ -72,6 +83,80 @@ class InterviewOut(BaseModel):
     diagnostic: dict[str, Any] | None = None
     event_id: UUID | None = None
     declared_skills: list[str] = Field(default_factory=list)
+
+
+class AgentElementOut(BaseModel):
+    """Un élément extrait d'un document par l'agent.
+
+    La citation est **restituée** dans le texte réel du collaborateur :
+    c'est le serveur qui l'a vérifiée dans le document source avant de la
+    rendre. Le numéro de ligne est celui du document d'origine.
+    """
+
+    intitule: str
+    organisation: str | None = None
+    debut: str | None = None
+    fin: str | None = None
+    competence_code: str | None = None
+    citation: str
+    ligne: int
+    statut_catalogue: str | None = None
+    famille: str | None = None
+
+
+class AgentExtractionOut(BaseModel):
+    """Extraction produite par l'agent « lecture de document »."""
+
+    experiences: list[AgentElementOut] = Field(default_factory=list)
+    certifications: list[AgentElementOut] = Field(default_factory=list)
+    projects: list[AgentElementOut] = Field(default_factory=list)
+    tools: list[AgentElementOut] = Field(default_factory=list)
+
+
+class AgentCvStatusOut(BaseModel):
+    """État de l'agent « lecture de document », pour un collaborateur.
+
+    `extraction` est renseigné **seulement** quand l'agent a produit un
+    contenu validé. Tant que le travail est en attente, l'interface le
+    dit : elle ne comble pas le vide.
+    """
+
+    statut: str
+    message: str
+    code_erreur: str | None = None
+    job_id: str | None = None
+    termine_le: str | None = None
+    extraction: AgentExtractionOut | None = None
+
+
+class RelanceIn(BaseModel):
+    """Demande de relance sur un thème de l'entretien."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    theme: str = Field(min_length=1, max_length=120)
+    reponse: str = Field(default="", max_length=8000)
+
+
+class RelanceOut(BaseModel):
+    """État d'une relance d'entretien.
+
+    `source` dit **d'où vient** la question : `agent` quand elle a été
+    formulée par le modèle, `deterministe` quand elle vient des règles du
+    serveur. `libelle` porte la même information, en clair, pour
+    l'interface : une question déterministe n'est jamais présentée comme
+    une analyse.
+    """
+
+    theme: str
+    question: str | None = None
+    source: str
+    libelle: str
+    statut: str
+    relance: int
+    max_relances: int
+    code_erreur: str | None = None
+    message: str | None = None
 
 
 class SkillHistoryOut(BaseModel):
@@ -94,6 +179,7 @@ class ConsentUpdate(BaseModel):
 
     collect: bool | None = None
     share_with_supervisor: bool | None = None
+    ai_transfer: bool | None = None
     reason: str | None = Field(default=None, max_length=255)
 
 

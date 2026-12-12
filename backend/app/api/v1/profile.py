@@ -3,15 +3,17 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents import cv_reader, interviewer
 from app.api.deps import employee_id_de
 from app.core.db import get_db
 from app.models import Skill, SkillEstimateHistory
 from app.models.enums import CollectionEventType, CollectionSource
 from app.schemas.profile import (
+    AgentCvStatusOut,
     ConsentOut,
     ConsentUpdate,
     InterviewIn,
@@ -19,6 +21,8 @@ from app.schemas.profile import (
     ProfileOut,
     ProfileUpdate,
     PurgeReportOut,
+    RelanceIn,
+    RelanceOut,
     SkillHistoryOut,
 )
 from app.schemas.skills import GapOut, SkillsOverview
@@ -29,6 +33,7 @@ from app.services.profile import (
     modifier_consentement,
     modifier_profil,
     profil_complet,
+    transfert_ia_autorise,
 )
 from app.services.purge import purger_collecte
 from app.services.skills import competences_du_collaborateur, ecarts_du_collaborateur
@@ -158,6 +163,18 @@ async def deposer_cv(
     # Le CV est une déclaration : elle produit une estimation prudente et un
     # écart vérifié, jamais un niveau évalué.
     analysis.declarer(session, employee_id, [str(item["terme"]) for item in analyse["competences"]])
+
+    # L'agent de lecture est câblé en **asynchrone** : le travail est
+    # déposé dans la file, et l'appel au modèle se fait dans le worker,
+    # dans un processus dédié. Le service HTTP n'attend jamais un modèle.
+    #
+    # Le dépôt n'a lieu que si le transfert est autorisé : consentement IA
+    # du collaborateur **et** rétention zéro du fournisseur prouvée. Sinon,
+    # le statut de l'agent l'explique (route `/profil/agents/cv`).
+    if transfert_ia_autorise(session, employee_id):
+        texte_complet = cv.extraire_texte(contenu, analyse["nature"])
+        cv_reader.deposer_lecture(session, profil, texte_complet)
+
     session.commit()
     session.refresh(profil)
     return _vers_schema(profil)
@@ -199,7 +216,7 @@ def enregistrer_entretien(
     source `INTERVIEW` : elles ne prouvent jamais une maîtrise.
     """
     evenement, compte = interview.enregistrer(
-        session, employee_id, donnees.answers, donnees.statuses
+        session, employee_id, donnees.answers, donnees.statuses, donnees.relances
     )
     session.commit()
     session.refresh(evenement)
@@ -212,17 +229,95 @@ def enregistrer_entretien(
     )
 
 
+@router.get("/agents/cv", response_model=AgentCvStatusOut)
+def lire_agent_cv(
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> AgentCvStatusOut:
+    """État de l'agent « lecture de document » pour le collaborateur.
+
+    L'extraction n'est renvoyée que si l'agent a produit un contenu
+    **validé** : schéma strict respecté, citations retrouvées dans le
+    document, numéros de ligne recalculés par le serveur. Tant que le
+    travail est en attente, l'interface le voit : elle ne comble pas le
+    vide avec une analyse déterministe présentée comme une lecture.
+    """
+    try:
+        profil, _compte = profil_complet(session, employee_id)
+    except UnknownProfile as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profil introuvable.",
+        ) from error
+    etat = cv_reader.etat(
+        session,
+        employee_id,
+        document_depose=bool(profil.cv),
+    )
+    return AgentCvStatusOut(**etat)
+
+
+@router.post("/entretien/relance", response_model=RelanceOut)
+def demander_relance(
+    donnees: RelanceIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> RelanceOut:
+    """Demande une relance contextuelle sur un thème de l'entretien.
+
+    Le serveur reste l'autorité : il compte les relances, refuse la
+    troisième, et dépose le travail qui sera traité par le worker. La
+    question déterministe du serveur est renvoyée **immédiatement** et
+    **étiquetée** : elle ne se déguise jamais en analyse.
+    """
+    if interview.etape_par_id(donnees.theme) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Thème d'entretien inconnu.",
+        )
+    etat = interviewer.demander_relance(
+        session,
+        employee_id,
+        donnees.theme,
+        donnees.reponse,
+    )
+    session.commit()
+    return RelanceOut(**etat)
+
+
+@router.get("/entretien/relance", response_model=RelanceOut)
+def lire_relance(
+    theme: str = Query(..., min_length=1, max_length=120),
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> RelanceOut:
+    """État courant de la relance d'un thème, sans rien déposer.
+
+    L'interface s'en sert pour savoir si l'agent a fini de formuler la
+    question : tant qu'il travaille, la question déterministe reste
+    affichée, avec son étiquette.
+    """
+    if interview.etape_par_id(theme) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Thème d'entretien inconnu.",
+        )
+    etat = interviewer.etat_relance(session, employee_id, theme, "")
+    return RelanceOut(**etat)
+
+
 @router.get("/consentements", response_model=ConsentOut)
 def lire_consentements(
     employee_id: str = Depends(employee_id_de),
     session: Session = Depends(get_db),
 ) -> ConsentOut:
-    """État des deux consentements du collaborateur."""
+    """État des trois consentements du collaborateur."""
     consentement = consentement_de(session, employee_id)
     return ConsentOut(
         employee_id=consentement.employee_id,
         collect=consentement.collect,
         share_with_supervisor=consentement.share_with_supervisor,
+        ai_transfer=consentement.ai_transfer,
     )
 
 
@@ -232,18 +327,20 @@ def modifier_consentements(
     employee_id: str = Depends(employee_id_de),
     session: Session = Depends(get_db),
 ) -> ConsentOut:
-    """Suspend ou rétablit la collecte et le partage avec le superviseur."""
+    """Suspend ou rétablit la collecte, le partage et le transfert IA."""
     consentement = modifier_consentement(
         session,
         employee_id,
         donnees.collect,
         donnees.share_with_supervisor,
         donnees.reason,
+        ai_transfer=donnees.ai_transfer,
     )
     return ConsentOut(
         employee_id=consentement.employee_id,
         collect=consentement.collect,
         share_with_supervisor=consentement.share_with_supervisor,
+        ai_transfer=consentement.ai_transfer,
     )
 
 

@@ -398,7 +398,12 @@ export class ProfileService {
       objectives: [],
       weeklyHours: 6,
       preferences: [],
-      consent: { collect: false, shareWithSupervisor: false, at: now },
+      consent: {
+        collect: false,
+        shareWithSupervisor: false,
+        aiTransfer: false,
+        at: now,
+      },
       pastTrainings: [],
       updatedAt: now,
     };

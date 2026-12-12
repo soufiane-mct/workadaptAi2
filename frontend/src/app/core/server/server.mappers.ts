@@ -1,4 +1,8 @@
 import {
+  AgentCvStatus,
+  AgentElement,
+  AgentExtraction,
+  AgentTaskStatus,
   AppNotification,
   AuditEntry,
   Certificate,
@@ -23,6 +27,7 @@ import {
   GapPriority,
   InterviewCitation,
   InterviewDiagnosticResult,
+  InterviewRelance,
   InterviewSession,
   Kpi,
   KpiUnit,
@@ -52,6 +57,7 @@ import {
   User,
 } from '../models';
 import {
+  ServerAgentCvStatus,
   ServerAuditEntry,
   ServerCertificate,
   ServerCollectionEvent,
@@ -63,6 +69,7 @@ import {
   ServerEvaluationRecord,
   ServerExport,
   ServerGap,
+  ServerInterviewRelance,
   ServerKpi,
   ServerNotification,
   ServerPendingAccounts,
@@ -279,14 +286,115 @@ export function toCvExtraction(dto: Record<string, unknown>): CvExtraction {
   };
 }
 
+/** États d'agent connus : une valeur inattendue retombe sur l'indisponibilité. */
+const AGENT_STATUS: AgentTaskStatus[] = [
+  'NON_DEMANDE',
+  'EN_ATTENTE',
+  'EN_COURS',
+  'PRET',
+  'INDISPONIBLE',
+];
+
+/** Élément d'extraction, tel que le serveur l'a validé. */
+function toAgentElement(dto: unknown): AgentElement | undefined {
+  if (typeof dto !== 'object' || dto === null) {
+    return undefined;
+  }
+  const item = dto as Record<string, unknown>;
+  const intitule = typeof item['intitule'] === 'string' ? item['intitule'] : '';
+  const citation = typeof item['citation'] === 'string' ? item['citation'] : '';
+  const ligne = typeof item['ligne'] === 'number' ? item['ligne'] : 0;
+  if (!intitule || !citation || ligne < 1) {
+    return undefined;
+  }
+  return {
+    intitule,
+    organisation: typeof item['organisation'] === 'string' ? item['organisation'] : null,
+    debut: typeof item['debut'] === 'string' ? item['debut'] : null,
+    fin: typeof item['fin'] === 'string' ? item['fin'] : null,
+    competenceCode: typeof item['competence_code'] === 'string' ? item['competence_code'] : null,
+    citation,
+    ligne,
+    statutCatalogue:
+      typeof item['statut_catalogue'] === 'string' ? item['statut_catalogue'] : null,
+    famille: typeof item['famille'] === 'string' ? item['famille'] : null,
+  };
+}
+
+/** Liste d'éléments d'extraction, filtrée : un élément invalide est écarté. */
+function toAgentElements(dto: unknown): AgentElement[] {
+  if (!Array.isArray(dto)) {
+    return [];
+  }
+  return dto
+    .map((item) => toAgentElement(item))
+    .filter((item): item is AgentElement => item !== undefined);
+}
+
+/**
+ * Extraction produite par l'agent « lecture de document ».
+ *
+ * Le contenu vient du serveur : il a déjà passé le schéma strict et le
+ * contrôle des citations. L'interface ne fait que le mettre en forme.
+ */
+export function toAgentExtraction(dto: unknown): AgentExtraction | undefined {
+  if (typeof dto !== 'object' || dto === null) {
+    return undefined;
+  }
+  const item = dto as Record<string, unknown>;
+  return {
+    experiences: toAgentElements(item['experiences']),
+    certifications: toAgentElements(item['certifications']),
+    projects: toAgentElements(item['projects']),
+    tools: toAgentElements(item['tools']),
+  };
+}
+
+/**
+ * État de l'agent « lecture de document ».
+ *
+ * L'extraction n'est présente que si le serveur en a renvoyé une : le
+ * navigateur n'en fabrique jamais.
+ */
+export function toAgentCvStatus(dto: ServerAgentCvStatus): AgentCvStatus {
+  return {
+    statut: oneOf(dto.statut, AGENT_STATUS, 'INDISPONIBLE'),
+    message: dto.message ?? '',
+    codeErreur: dto.code_erreur ?? null,
+    jobId: dto.job_id ?? null,
+    termineLe: dto.termine_le ?? null,
+    extraction: dto.extraction ? toAgentExtraction(dto.extraction) : null,
+  };
+}
+
+/**
+ * État d'une relance d'entretien.
+ *
+ * La source est normalisée : une valeur inattendue retombe sur la source
+ * déterministe, qui est la plus prudente — elle n'attribue rien au
+ * modèle.
+ */
+export function toInterviewRelance(dto: ServerInterviewRelance): InterviewRelance {
+  return {
+    theme: dto.theme,
+    question: dto.question ?? null,
+    source: dto.source === 'agent' ? 'agent' : 'deterministe',
+    libelle: dto.libelle ?? '',
+    statut: oneOf(dto.statut, AGENT_STATUS, 'INDISPONIBLE'),
+    relance: typeof dto.relance === 'number' ? dto.relance : 0,
+    maxRelances: typeof dto.max_relances === 'number' ? dto.max_relances : 2,
+    codeErreur: dto.code_erreur ?? null,
+    message: dto.message ?? null,
+  };
+}
+
 /**
  * Entretien conservé par le serveur.
  *
  * Le diagnostic affiché est celui du serveur : le navigateur ne le recalcule
  * pas et ne l'invente pas.
  */
-export function toInterviewSession(dto: Record<string, unknown>): InterviewSession | undefined {
-  if (!dto) {
+export function toInterviewSession(dto: Record<string, unknown>): InterviewSession | undefined {  if (!dto) {
     return undefined;
   }
   const answers = dossierTexte(dto['answers']);
@@ -363,6 +471,7 @@ export function toProfile(dto: ServerProfile, consent: ServerConsent): Onboardin
     consent: {
       collect: consent.collect,
       shareWithSupervisor: consent.share_with_supervisor,
+      aiTransfer: consent.ai_transfer === true,
       at: dto.onboarding_completed_at ?? new Date().toISOString(),
     },
     cv: dto.cv ? toCvExtraction(dto.cv) : undefined,

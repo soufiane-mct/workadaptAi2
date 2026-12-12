@@ -116,16 +116,20 @@ describe('Conversion des charges utiles serveur', () => {
     expect(file.accounts[0].roleValidated).toBe(false);
   });
 
-  it('conserve les deux consentements distincts', () => {
+  it('conserve les trois consentements distincts', () => {
     const dto: ServerProfile = profilDeBase();
     const profil = toProfile(dto, {
       employee_id: 'emp-1',
       collect: true,
       share_with_supervisor: false,
+      ai_transfer: true,
     });
 
     expect(profil.consent.collect).toBe(true);
     expect(profil.consent.shareWithSupervisor).toBe(false);
+    // Le transfert vers le fournisseur IA est un consentement à part
+    // entière : il ne se déduit ni de la collecte ni du partage.
+    expect(profil.consent.aiTransfer).toBe(true);
     expect(profil.firstName).toBe('Nora');
     expect(profil.tools).toEqual(['TypeScript']);
   });

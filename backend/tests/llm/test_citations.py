@@ -39,7 +39,8 @@ def _charge(citation: str, ligne: int) -> dict:
             }
         ],
         "certifications": [],
-        "projets": [],
+        "projects": [],
+        "tools": [],
     }
 
 
@@ -129,4 +130,4 @@ def test_la_correction_conserve_le_reste_de_la_sortie() -> None:
     assert element["citation"] == "Migration de la base de donnees."
     assert element["ligne"] == 5
     assert resultat["certifications"] == []
-    assert resultat["projets"] == []
+    assert resultat["projects"] == []

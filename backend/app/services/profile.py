@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models import (
     AuditEntry,
     Consent,
@@ -76,11 +77,38 @@ def consentement_de(session: Session, employee_id: str) -> Consent:
             employee_id=employee_id,
             collect=False,
             share_with_supervisor=False,
+            ai_transfer=False,
         )
         session.add(consentement)
         session.commit()
         session.refresh(consentement)
     return consentement
+
+
+def transfert_ia_autorise(session: Session, employee_id: str) -> bool:
+    """Vrai si des données réelles peuvent être transférées au fournisseur IA.
+
+    Deux conditions sont **cumulatives** :
+
+    1. le collaborateur a consenti explicitement au transfert vers le
+       fournisseur IA (Groq, hors Union européenne) ;
+    2. la **rétention zéro** (ZDR) du compte fournisseur est prouvée. Tant
+       qu'elle ne l'est pas, le drapeau `llm_allow_real_data` reste à
+       `False` et aucune donnée réelle ne sort du serveur.
+
+    Cette fonction est le **filet du côté serveur** : le worker revérifie
+    le consentement avant chaque appel, et le fournisseur refuse
+    lui-même tout envoi de données réelles lorsque le ZDR n'est pas
+    prouvé. Trois verrous, pour un seul flux.
+    """
+    if not settings.llm_allow_real_data:
+        return False
+    consentement = session.scalar(
+        select(Consent).where(Consent.employee_id == employee_id)
+    )
+    if consentement is None:
+        return False
+    return bool(consentement.ai_transfer)
 
 
 def _revoquer_jetons(session: Session, employee_id: str) -> int:
@@ -99,12 +127,39 @@ def _revoquer_jetons(session: Session, employee_id: str) -> int:
     return revoques
 
 
+def _annuler_travaux_ia(session: Session, employee_id: str) -> int:
+    """Annule les travaux d'agents en attente d'un collaborateur.
+
+    Le retrait du consentement IA doit être **immédiat** : un travail resté
+    en file serait traité plus tard, par le worker, et partirait alors
+    vers le fournisseur alors que le collaborateur a retiré son accord.
+
+    Seuls les travaux **en attente** sont annulés. Un travail déjà en
+    cours a déjà consommé un appel : il est tracé, et son résultat reste
+    attaché au collaborateur.
+    """
+    from app.models import AgentJob
+    from app.models.enums import AgentJobStatus
+
+    travaux = session.scalars(
+        select(AgentJob).where(
+            AgentJob.employee_id == employee_id,
+            AgentJob.status == AgentJobStatus.PENDING,
+        )
+    ).all()
+    for travail in travaux:
+        travail.status = AgentJobStatus.CANCELLED
+        travail.error_code = "CONSENTEMENT_IA_RETIRE"
+    return len(travaux)
+
+
 def modifier_consentement(
     session: Session,
     employee_id: str,
     collect: bool | None,
     share_with_supervisor: bool | None,
     raison: str | None,
+    ai_transfer: bool | None = None,
 ) -> Consent:
     """Modifie un consentement et journalise le changement.
 
@@ -122,28 +177,41 @@ def modifier_consentement(
     redonne un accès au fil des observations. Le collaborateur doit
     réenregistrer son poste pour obtenir un nouveau jeton : l'autorisation
     d'émission est toujours explicite.
+
+    Le retrait du consentement **IA** est lui aussi immédiat : les travaux
+    d'agents encore en attente sont annulés, pour qu'aucun appel ne
+    parte vers le fournisseur après le retrait.
     """
     consentement = consentement_de(session, employee_id)
     collecte_avant = consentement.collect
+    transfert_avant = consentement.ai_transfer
     if collect is not None:
         consentement.collect = collect
 
     if share_with_supervisor is not None:
         consentement.share_with_supervisor = share_with_supervisor
 
+    if ai_transfer is not None:
+        consentement.ai_transfer = ai_transfer
+
     jetons_revoques = 0
     ecarts_suspendus = 0
+    travaux_annules = 0
     if not consentement.collect and collecte_avant:
         jetons_revoques = _revoquer_jetons(session, employee_id)
         ecarts_suspendus = analysis.suspendre_expositions(session, employee_id)
     elif consentement.collect and not collecte_avant:
         analysis.retablir_expositions(session, employee_id)
 
+    if not consentement.ai_transfer and transfert_avant:
+        travaux_annules = _annuler_travaux_ia(session, employee_id)
+
     session.add(
         ConsentEvent(
             employee_id=employee_id,
             collect=consentement.collect,
             share_with_supervisor=consentement.share_with_supervisor,
+            ai_transfer=consentement.ai_transfer,
             reason=raison or "Modification depuis l'espace collaborateur",
             changed_at=datetime.now(UTC),
         )
@@ -157,11 +225,19 @@ def modifier_consentement(
                 f"Collecte : {'activée' if consentement.collect else 'suspendue'} · "
                 f"partage superviseur : "
                 f"{'activé' if consentement.share_with_supervisor else 'suspendu'}"
+                f" · transfert IA (Groq, hors UE) : "
+                f"{'autorisé' if consentement.ai_transfer else 'refusé'}"
                 + (
                     f" · {jetons_revoques} jeton(s) de poste révoqué(s), "
                     f"{ecarts_suspendus} écart(s) d'exposition suspendu(s), "
                     "aucune donnée supprimée"
                     if jetons_revoques or ecarts_suspendus
+                    else ""
+                )
+                + (
+                    f" · {travaux_annules} travail(s) d'agent annulé(s), "
+                    "aucun appel ne partira vers le fournisseur"
+                    if travaux_annules
                     else ""
                 )
             ),

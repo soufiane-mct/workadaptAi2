@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { apiErrorMessage } from '../api/api.contract';
 import {
+  AgentCvStatus,
   AppNotification,
   AuditEntry,
   Certificate,
@@ -12,6 +13,7 @@ import {
   EvaluationMethod,
   EvaluationRecord,
   EvaluationReport,
+  InterviewRelance,
   InterviewSession,
   InterviewStep,
   Kpi,
@@ -36,6 +38,7 @@ import {
 } from '../models';
 import { ServerApi, ServerStepEvidence } from './server.contract';
 import {
+  toAgentCvStatus,
   toAuditEntry,
   toCertificate,
   toCollectionEvent,
@@ -45,6 +48,7 @@ import {
   toEvaluation,
   toGap,
   toHistoryEntry,
+  toInterviewRelance,
   toInterviewSession,
   toKpi,
   toMemberSkill,
@@ -104,6 +108,10 @@ export class ServerDataService {
   private readonly _interviewScript = signal<InterviewStep[]>([]);
   /** Dernier entretien conservé par le serveur, avec son diagnostic. */
   private readonly _interview = signal<InterviewSession | undefined>(undefined);
+  /** État de l'agent « lecture de document », servi par le serveur. */
+  private readonly _agentCv = signal<AgentCvStatus | undefined>(undefined);
+  /** État de la dernière relance d'entretien demandée ou relue. */
+  private readonly _relance = signal<InterviewRelance | undefined>(undefined);
   private readonly _skills = signal<SkillEstimate[]>([]);
   private readonly _history = signal<SkillHistoryEntry[]>([]);
   private readonly _gaps = signal<SkillGap[]>([]);
@@ -143,6 +151,10 @@ export class ServerDataService {
   readonly interviewScript = this._interviewScript.asReadonly();
   /** Dernier entretien conservé, relu après un rechargement de page. */
   readonly interview = this._interview.asReadonly();
+  /** État de l'agent de lecture : c'est le serveur qui le décide. */
+  readonly agentCv = this._agentCv.asReadonly();
+  /** État de la dernière relance d'entretien. */
+  readonly relance = this._relance.asReadonly();
   readonly skills = this._skills.asReadonly();
   readonly skillHistory = this._history.asReadonly();
   readonly gaps = this._gaps.asReadonly();
@@ -301,6 +313,11 @@ export class ServerDataService {
     this._interview.set(
       entretien.session ? toInterviewSession(entretien.session as Record<string, unknown>) : undefined,
     );
+
+    // L'état de l'agent de lecture est relu avec le reste de l'espace
+    // personnel : l'interface ne doit pas laisser croire à une lecture
+    // absente quand le serveur en a déjà produit une.
+    await this.refreshAgentCv();
 
     await this.loadTrainingDetails(demandes.map(toTrainingRequest));
   }
@@ -737,8 +754,14 @@ export class ServerDataService {
               employee_id: this.employeeId(),
               collect: consent.collect,
               share_with_supervisor: consent.shareWithSupervisor,
+              ai_transfer: consent.aiTransfer,
             }
-          : { employee_id: this.employeeId(), collect: true, share_with_supervisor: true },
+          : {
+              employee_id: this.employeeId(),
+              collect: true,
+              share_with_supervisor: true,
+              ai_transfer: false,
+            },
       ),
     );
   }
@@ -749,6 +772,9 @@ export class ServerDataService {
    * Le fichier est envoyé tel quel : le serveur en extrait le texte, relève
    * les termes cités et conserve le résultat dans le profil. L'interface ne
    * devine jamais le contenu d'un CV.
+   *
+   * L'agent de lecture est câblé en asynchrone : le serveur dépose un
+   * travail et l'interface lit son statut. Elle n'attend pas un modèle.
    */
   async uploadCv(file: File): Promise<CvExtraction | undefined> {
     const profil = await this.api.uploadCv(file);
@@ -761,11 +787,18 @@ export class ServerDataService {
               employee_id: this.employeeId(),
               collect: consent.collect,
               share_with_supervisor: consent.shareWithSupervisor,
+              ai_transfer: consent.aiTransfer,
             }
-          : { employee_id: this.employeeId(), collect: true, share_with_supervisor: true },
+          : {
+              employee_id: this.employeeId(),
+              collect: true,
+              share_with_supervisor: true,
+              ai_transfer: false,
+            },
       ),
     );
     await this.refreshGaps();
+    await this.refreshAgentCv();
     return this.profile()?.cv;
   }
 
@@ -779,6 +812,7 @@ export class ServerDataService {
   async saveInterview(payload: {
     answers: Record<string, string>;
     statuses: Record<string, string>;
+    relances?: Record<string, number>;
   }): Promise<InterviewSession | undefined> {
     const reponse = await this.api.saveInterview(payload);
     this._interview.set(
@@ -788,10 +822,52 @@ export class ServerDataService {
     return this._interview();
   }
 
+  /**
+   * État de l'agent « lecture de document ».
+   *
+   * L'appel peut échouer (mode démonstration, indisponibilité) : l'interface
+   * conserve alors l'état précédent, plutôt que d'afficher un vide qui
+   * ferait croire à une lecture sans résultat.
+   */
+  async refreshAgentCv(): Promise<void> {
+    const etat = await this.tryOrUndefined(() => this.api.agentCv());
+    if (etat) {
+      this._agentCv.set(toAgentCvStatus(etat));
+    }
+  }
+
+  /**
+   * Demande une relance contextuelle au serveur.
+   *
+   * Le serveur reste l'autorité : il compte les relances, refuse la
+   * troisième, et décide si un travail part dans la file.
+   */
+  async requestRelance(theme: string, reponse: string): Promise<InterviewRelance | undefined> {
+    const etat = await this.tryOrUndefined(() => this.api.requestRelance(theme, reponse));
+    if (!etat) {
+      return undefined;
+    }
+    const relance = toInterviewRelance(etat);
+    this._relance.set(relance);
+    return relance;
+  }
+
+  /** État courant d'une relance, sans rien déclencher. */
+  async refreshRelance(theme: string): Promise<InterviewRelance | undefined> {
+    const etat = await this.tryOrUndefined(() => this.api.relance(theme));
+    if (!etat) {
+      return undefined;
+    }
+    const relance = toInterviewRelance(etat);
+    this._relance.set(relance);
+    return relance;
+  }
+
   /** Suspend ou rétablit un consentement ; la trace est conservée côté serveur. */
   async updateConsent(patch: {
     collect?: boolean;
     share_with_supervisor?: boolean;
+    ai_transfer?: boolean;
     reason?: string;
   }): Promise<void> {
     const consent = await this.api.updateConsent(patch);
@@ -802,6 +878,7 @@ export class ServerDataService {
         consent: {
           collect: consent.collect,
           shareWithSupervisor: consent.share_with_supervisor,
+          aiTransfer: consent.ai_transfer === true,
           at: profil.consent.at,
         },
       });

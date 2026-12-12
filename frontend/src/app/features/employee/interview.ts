@@ -188,6 +188,14 @@ const SCRIPT: ScriptStep[] = [
                   Relance {{ relanceCount(current().id) }} / {{ maxRelances }} : votre réponse doit
                   être plus concrète (outil utilisé, action réalisée, résultat mesuré).
                 </p>
+                @if (relanceCourante(); as relance) {
+                  <p class="note note--ok" style="margin: 0 0 9px">
+                    <span class="material-symbols-outlined">forum</span>
+                    {{ relance.question }}
+                    <br />
+                    <span class="wa-small wa-muted">{{ relance.libelle }}</span>
+                  </p>
+                }
               }
               <textarea
                 class="wa-textarea"
@@ -595,6 +603,11 @@ export class InterviewPage {
        * Relance : l'étape reste en cours, la réponse n'est PAS
        * enregistrée. Au bout de maxRelances, la réponse est retenue
        * telle quelle — l'entretien ne peut jamais rester bloqué.
+       *
+       * La question affichée vient du serveur : il décide du nombre de
+       * relances, et il étiquette l'origine de la question. La question
+       * déterministe du serveur reste disponible en repli, avec son
+       * étiquette visible.
        * ---------------------------------------------------------- */
       if (coverage < 2 && relances < this.maxRelances) {
         this.relances.update((map) => ({ ...map, [step.id]: relances + 1 }));
@@ -603,6 +616,7 @@ export class InterviewPage {
           `Votre réponse reste générale. Précisez un exemple concret, les outils utilisés et ce qui a réellement changé (${step.keywords.slice(0, 3).join(', ')}).`,
         );
         this.messages.update((list) => [...list, relance]);
+        void this.demanderRelanceServeur(step.id, text);
         return;
       }
 
@@ -621,6 +635,52 @@ export class InterviewPage {
       this.advance();
     }, 520);
   }
+
+  /**
+   * Demande une relance au serveur, et affiche la question qu'il renvoie.
+   *
+   * Le serveur reste l'autorité : il compte les relances, refuse la
+   * troisième, et décide si un travail part dans la file. Sa question est
+   * affichée **avec son étiquette** : une question déterministe ne se
+   * déguise jamais en analyse produite par un modèle.
+   *
+   * En mode démonstration, aucun serveur n'est disponible : la question du
+   * questionnaire local reste alors affichée, telle quelle.
+   */
+  private async demanderRelanceServeur(theme: string, reponse: string): Promise<void> {
+    if (!this.serverMode) {
+      return;
+    }
+    const relance = await this.data.requestRelance(theme, reponse);
+    if (!relance?.question) {
+      return;
+    }
+    this.relanceQuestion.set({
+      theme,
+      question: relance.question,
+      source: relance.source,
+      libelle: relance.libelle,
+      statut: relance.statut,
+    });
+  }
+
+  /** État de l'agent de relance, tel que le serveur l'a renvoyé. */
+  readonly relanceQuestion = signal<{
+    theme: string;
+    question: string;
+    source: 'agent' | 'deterministe';
+    libelle: string;
+    statut: string;
+  } | undefined>(undefined);
+
+  /** Relance affichée pour le thème courant, si elle existe. */
+  readonly relanceCourante = computed(() => {
+    const relance = this.relanceQuestion();
+    if (!relance || relance.theme !== this.current().id) {
+      return undefined;
+    }
+    return relance;
+  });
 
   /**
    * Échappatoire : le thème peut être passé sans réponse. L’entretien se
@@ -680,7 +740,11 @@ export class InterviewPage {
       return;
     }
     void Promise.resolve(
-      this.data.saveInterview({ answers: this.answers(), statuses: this.statuses() }),
+      this.data.saveInterview({
+        answers: this.answers(),
+        statuses: this.statuses(),
+        relances: this.relances(),
+      }),
     )
       .then((session) => {
         if (session?.diagnostic) {
@@ -751,6 +815,7 @@ export class InterviewPage {
     this.answers.set({});
     this.statuses.set({});
     this.relances.set({});
+    this.relanceQuestion.set(undefined);
     this.draft.set('');
     this.index.set(0);
     this.finished.set(false);

@@ -12,7 +12,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from app.services import agent_registry
-from app.services.agent_registry import AGENT_LECTURE_DOCUMENT
+from app.services.agent_registry import AGENT_ENTRETIEN, AGENT_LECTURE_DOCUMENT
 from app.services.llm.schema_generator import (
     SchemaNonStrict,
     est_strict,
@@ -31,7 +31,36 @@ def test_le_schema_de_l_agent_witness_est_strict() -> None:
 
     assert est_strict(schema)
     assert schema["additionalProperties"] is False
-    assert sorted(schema["required"]) == ["certifications", "experiences", "projets"]
+    assert sorted(schema["required"]) == [
+        "certifications",
+        "experiences",
+        "projects",
+        "tools",
+    ]
+
+
+def test_le_schema_de_l_agent_entretien_est_strict() -> None:
+    """Le schéma de l'agent de relance respecte le mode strict."""
+    schema = AGENT_ENTRETIEN.schema_strict()
+
+    assert est_strict(schema)
+    assert schema["additionalProperties"] is False
+    assert sorted(schema["required"]) == ["elements_attendus", "question", "theme"]
+
+
+def test_un_outil_ne_porte_jamais_de_code_de_competence() -> None:
+    """Le modèle ne rattache pas un outil à une compétence : le serveur le fait.
+
+    L'agent « lecture de document » ne produit, pour un outil, que son nom
+    et sa citation. Le code de compétence est **recalculé côté serveur**,
+    à partir du catalogue versionné : un agent ne prend pas cette
+    décision.
+    """
+    schema = AGENT_LECTURE_DOCUMENT.schema_strict()
+    outil = schema["$defs"]["ElementOutilLU"]
+
+    assert sorted(outil["properties"]) == ["citation", "intitule", "ligne"]
+    assert "competence_code" not in outil["properties"]
 
 
 def test_tous_les_champs_du_schema_witness_sont_requis() -> None:
@@ -51,7 +80,6 @@ def test_les_champs_optionnels_sont_nullable() -> None:
         assert "anyOf" in element["properties"][nom], nom
         variantes = element["properties"][nom]["anyOf"]
         assert any(variante.get("type") == "null" for variante in variantes), nom
-
 
 def test_les_champs_obligatoires_ne_sont_pas_nullable() -> None:
     """Un champ obligatoire garde son type : le modèle doit le fournir."""

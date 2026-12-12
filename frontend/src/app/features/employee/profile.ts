@@ -197,6 +197,20 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                   </span>
                 </span>
               </label>
+              <label class="check">
+                <input type="checkbox" [checked]="consentAiTransfer()" (change)="consentAiTransfer.set($any($event.target).checked)" />
+                <span>
+                  <strong>Transfert vers le fournisseur IA (Groq, hors Union européenne)</strong
+                  ><br />
+                  <span class="wa-small wa-muted">
+                    Autorise l'envoi d'extraits minimisés et pseudonymisés de vos documents à
+                    Groq, dont les serveurs sont situés hors UE. Ce consentement est distinct des
+                    deux précédents : sans lui, vos documents ne sont pas lus par l'agent, et
+                    l'analyse déterministe reste seule active. Vous pouvez le retirer à tout
+                    moment : les travaux en attente sont alors annulés et aucun appel ne part.
+                  </span>
+                </span>
+              </label>
             </div>
           </section>
 
@@ -216,6 +230,14 @@ import { SkillBar } from '../../shared/ui/skill-bar';
         <div style="display: flex; flex-direction: column; gap: 18px">
           <section class="panel">
             <h2>CV analysé</h2>
+            @if (agentCv(); as agent) {
+              <p class="note" [class.note--ok]="agent.statut === 'PRET'">
+                <span class="material-symbols-outlined">
+                  {{ agent.statut === 'PRET' ? 'check_circle' : 'hourglass_top' }}
+                </span>
+                {{ agent.message }}
+              </p>
+            }
             @if (cv(); as file) {
               <div class="cv">
                 <span class="material-symbols-outlined">description</span>
@@ -262,10 +284,22 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                 </ul>
               }
               <h3 class="sub">Expériences</h3>
-              @if (file.experiences.length) {
+              @if (agentExtraction()?.experiences?.length) {
                 <ul class="bullets">
-                  @for (item of file.experiences; track item) {
-                    <li>{{ item }}</li>
+                  @for (item of agentExtraction()!.experiences; track item.citation + item.ligne) {
+                    <li>
+                      <strong>{{ item.intitule }}</strong>
+                      @if (item.organisation) {
+                        — {{ item.organisation }}
+                      }
+                      @if (item.debut || item.fin) {
+                        ({{ item.debut ?? '…' }} → {{ item.fin ?? 'aujourd’hui' }})
+                      }
+                      <br />
+                      <span class="wa-small wa-muted">
+                        « {{ item.citation }} » — ligne {{ item.ligne }}
+                      </span>
+                    </li>
                   }
                 </ul>
               } @else {
@@ -275,10 +309,19 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                 </p>
               }
               <h3 class="sub">Certifications</h3>
-              @if (file.certifications.length) {
+              @if (agentExtraction()?.certifications?.length) {
                 <ul class="bullets">
-                  @for (item of file.certifications; track item) {
-                    <li>{{ item }}</li>
+                  @for (item of agentExtraction()!.certifications; track item.citation + item.ligne) {
+                    <li>
+                      <strong>{{ item.intitule }}</strong>
+                      @if (item.organisation) {
+                        — {{ item.organisation }}
+                      }
+                      <br />
+                      <span class="wa-small wa-muted">
+                        « {{ item.citation }} » — ligne {{ item.ligne }}
+                      </span>
+                    </li>
                   }
                 </ul>
               } @else {
@@ -286,6 +329,27 @@ import { SkillBar } from '../../shared/ui/skill-bar';
                   Non extraites : elles exigent une lecture du document, pas une recherche de
                   termes. Elles restent à établir.
                 </p>
+              }
+              @if (agentExtraction()?.tools?.length) {
+                <h3 class="sub">Outils relevés par l’agent</h3>
+                <ul class="bullets">
+                  @for (item of agentExtraction()!.tools; track item.citation + item.ligne) {
+                    <li>
+                      {{ item.intitule }}
+                      @if (item.statutCatalogue === 'suivie') {
+                        <span class="wa-chip wa-chip--info">compétence suivie</span>
+                      } @else if (item.statutCatalogue === 'proposition') {
+                        <span class="wa-chip wa-chip--neutral">proposition de catalogue</span>
+                      } @else {
+                        <span class="wa-chip wa-chip--neutral">hors catalogue</span>
+                      }
+                      <br />
+                      <span class="wa-small wa-muted">
+                        « {{ item.citation }} » — ligne {{ item.ligne }}
+                      </span>
+                    </li>
+                  }
+                </ul>
               }
             } @else {
               <p class="empty">Aucun CV importé.</p>
@@ -468,8 +532,19 @@ export class ProfilePage {
   readonly preferences = signal<TrainingFormat[]>([...this.profile().preferences]);
   readonly consentCollect = signal(this.profile().consent.collect);
   readonly consentShare = signal(this.profile().consent.shareWithSupervisor);
+  /**
+   * Consentement au transfert vers le fournisseur IA (Groq, hors UE).
+   *
+   * Il est distinct des deux autres : la collecte peut être parfaitement
+   * licite tandis que le transfert vers un tiers relève d'un autre régime.
+   */
+  readonly consentAiTransfer = signal(this.profile().consent.aiTransfer);
   readonly pastTrainings = signal<PastTraining[]>([...this.profile().pastTrainings]);
   readonly cv = computed(() => this.profile().cv);
+  /** État de l'agent de lecture : c'est le serveur qui en décide. */
+  readonly agentCv = this.data.agentCv;
+  /** Extraction produite par l'agent, quand elle existe. */
+  readonly agentExtraction = computed(() => this.agentCv()?.extraction ?? undefined);
 
   readonly newTrainingTitle = signal('');
   readonly newTrainingProvider = signal('');
@@ -575,6 +650,7 @@ export class ProfilePage {
         ...current.consent,
         collect: this.consentCollect(),
         shareWithSupervisor: this.consentShare(),
+        aiTransfer: this.consentAiTransfer(),
         at: current.consent.at,
       },
     };
@@ -585,6 +661,7 @@ export class ProfilePage {
       await this.data.setConsent({
         collect: this.consentCollect(),
         shareWithSupervisor: this.consentShare(),
+        aiTransfer: this.consentAiTransfer(),
       });
       if (this.serverMode) {
         // Le serveur est l'autorité : le profil est enregistré chez lui et
@@ -632,6 +709,7 @@ export class ProfilePage {
     this.preferences.set([...profile.preferences]);
     this.consentCollect.set(profile.consent.collect);
     this.consentShare.set(profile.consent.shareWithSupervisor);
+    this.consentAiTransfer.set(profile.consent.aiTransfer);
     this.pastTrainings.set([...profile.pastTrainings]);
   }
 

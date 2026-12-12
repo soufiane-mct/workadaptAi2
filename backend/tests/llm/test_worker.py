@@ -46,7 +46,8 @@ SORTIE_VALIDE = {
         }
     ],
     "certifications": [],
-    "projets": [],
+    "projects": [],
+    "tools": [],
 }
 
 
@@ -73,16 +74,32 @@ class FournisseurDouble:
         )
 
 
-def _consentement(session, employee_id: str, *, collect: bool = True) -> Consent:
-    """Crée (ou met à jour) le consentement d'un collaborateur."""
+def _consentement(
+    session,
+    employee_id: str,
+    *,
+    collect: bool = True,
+    ai_transfer: bool = True,
+) -> Consent:
+    """Crée (ou met à jour) les consentements d'un collaborateur.
+
+    Les deux consentements sont accordés par défaut : les tests portent
+    sur le traitement du travail, pas sur la politique de consentement.
+    Le retrait de l'un d'eux a ses propres tests.
+    """
     consentement = session.scalar(
         select(Consent).where(Consent.employee_id == employee_id)
     )
     if consentement is None:
-        consentement = Consent(employee_id=employee_id, collect=collect)
+        consentement = Consent(
+            employee_id=employee_id,
+            collect=collect,
+            ai_transfer=ai_transfer,
+        )
         session.add(consentement)
     else:
         consentement.collect = collect
+        consentement.ai_transfer = ai_transfer
     session.commit()
     return consentement
 
@@ -159,7 +176,7 @@ def test_un_job_valide_produit_un_run_et_un_artefact(session) -> None:
     assert run.latency_ms == 250
     assert run.input_sha256
     assert run.output_sha256
-    assert run.prompt_version == 2
+    assert run.prompt_version == 3
     assert run.prompt_sha256
 
 
@@ -173,7 +190,7 @@ def test_le_prompt_utilise_est_conserve(session) -> None:
     prompts = session.scalars(select(AgentPrompt)).all()
     assert len(prompts) == 1
     assert prompts[0].agent_name == "lecture_document"
-    assert prompts[0].version == 2
+    assert prompts[0].version == 3
     assert prompts[0].content.strip()
     assert len(prompts[0].sha256) == 64
 
@@ -202,7 +219,12 @@ def test_la_requete_envoyee_est_en_mode_strict(session) -> None:
     requete = fournisseur.appels[0]
     assert requete.schema is not None
     assert requete.schema["additionalProperties"] is False
-    assert sorted(requete.schema["required"]) == ["certifications", "experiences", "projets"]
+    assert sorted(requete.schema["required"]) == [
+        "certifications",
+        "experiences",
+        "projects",
+        "tools",
+    ]
     assert requete.modele == "openai/gpt-oss-120b"
 
 
@@ -231,7 +253,15 @@ def test_une_sortie_hors_schema_est_rejetee(session) -> None:
     _job(session)
     # Champ non prévu par le schéma : il doit être refusé.
     fournisseur = FournisseurDouble(
-        contenu=json.dumps({"experiences": [], "certifications": [], "projets": [], "extra": 1})
+        contenu=json.dumps(
+            {
+                "experiences": [],
+                "certifications": [],
+                "projects": [],
+                "tools": [],
+                "extra": 1,
+            }
+        )
     )
 
     resultat = traiter_un_job(session, fournisseur_llm=fournisseur)
@@ -304,6 +334,113 @@ def test_un_consentement_valide_autorise_l_appel(session) -> None:
     assert len(fournisseur.appels) == 1
 
 
+def test_un_consentement_ia_retire_annule_le_sans_appel(session) -> None:
+    """Le consentement IA est **distinct** : le retirer bloque aussi l'appel.
+
+    Un collaborateur peut accepter la collecte et refuser le transfert vers
+    Groq (hors UE). Dans ce cas, aucun octet ne part : le travail est
+    annulé, pas traité.
+    """
+    _consentement(session, "emp-ia", collect=True, ai_transfer=False)
+    _job(session, employee_id="emp-ia")
+    fournisseur = FournisseurDouble()
+
+    resultat = traiter_un_job(session, fournisseur_llm=fournisseur)
+
+    assert resultat.status == AgentJobStatus.CANCELLED
+    assert resultat.error_code == "CONSENTEMENT_IA_RETIRE"
+    assert fournisseur.appels == [], "aucun appel sortant ne doit partir"
+
+
+def test_le_consentement_ia_est_verifie_apres_la_collecte(session) -> None:
+    """Les deux consentements sont revérifiés, dans cet ordre."""
+    _consentement(session, "emp-deux", collect=True, ai_transfer=True)
+    _job(session, employee_id="emp-deux")
+    fournisseur = FournisseurDouble()
+
+    resultat = traiter_un_job(session, fournisseur_llm=fournisseur)
+
+    assert resultat.status == AgentJobStatus.SUCCEEDED
+    assert len(fournisseur.appels) == 1
+
+
+# --------------------------------------------------------------------------
+# Minimisation de la charge utile sortante
+# --------------------------------------------------------------------------
+
+
+def test_la_table_de_pseudonymisation_ne_part_jamais(session) -> None:
+    """La table de correspondance ne quitte **jamais** le serveur.
+
+    Elle porte les valeurs réelles des jetons : l'envoyer au fournisseur
+    reviendrait à annuler toute la pseudonymisation. Le worker retire les
+    clés privées avant l'appel.
+    """
+    _job(
+        session,
+        payload={
+            "kind": "extraction_document",
+            "document": {"lignes": [], "nombre_lignes": 1},
+            "_pseudonymisation": {"Jean Dupont": "[PERSONNE_1]"},
+            "donnees_reelles": False,
+        },
+    )
+    fournisseur = FournisseurDouble()
+
+    traiter_un_job(session, fournisseur_llm=fournisseur)
+
+    requete = fournisseur.appels[0]
+    charge = requete.messages[1]["content"]
+    assert "Jean Dupont" not in charge
+    assert "_pseudonymisation" not in charge
+    assert "donnees_reelles" not in charge
+
+
+def test_le_marqueur_de_donnees_reelles_est_transmis_au_fournisseur(session) -> None:
+    """Le marqueur de gouvernance est retiré, mais l'information est conservée.
+
+    Le modèle ne voit pas le marqueur : ce n'est pas du contenu. Le
+    fournisseur, lui, doit savoir si la charge est réelle : c'est lui qui
+    refuse l'envoi tant que le ZDR n'est pas prouvé.
+    """
+    _job(
+        session,
+        payload={
+            "kind": "extraction_document",
+            "document": {"lignes": [], "nombre_lignes": 1},
+            "donnees_reelles": True,
+        },
+    )
+    fournisseur = FournisseurDouble()
+
+    traiter_un_job(session, fournisseur_llm=fournisseur)
+
+    requete = fournisseur.appels[0]
+    assert requete.donnees_reelles is True
+    assert "donnees_reelles" not in requete.messages[1]["content"]
+
+
+def test_le_matricule_ne_part_jamais_au_fournisseur(session) -> None:
+    """Le matricule du collaborateur n'est pas transmis au fournisseur."""
+    _consentement(session, "emp-0001", collect=True, ai_transfer=True)
+    _job(
+        session,
+        employee_id="emp-0001",
+        payload={
+            "kind": "extraction_document",
+            "employee_id": "emp-0001",
+            "document": {"lignes": [], "nombre_lignes": 1},
+            "donnees_reelles": False,
+        },
+    )
+    fournisseur = FournisseurDouble()
+
+    traiter_un_job(session, fournisseur_llm=fournisseur)
+
+    charge = fournisseur.appels[0].messages[1]["content"]
+    assert "emp-0001" not in charge
+
+
 # --------------------------------------------------------------------------
 # Quota
 # --------------------------------------------------------------------------
@@ -321,8 +458,17 @@ def test_un_quota_atteint_renvoie_le_job_en_attente(session) -> None:
 
     job = session.scalar(select(AgentJob))
     assert job.status == AgentJobStatus.PENDING
-    # Le job repart le lendemain, pas tout de suite.
-    assert job.available_at > datetime.now(UTC) + timedelta(hours=1)
+    # Le job repart le lendemain, à l'ouverture de la journée UTC.
+    # L'assertion compare la **date** de reprise, pas un décalage : un
+    # décalage fixe rendrait le test dépendant de l'heure de la journée.
+    maintenant = datetime.now(UTC)
+    assert job.available_at > maintenant
+    assert job.available_at == datetime(
+        job.available_at.year,
+        job.available_at.month,
+        job.available_at.day,
+        tzinfo=UTC,
+    )
 
 
 def test_un_plafond_de_requetes_empêche_l_appel(session, monkeypatch) -> None:

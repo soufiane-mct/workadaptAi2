@@ -70,6 +70,52 @@ export interface ServerConsent {
   employee_id: string;
   collect: boolean;
   share_with_supervisor: boolean;
+  /** Transfert vers le fournisseur IA (Groq, hors UE) : distinct des autres. */
+  ai_transfer: boolean;
+}
+
+/** Élément extrait d'un document par un agent, avec sa citation vérifiée. */
+export interface ServerAgentElement {
+  intitule: string;
+  organisation?: string | null;
+  debut?: string | null;
+  fin?: string | null;
+  competence_code?: string | null;
+  citation: string;
+  ligne: number;
+  statut_catalogue?: string | null;
+  famille?: string | null;
+}
+
+/** Extraction produite par l'agent « lecture de document ». */
+export interface ServerAgentExtraction {
+  experiences: ServerAgentElement[];
+  certifications: ServerAgentElement[];
+  projects: ServerAgentElement[];
+  tools: ServerAgentElement[];
+}
+
+/** État de l'agent « lecture de document », servi par le serveur. */
+export interface ServerAgentCvStatus {
+  statut: string;
+  message: string;
+  code_erreur?: string | null;
+  job_id?: string | null;
+  termine_le?: string | null;
+  extraction?: ServerAgentExtraction | null;
+}
+
+/** État d'une relance d'entretien, servi par le serveur. */
+export interface ServerInterviewRelance {
+  theme: string;
+  question?: string | null;
+  source: string;
+  libelle: string;
+  statut: string;
+  relance: number;
+  max_relances: number;
+  code_erreur?: string | null;
+  message?: string | null;
 }
 
 /** Étape du questionnaire d'entretien, décidée par le serveur. */
@@ -637,17 +683,43 @@ export abstract class ServerApi {
   /** Questionnaire d'entretien et dernier entretien conservé. */
   abstract interview(): Promise<ServerInterview>;
 
-  /** Transmet les réponses ; le serveur les conserve et recalcule le diagnostic. */
+  /**
+   * Transmet les réponses ; le serveur les conserve et recalcule le diagnostic.
+   *
+   * `relances` est une **trace** : le décompte qui fait foi reste celui du
+   * serveur, dans la trace des travaux.
+   */
   abstract saveInterview(payload: {
     answers: Record<string, string>;
     statuses: Record<string, string>;
+    relances?: Record<string, number>;
   }): Promise<ServerInterview>;
+
+  /**
+   * État de l'agent « lecture de document ».
+   *
+   * L'extraction n'est renvoyée que si l'agent a produit un contenu
+   * **validé** : l'interface ne comble jamais le vide.
+   */
+  abstract agentCv(): Promise<ServerAgentCvStatus>;
+
+  /**
+   * Demande une relance contextuelle sur un thème de l'entretien.
+   *
+   * Le serveur reste l'autorité : il compte les relances, refuse la
+   * troisième, et décide si un travail part dans la file.
+   */
+  abstract requestRelance(theme: string, reponse: string): Promise<ServerInterviewRelance>;
+
+  /** État courant d'une relance, sans rien déclencher. */
+  abstract relance(theme: string): Promise<ServerInterviewRelance>;
 
   abstract consent(): Promise<ServerConsent>;
 
   abstract updateConsent(patch: {
     collect?: boolean;
     share_with_supervisor?: boolean;
+    ai_transfer?: boolean;
     reason?: string;
   }): Promise<ServerConsent>;
 

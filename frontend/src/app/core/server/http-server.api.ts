@@ -5,6 +5,7 @@ import { environment } from '../../../environments/environment';
 import { ApiError } from '../api/api.contract';
 import { EvaluationMethod, Role, TrainingFormat } from '../models';
 import {
+  ServerAgentCvStatus,
   ServerApi,
   ServerAuditEntry,
   ServerCertificate,
@@ -20,6 +21,7 @@ import {
   ServerFinalization,
   ServerGap,
   ServerInterview,
+  ServerInterviewRelance,
   ServerKpi,
   ServerKpiCapture,
   ServerNotification,
@@ -191,8 +193,35 @@ export class HttpServerApi extends ServerApi {
   saveInterview(payload: {
     answers: Record<string, string>;
     statuses: Record<string, string>;
+    relances?: Record<string, number>;
   }): Promise<ServerInterview> {
     return this.post('/profil/entretien', payload);
+  }
+
+  /**
+   * État de l'agent « lecture de document ».
+   *
+   * L'extraction n'est renvoyée que si l'agent a produit un contenu
+   * **validé** : l'interface ne comble jamais le vide par une analyse
+   * déterministe présentée comme une lecture.
+   */
+  agentCv(): Promise<ServerAgentCvStatus> {
+    return this.get('/profil/agents/cv');
+  }
+
+  /**
+   * Demande une relance contextuelle sur un thème de l'entretien.
+   *
+   * Le serveur reste l'autorité : il compte les relances, refuse la
+   * troisième, et décide si un travail part dans la file.
+   */
+  requestRelance(theme: string, reponse: string): Promise<ServerInterviewRelance> {
+    return this.post('/profil/entretien/relance', { theme, reponse });
+  }
+
+  /** État courant d'une relance, sans rien déclencher. */
+  relance(theme: string): Promise<ServerInterviewRelance> {
+    return this.get(`/profil/entretien/relance?theme=${encodeURIComponent(theme)}`);
   }
 
   consent(): Promise<ServerConsent> {
@@ -202,6 +231,7 @@ export class HttpServerApi extends ServerApi {
   updateConsent(patch: {
     collect?: boolean;
     share_with_supervisor?: boolean;
+    ai_transfer?: boolean;
     reason?: string;
   }): Promise<ServerConsent> {
     return this.put('/profil/consentements', patch);

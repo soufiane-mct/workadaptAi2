@@ -114,6 +114,10 @@ export const INITIAL_PROFILE: OnboardingProfile = {
   consent: {
     collect: true,
     shareWithSupervisor: true,
+    // Le transfert vers le fournisseur IA (Groq, hors UE) est un
+    // consentement **distinct** : il n'est accordé par défaut dans le
+    // jeu de démonstration, où aucun agent n'est branché.
+    aiTransfer: false,
     at: day(-95),
   },
   cv: {

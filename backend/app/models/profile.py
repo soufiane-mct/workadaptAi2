@@ -54,7 +54,22 @@ class EmployeeProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
 
 
 class Consent(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
-    """État courant des deux consentements distincts du collaborateur."""
+    """État courant des trois consentements distincts du collaborateur.
+
+    Les trois consentements sont **séparés** : chacun peut être accordé
+    ou retiré sans toucher aux autres.
+
+    - `collect` : la collecte d'activité du poste ;
+    - `share_with_supervisor` : le partage avec l'encadrant ;
+    - `ai_transfer` : le transfert de données vers le fournisseur IA
+      (Groq, hors Union européenne).
+
+    Le troisième est distinct des deux premiers pour une raison de fond :
+    la collecte peut être parfaitement licite et utile, tandis que le
+    transfert vers un fournisseur externe relève d'un autre régime. Les
+    confondre reviendrait à faire dépendre le transfert IA d'un clic
+    destiné à autre chose.
+    """
 
     __tablename__ = "consents"
     __table_args__ = (UniqueConstraint(
@@ -64,6 +79,13 @@ class Consent(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False)
     collect: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     share_with_supervisor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #: Transfert autorisé vers le fournisseur IA (Groq, hors UE).
+    ai_transfer: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        comment="Transfert vers le fournisseur IA (Groq, hors UE) autorise",
+    )
 
 
 class ConsentEvent(Base, UUIDPrimaryKeyMixin, TenantMixin):
@@ -74,6 +96,13 @@ class ConsentEvent(Base, UUIDPrimaryKeyMixin, TenantMixin):
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     collect: Mapped[bool] = mapped_column(Boolean, nullable=False)
     share_with_supervisor: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: État du consentement IA au moment du changement.
+    ai_transfer: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        comment="Transfert vers le fournisseur IA (Groq, hors UE) autorise",
+    )
     reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

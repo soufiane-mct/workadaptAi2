@@ -146,6 +146,27 @@ def _consentement_valide(session: Session, employee_id: str | None) -> bool:
     return bool(consentement.collect)
 
 
+def _consentement_ia_valide(session: Session, employee_id: str | None) -> bool:
+    """Vrai si le collaborateur a consenti au transfert vers le fournisseur IA.
+
+    Le transfert IA est un consentement **distinct** de la collecte : un
+    collaborateur peut accepter la collecte et refuser le transfert vers
+    Groq (hors Union européenne). Le worker applique ce refus **avant**
+    tout appel sortant : aucun octet ne part si l'accord n'est pas là.
+
+    Comme pour la collecte, un travail sans collaborateur identifié ne
+    porte aucune donnée personnelle : il n'est pas soumis à ce contrôle.
+    """
+    if not employee_id:
+        return True
+    consentement = session.scalar(
+        select(Consent).where(Consent.employee_id == employee_id)
+    )
+    if consentement is None:
+        return False
+    return bool(consentement.ai_transfer)
+
+
 def _reprendre_jobs_orphelins(session: Session, avant: datetime) -> int:
     """Remet en attente les jobs laissés en cours par un worker disparu.
 
@@ -247,14 +268,48 @@ def _controler_citations(charge: dict[str, Any]) -> None:
                 )
 
 
+#: Clés de la charge utile qui ne sont **jamais** transmises au modèle.
+#:
+#: Le collaborateur visé et la nature du travail sont des informations de
+#: **gouvernance** : elles servent au routage, au décompte et à la traçabilité
+#: côté serveur. Les transmettre au fournisseur n'ajouterait rien à la
+#: production, et retirerait une donnée personnelle du périmètre minimisé.
+CLES_PRIVEES = ("employee_id", "kind")
+
+
 def _construire_requete(
     agent: agent_registry.Agent,
     payload: dict[str, Any],
 ) -> RequeteLLM:
-    """Construit la requête sortante, depuis la configuration des modèles."""
+    """Construit la requête sortante, depuis la configuration des modèles.
+
+    Le marqueur `donnees_reelles` est **retiré** de la charge utile
+    transmise : c'est une information de **gouvernance**, pas de contenu.
+    Le modèle ne doit pas la voir, et elle ne doit pas non plus entrer
+    dans l'empreinte d'entrée — celle-ci ne décrit que ce qui a été
+    réellement envoyé.
+
+    Il en va de même des clés **privées** — celles qui commencent par « _ »
+    — qui portent, côté serveur, la table de pseudonymisation. Cette table
+    ne part **jamais** vers le fournisseur : elle sert à relire l'artefact
+    une fois la citation vérifiée.
+
+    Son absence vaut `True` : une charge utile est présumée contenir des
+    données personnelles tant qu'elle ne déclare pas le contraire. C'est
+    un garde-fou « fail-closed » : un agent oublié de se déclarer
+    synthétique voit son envoi bloqué.
+    """
     modele = catalogue().obtenir(agent.cle_modele)
     systeme = agent.lire_prompt()
-    utilisateur = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    donnees_reelles = bool(payload.get("donnees_reelles", True))
+    charge = {
+        cle: valeur
+        for cle, valeur in payload.items()
+        if cle != "donnees_reelles"
+        and cle not in CLES_PRIVEES
+        and not cle.startswith("_")
+    }
+    utilisateur = json.dumps(charge, ensure_ascii=False, sort_keys=True)
     return RequeteLLM(
         modele=modele.identifiant,
         messages=[
@@ -266,6 +321,7 @@ def _construire_requete(
         temperature=0.1,
         max_tokens=2_048,
         agent=agent.nom,
+        donnees_reelles=donnees_reelles,
     )
 
 
@@ -282,7 +338,8 @@ def traiter_job(
     """
     agent = agent_registry.obtenir(job.agent_name)
 
-    # 1. Le consentement est revérifié **avant** tout appel sortant.
+    # 1. Le consentement de collecte est revérifié **avant** tout appel
+    #    sortant.
     if not _consentement_valide(session, job.employee_id):
         job.status = AgentJobStatus.CANCELLED
         job.error_code = "CONSENTEMENT_RETIRE"
@@ -292,7 +349,20 @@ def traiter_job(
         )
         return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
 
-    # 2. Le quota du jour est vérifié **avant** l'appel : un quota atteint
+    # 2. Le consentement IA est revérifié **de son côté** : c'est un
+    #    accord distinct, sur un transfert distinct, vers un tiers distinct
+    #    (Groq, hors UE). Un collaborateur qui collecte mais refuse le
+    #    transfert ne voit aucun appel partir.
+    if not _consentement_ia_valide(session, job.employee_id):
+        job.status = AgentJobStatus.CANCELLED
+        job.error_code = "CONSENTEMENT_IA_RETIRE"
+        session.flush()
+        journal.info(
+            "job %s annule : consentement de transfert IA retire", job.id
+        )
+        return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
+
+    # 3. Le quota du jour est vérifié **avant** l'appel : un quota atteint
     #    ne doit pas coûter une requête au fournisseur.
     autorise, raison = quota.peut_appeler(session)
     if not autorise:

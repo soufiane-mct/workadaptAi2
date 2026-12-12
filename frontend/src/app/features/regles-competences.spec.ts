@@ -64,6 +64,10 @@ function donneesService(requests: TrainingRequest[]) {
     auditFor: vi.fn(() => []),
     skills: signal<SkillEstimate[]>([]),
     averageLevel: signal<number | null>(null),
+    // L'agent de lecture du document : aucun travail n'est demandé ici,
+    // l'interface affiche donc l'indisponibilité — jamais un contenu
+    // statique présenté comme une lecture.
+    agentCv: signal(undefined),
     profile: signal({
       firstName: 'Soufiane',
       lastName: 'Mechta',

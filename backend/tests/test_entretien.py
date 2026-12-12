@@ -231,3 +231,143 @@ def test_un_encadrant_ne_peut_pas_ecrire_dans_l_entretien_d_un_collaborateur(ses
     )
 
     assert reponse.status_code in (403, 404), reponse.text
+
+
+# --------------------------------------------------------------------------
+# Relance contextuelle
+# --------------------------------------------------------------------------
+
+
+def test_la_relance_est_proposee_par_le_serveur(session) -> None:
+    """La relance est demandée au serveur, qui décide et répond."""
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.post(
+        "/api/v1/profil/entretien/relance",
+        json={"theme": "daily", "reponse": "Je fais beaucoup de choses, ca depend des jours."},
+        headers=connexion(),
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["theme"] == "daily"
+    assert corps["relance"] == 1
+    assert corps["max_relances"] == 2
+    assert corps["question"]
+    # La question proposée porte son étiquette : elle ne se fait jamais
+    # passer pour une analyse.
+    assert corps["source"] in ("deterministe", "agent")
+    assert corps["libelle"]
+
+
+def test_le_nombre_de_relances_est_compte_par_le_serveur(session) -> None:
+    """Le compteur du serveur fait foi : la troisième relance est refusée."""
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion()
+
+    for _ in range(2):
+        reponse = client.post(
+            "/api/v1/profil/entretien/relance",
+            json={"theme": "daily", "reponse": "Reponse declarative."},
+            headers=entetes,
+        )
+        assert reponse.status_code == 200, reponse.text
+
+    refus = client.post(
+        "/api/v1/profil/entretien/relance",
+        json={"theme": "daily", "reponse": "Reponse declarative."},
+        headers=entetes,
+    )
+
+    assert refus.status_code == 200, refus.text
+    corps = refus.json()
+    assert corps["code_erreur"] == "TROP_DE_RELANCES"
+    assert corps["question"] is None
+
+
+def test_un_theme_inconnu_est_refuse(session) -> None:
+    """Une relance sur un thème hors questionnaire est refusée."""
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.post(
+        "/api/v1/profil/entretien/relance",
+        json={"theme": "theme_inconnu", "reponse": "Une reponse."},
+        headers=connexion(),
+    )
+
+    assert reponse.status_code == 422, reponse.text
+
+
+def test_l_etat_de_relance_est_lisible_sans_demander(session) -> None:
+    """L'interface peut relire l'état d'une relance sans rien déclencher."""
+    seed(session, MOT_DE_PASSE)
+
+    avant = client.get(
+        "/api/v1/profil/entretien/relance?theme=daily", headers=connexion()
+    )
+    assert avant.status_code == 200, avant.text
+    assert avant.json()["statut"] == "NON_DEMANDE"
+    assert avant.json()["question"] is None
+
+    client.post(
+        "/api/v1/profil/entretien/relance",
+        json={"theme": "daily", "reponse": "Reponse declarative."},
+        headers=connexion(),
+    )
+
+    apres = client.get(
+        "/api/v1/profil/entretien/relance?theme=daily", headers=connexion()
+    )
+    assert apres.status_code == 200, apres.text
+    assert apres.json()["statut"] == "EN_ATTENTE"
+    assert apres.json()["relance"] == 1
+
+
+def test_le_nombre_de_relances_est_trace_dans_l_entretien(session) -> None:
+    """Le nombre de relances demandées est conservé avec l'entretien."""
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion()
+
+    client.post(
+        "/api/v1/profil/entretien/relance",
+        json={"theme": "daily", "reponse": "Reponse declarative."},
+        headers=entetes,
+    )
+    reponse = client.post(
+        "/api/v1/profil/entretien",
+        json={
+            "answers": {"daily": REPONSE_CONCRETE},
+            "statuses": {"daily": "VALIDE"},
+            "relances": {"daily": 1},
+        },
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    evenement = session.scalar(
+        select(CollectionEvent).where(CollectionEvent.id == reponse.json()["event_id"])
+    )
+    assert evenement is not None
+    assert evenement.payload["relances"] == {"daily": 1}
+
+
+def test_un_nombre_de_relances_aberrant_est_ignore(session) -> None:
+    """Une trace de relances impossible est ramenée à zéro."""
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.post(
+        "/api/v1/profil/entretien",
+        json={
+            "answers": {"daily": REPONSE_CONCRETE},
+            "statuses": {"daily": "VALIDE"},
+            "relances": {"daily": -4, "theme_inconnu": 3},
+        },
+        headers=connexion(),
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    evenement = session.scalar(
+        select(CollectionEvent).where(CollectionEvent.id == reponse.json()["event_id"])
+    )
+    assert evenement is not None
+    assert evenement.payload["relances"] == {}

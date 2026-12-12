@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from app.db.seed import EMPLOYEE_ID, seed
 from app.main import app
 from app.models import (
+    AgentJob,
     AuditEntry,
     CollectionEvent,
     Consent,
@@ -15,7 +16,7 @@ from app.models import (
     SkillEstimate,
     SkillGap,
 )
-from app.models.enums import CollectionSource
+from app.models.enums import AgentJobStatus, CollectionSource
 
 client = TestClient(app)
 
@@ -86,6 +87,53 @@ def test_consentements_lus_du_collaborateur(session) -> None:
     assert corps["employee_id"] == EMPLOYEE_ID
     assert corps["collect"] is True
     assert corps["share_with_supervisor"] is True
+    # Le consentement IA est un consentement **distinct** : il ne dépend
+    # ni de la collecte, ni du partage.
+    assert corps["ai_transfer"] is False
+
+
+def test_le_consentement_ia_est_revovable_independamment(session) -> None:
+    """Le transfert vers Groq se retire sans toucher à la collecte."""
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True, "reason": "Accord"},
+        headers=connexion(),
+    )
+
+    assert reponse.status_code == 200
+    corps = reponse.json()
+    assert corps["ai_transfer"] is True
+    assert corps["collect"] is True
+    assert corps["share_with_supervisor"] is True
+
+    retrait = client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": False, "reason": "Retrait"},
+        headers=connexion(),
+    )
+    assert retrait.status_code == 200
+    assert retrait.json()["ai_transfer"] is False
+    assert retrait.json()["collect"] is True
+
+
+def test_le_retrait_du_consentement_ia_est_trace(session) -> None:
+    """Le changement de consentement IA laisse une trace, comme les autres."""
+    seed(session, MOT_DE_PASSE)
+
+    client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True, "reason": "Accord"},
+        headers=connexion(),
+    )
+
+    evenement = session.scalar(
+        select(ConsentEvent).order_by(ConsentEvent.changed_at.desc())
+    )
+    assert evenement is not None
+    assert evenement.ai_transfer is True
+    assert evenement.reason == "Accord"
 
 
 def test_retrait_du_consentement_suspend_la_collecte(session) -> None:
@@ -221,6 +269,108 @@ def test_un_cv_illisible_est_refuse_explicitement(session) -> None:
 
     assert reponse.status_code == 422, reponse.text
     assert "non pris en charge" in reponse.json()["detail"]
+
+
+# --------------------------------------------------------------------------
+# Agent « lecture de document »
+# --------------------------------------------------------------------------
+
+
+def test_le_statut_de_l_agent_cv_est_servi_par_le_serveur(session) -> None:
+    """Sans document lu, l'agent ne montre rien : il ne comble pas le vide."""
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.get("/api/v1/profil/agents/cv", headers=connexion())
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["statut"] == "NON_DEMANDE"
+    assert corps["extraction"] is None
+    assert corps["message"]
+
+
+def test_le_blocage_du_transfert_est_explique_apres_un_cv(session) -> None:
+    """Le CV est lu par l'analyse déterministe ; l'agent, lui, est bloqué.
+
+    Tant que la rétention zéro du fournisseur n'est pas prouvée, aucune
+    donnée réelle ne sort : l'interface doit le dire, pas le masquer.
+    """
+    seed(session, MOT_DE_PASSE)
+    contenu = (
+        "Curriculum vitae de Soufiane Mechta\n"
+        "Docker : construction d'images multi-étapes et docker compose pour les tests.\n"
+    ).encode()
+
+    client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", contenu, "text/plain")},
+        headers=connexion(),
+    )
+
+    reponse = client.get("/api/v1/profil/agents/cv", headers=connexion())
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["code_erreur"] == "DONNEES_REELLES_BLOQUEES"
+    assert "rétention zéro" in corps["message"]
+    assert corps["extraction"] is None
+
+
+def test_le_travail_de_lecture_est_depose_quand_le_transfert_est_autorise(
+    session, monkeypatch
+) -> None:
+    """Quand le transfert est autorisé, le travail part dans la file."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True},
+        headers=connexion(),
+    )
+    contenu = (
+        "Curriculum vitae de Soufiane Mechta\n"
+        "Docker : construction d'images multi-étapes et docker compose pour les tests.\n"
+    ).encode()
+
+    client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", contenu, "text/plain")},
+        headers=connexion(),
+    )
+
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob)).all()
+    assert len(travaux) == 1
+    assert travaux[0].agent_name == "lecture_document"
+    assert travaux[0].status == AgentJobStatus.PENDING
+
+    reponse = client.get("/api/v1/profil/agents/cv", headers=connexion())
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["statut"] == "EN_ATTENTE"
+    assert reponse.json()["extraction"] is None
+
+
+def test_le_consentement_ia_non_accorde_empeche_le_depot(session, monkeypatch) -> None:
+    """Sans consentement IA, aucun travail n'est déposé."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    contenu = b"Docker : construction d'images multi-etapes.\n"
+
+    client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", contenu, "text/plain")},
+        headers=connexion(),
+    )
+
+    session.expire_all()
+    assert session.scalars(select(AgentJob)).all() == []
+
+    reponse = client.get("/api/v1/profil/agents/cv", headers=connexion())
+    assert reponse.json()["code_erreur"] == "CONSENTEMENT_IA_RETIRE"
 
 
 def test_le_cv_ne_peut_pas_etre_depose_par_un_encadrant(session) -> None:

@@ -247,6 +247,10 @@ export class Onboarding {
       consent: {
         collect: this.consentCollect(),
         shareWithSupervisor: this.consentShare(),
+        // Le transfert vers le fournisseur IA (Groq, hors UE) reste
+        // **distinct** : l'assistant d'accueil ne l'accorde pas à la
+        // place de la personne.
+        aiTransfer: false,
         at: new Date().toISOString(),
       },
       cv: this.cv(),

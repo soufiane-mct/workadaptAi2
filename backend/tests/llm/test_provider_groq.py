@@ -40,7 +40,8 @@ def _reponse(
                 {
                     "message": {
                         "content": (
-                            '{"experiences": [], "certifications": [], "projets": []}'
+                            '{"experiences": [], "certifications": [], '
+                            '"projects": [], "tools": []}'
                         )
                     },
                     "finish_reason": "stop",
@@ -78,11 +79,18 @@ def _fournisseur(
 
 
 def _requete(**kwargs) -> RequeteLLM:
-    """Requête minimale."""
+    """Requête minimale.
+
+    Ces tests portent sur le **transport** : la charge utile est déclarée
+    synthétique (`donnees_reelles=False`). Sans cette déclaration, le
+    garde-fou de confidentialité refuserait l'appel avant même le réseau
+    — c'est exactement son rôle, et il a ses propres tests plus bas.
+    """
     base = {
         "modele": "openai/gpt-oss-120b",
         "messages": [{"role": "user", "content": "Analyse ce document."}],
         "agent": "lecture_document",
+        "donnees_reelles": False,
     }
     base.update(kwargs)
     return RequeteLLM(**base)
@@ -99,6 +107,23 @@ def test_un_appel_reussi_renvoie_tokens_cout_et_latence() -> None:
     def gestionnaire(_requete: httpx.Request) -> httpx.Response:
         return _reponse(
             200,
+            corps={
+                "model": "openai/gpt-oss-120b",
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"experiences": [], "certifications": [], '
+                            '"projects": [], "tools": []}'
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 120,
+                    "completion_tokens": 40,
+                    "total_time": 0.25,
+                },
+            },
             entetes={
                 "x-ratelimit-remaining-requests": "999",
                 "x-ratelimit-remaining-tokens": "7905",
@@ -279,7 +304,15 @@ def test_un_404_bascule_sur_le_modele_de_repli() -> None:
             return _reponse(404, corps={"error": {"message": "no access"}})
         return _reponse(200, corps={
             "model": "openai/gpt-oss-20b",
-            "choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"experiences": [], "certifications": [], '
+                        '"projects": [], "tools": []}'
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
             "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_time": 0.1},
         })
 
@@ -363,6 +396,64 @@ def test_le_circuit_se_referme_apres_son_duree() -> None:
 # --------------------------------------------------------------------------
 # Confidentialité
 # --------------------------------------------------------------------------
+
+
+def test_les_donnees_reelles_sont_bloquees_tant_que_le_zdr_n_est_pas_prouve(
+    monkeypatch,
+) -> None:
+    """Le garde-fou bloque l'appel **avant** tout accès réseau.
+
+    Tant que la rétention zéro du compte Groq n'est pas prouvée, aucune
+    donnée réelle de collaborateur ne sort du serveur. Le refus est
+    fail-closed : une charge utile qui oublie de se déclarer synthétique
+    est refusée, pas envoyée.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_allow_real_data", False)
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:  # pragma: no cover
+        nonlocal appels
+        appels += 1
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(_requete(donnees_reelles=True))
+
+    assert erreur.value.code == "DONNEES_REELLES_BLOQUEES"
+    assert appels == 0, "aucun octet ne doit partir"
+
+
+def test_le_zdr_prouve_autorise_les_donnees_reelles(monkeypatch) -> None:
+    """Une fois la rétention zéro prouvée, l'appel réel est possible."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire)
+    reponse = fournisseur.completer(_requete(donnees_reelles=True))
+
+    assert reponse.tokens_entree == 120
+
+
+def test_une_charge_synthetique_passe_meme_sans_zdr() -> None:
+    """Une charge synthétique n'est pas bloquée : elle ne porte pas de donnée réelle."""
+    from app.core.config import settings
+
+    assert settings.llm_allow_real_data is False
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire)
+    reponse = fournisseur.completer(_requete())
+
+    assert reponse.tokens_sortie == 40
 
 
 def test_le_journal_ne_contient_ni_contenu_ni_cle(caplog) -> None:

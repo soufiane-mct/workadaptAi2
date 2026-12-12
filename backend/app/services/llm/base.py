@@ -135,6 +135,14 @@ class RequeteLLM:
     #: Décalage aléatoire, pour éviter que deux agents identiques ne
     #: produisent exactement la même formulation.
     seed: int | None = None
+    #: Vrai si la requête transporte des données **réelles** de collaborateur.
+    #:
+    #: La valeur par défaut est `True` : une charge utile est présumée
+    #: contenir des données personnelles tant qu'elle ne déclare pas le
+    #: contraire. C'est un garde-fou « fail-closed » : un agent qui
+    #: oublierait de se déclarer synthétique voit son envoi **bloqué**
+    #: tant que la rétention zéro du fournisseur n'est pas prouvée.
+    donnees_reelles: bool = True
 
     def empreinte_entree(self) -> str:
         """SHA-256 de l'entrée, sans donnée personnelle.

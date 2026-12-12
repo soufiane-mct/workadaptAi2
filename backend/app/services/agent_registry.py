@@ -185,13 +185,30 @@ class ElementLU(BaseModel):
     ligne: int
 
 
+class ElementOutilLU(BaseModel):
+    """Un outil cité dans le document, avec sa citation.
+
+    Le modèle ne fournit **que** le nom de l'outil et sa citation. Il ne
+    fournit **aucun code de compétence** : le rattachement d'un outil à une
+    compétence suivie est une décision du **serveur**, prise dans le
+    catalogue versionné. Un agent qui rattache lui-même un outil à une
+    compétence prendrait une décision qui n'est pas la sienne.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    intitule: str = Field(min_length=1, max_length=120)
+    citation: str = Field(min_length=1, max_length=1000)
+    ligne: int
+
+
 class LectureDocumentOut(BaseModel):
     """Sortie de l'agent « lecture de document ».
 
-    Trois listes, toutes vides si le document ne contient rien
+    Quatre listes, toutes vides si le document ne contient rien
     d'exploitable : mieux vaut un vide qu'une invention.
 
-    Les trois listes sont **requises** : l'agent répond toujours le schéma
+    Les quatre listes sont **requises** : l'agent répond toujours le schéma
     complet. Une liste vide est une réponse valide, une liste absente
     n'en est pas une — le mode strict l'interdit, et l'ambiguïté n'a pas
     sa place dans un contrat.
@@ -201,7 +218,26 @@ class LectureDocumentOut(BaseModel):
 
     experiences: list[ElementLU]
     certifications: list[ElementLU]
-    projets: list[ElementLU]
+    projects: list[ElementLU]
+    tools: list[ElementOutilLU]
+
+
+class RelanceInterviewOut(BaseModel):
+    """Sortie de l'agent « entretien » : une question de relance.
+
+    L'agent produit **une question**, rien d'autre. Il ne note pas, ne
+    juge pas, ne modifie aucun niveau et ne modifie jamais la réponse du
+    collaborateur : sa production est un *produit*, pas une correction.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: La question posée au collaborateur.
+    question: str = Field(min_length=1, max_length=600)
+    #: Le thème concerné, repris tel que le serveur l'a nommé.
+    theme: str = Field(min_length=1, max_length=120)
+    #: Les éléments à faire préciser, pour que la relance reste concrète.
+    elements_attendus: list[str] = Field(default_factory=list)
 
 
 #: Agent « lecture de document ». Il extrait les faits sourcés d'un CV ;
@@ -209,14 +245,30 @@ class LectureDocumentOut(BaseModel):
 AGENT_LECTURE_DOCUMENT = declarer(
     Agent(
         nom="lecture_document",
-        version=2,
-        fichier_prompt="lecture_document_v2.md",
+        version=3,
+        fichier_prompt="lecture_document_v3.md",
         schema_sortie=LectureDocumentOut,
         cle_modele="principal",
         description=(
-            "Extraction sourcée des expériences, certifications et projets d'un "
-            "document professionnel. Chaque élément porte sa citation et son "
-            "numéro de ligne."
+            "Extraction sourcée des expériences, certifications, projets et "
+            "outils d'un document professionnel. Chaque élément porte sa "
+            "citation et son numéro de ligne."
+        ),
+    )
+)
+
+#: Agent « entretien ». Il formule une question de relance à partir d'une
+#: réponse déclarative ; il ne modifie ni la réponse ni le diagnostic.
+AGENT_ENTRETIEN = declarer(
+    Agent(
+        nom="interviewer",
+        version=1,
+        fichier_prompt="interviewer_v1.md",
+        schema_sortie=RelanceInterviewOut,
+        cle_modele="quotidien",
+        description=(
+            "Question de relance, contextualisée sur la réponse donnée et le "
+            "thème du questionnaire. Une question, jamais une décision."
         ),
     )
 )

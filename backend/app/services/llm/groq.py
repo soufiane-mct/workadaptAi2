@@ -182,6 +182,20 @@ class GroqFournisseur:
         de configuration, et la trace conserve le modèle **réellement**
         utilisé.
         """
+        # Garde-fou « fail-closed » : tant que la rétention zéro (ZDR) du
+        # compte Groq n'est pas **prouvée**, aucune donnée réelle de
+        # collaborateur ne sort du serveur. Le refus est appliqué ici, dans
+        # le fournisseur lui-même — avant toute requête réseau — pour qu'aucun
+        # autre chemin d'appel ne puisse l contourner.
+        #
+        # Le drapeau `llm_allow_real_data` n'est pas une simple déclaration
+        # affichée dans la sonde de santé : il est **exécuté**.
+        if requete.donnees_reelles and not settings.llm_allow_real_data:
+            raise ErreurLLM(
+                "Le transfert de données réelles vers le fournisseur IA est "
+                "bloqué : la rétention zéro (ZDR) du compte n'est pas prouvée.",
+                code="DONNEES_REELLES_BLOQUEES",
+            )
         if not self.configure():
             raise ErreurLLM(
                 "Aucun fournisseur LLM n'est configuré : génération indisponible.",

@@ -126,7 +126,94 @@ export const SENIORITY_LABELS: Record<Seniority, string> = {
 export interface Consent {
   collect: boolean;
   shareWithSupervisor: boolean;
+  /**
+   * Transfert autorisé vers le fournisseur IA (Groq, hors Union européenne).
+   *
+   * C'est un consentement **distinct** des deux autres : la collecte peut
+   * être parfaitement licite tandis que le transfert vers un tiers relève
+   * d'un autre régime. Les confondre ferait dépendre un transfert externe
+   * d'un clic destiné à autre chose.
+   */
+  aiTransfer: boolean;
   at: string;
+}
+
+/**
+ * État d'un **travail** d'agent, tel que l'interface le voit.
+ *
+ * Ces états sont ceux du collaborateur, pas ceux de la file : un travail
+ * « en attente » n'est pas un échec, et un travail « en cours » n'est pas
+ * encore un résultat.
+ */
+export type AgentTaskStatus =
+  | 'NON_DEMANDE'
+  | 'EN_ATTENTE'
+  | 'EN_COURS'
+  | 'PRET'
+  | 'INDISPONIBLE';
+
+/**
+ * Un élément extrait d'un document par un agent.
+ *
+ * La citation a été **retrouvée dans le document** par le serveur, et le
+ * numéro de ligne a été recalculé par lui : la citation affichée est
+ * vérifiable, ligne par ligne.
+ */
+export interface AgentElement {
+  intitule: string;
+  organisation?: string | null;
+  debut?: string | null;
+  fin?: string | null;
+  competenceCode?: string | null;
+  citation: string;
+  ligne: number;
+  /** Rattachement catalogue, calculé par le serveur. */
+  statutCatalogue?: string | null;
+  famille?: string | null;
+}
+
+/** Extraction produite par l'agent « lecture de document ». */
+export interface AgentExtraction {
+  experiences: AgentElement[];
+  certifications: AgentElement[];
+  projects: AgentElement[];
+  tools: AgentElement[];
+}
+
+/**
+ * État de l'agent « lecture de document ».
+ *
+ * `extraction` n'est renseigné que si l'agent a produit un contenu
+ * **validé**. Tant que le travail est en attente, l'interface affiche le
+ * statut : elle ne comble jamais le vide.
+ */
+export interface AgentCvStatus {
+  statut: AgentTaskStatus;
+  message: string;
+  codeErreur?: string | null;
+  jobId?: string | null;
+  termineLe?: string | null;
+  extraction?: AgentExtraction | null;
+}
+
+/**
+ * État d'une relance d'entretien.
+ *
+ * `source` dit d'où vient la question : `agent` quand elle a été formulée
+ * par le modèle, `deterministe` quand elle vient des règles du serveur.
+ * `libelle` porte la même information, en clair : une question
+ * déterministe n'est jamais présentée comme une analyse.
+ */
+export interface InterviewRelance {
+  theme: string;
+  question?: string | null;
+  source: 'agent' | 'deterministe';
+  libelle: string;
+  statut: AgentTaskStatus;
+  relance: number;
+  maxRelances: number;
+  codeErreur?: string | null;
+  message?: string | null;
 }
 
 /** Une occurrence d'un outil connu, relevée dans le texte du CV. */

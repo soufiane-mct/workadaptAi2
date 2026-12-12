@@ -1,5 +1,6 @@
 import { computed, inject, Injectable, Signal } from '@angular/core';
 import {
+  AgentCvStatus,
   AgentExchange,
   AgentStatus,
   AppNotification,
@@ -20,6 +21,7 @@ import {
   EvaluationReport,
   FORMAT_LABELS,
   GAP_LIFECYCLE_LABELS,
+  InterviewRelance,
   InterviewSession,
   InterviewStep,
   Kpi,
@@ -106,7 +108,7 @@ const PROFIL_VIDE: OnboardingProfile = {
   objectives: [],
   weeklyHours: 6,
   preferences: [],
-  consent: { collect: false, shareWithSupervisor: false, at: '' },
+  consent: { collect: false, shareWithSupervisor: false, aiTransfer: false, at: '' },
   pastTrainings: [],
   updatedAt: '',
 };
@@ -229,6 +231,19 @@ export class DataService {
   /** Dernier entretien conservé par le serveur, avec son diagnostic. */
   readonly interview = computed<InterviewSession | undefined>(() =>
     this.server ? this.server.interview() : undefined,
+  );
+  /**
+   * État de l'agent « lecture de document ».
+   *
+   * Vide en mode démonstration : aucun agent n'y travaille, et l'interface
+   * ne fabrique pas de lecture pour combler le vide.
+   */
+  readonly agentCv = computed<AgentCvStatus | undefined>(() =>
+    this.server ? this.server.agentCv() : undefined,
+  );
+  /** État de la dernière relance d'entretien demandée ou relue. */
+  readonly relance = computed<InterviewRelance | undefined>(() =>
+    this.server ? this.server.relance() : undefined,
   );
   readonly fullName = computed(() => {
     const profile = this.profile();
@@ -1497,9 +1512,33 @@ export class DataService {
   saveInterview(payload: {
     answers: Record<string, string>;
     statuses: Record<string, string>;
+    relances?: Record<string, number>;
   }): MaybePromise<InterviewSession | undefined> {
     if (this.server) {
       return this.server.saveInterview(payload);
+    }
+    return Promise.resolve(undefined);
+  }
+
+  /**
+   * Demande une relance contextuelle au serveur.
+   *
+   * Le serveur reste l'autorité : il compte les relances, refuse la
+   * troisième, et décide si un travail part dans la file. En mode
+   * démonstration, aucune relance serveur n'existe : l'interface garde la
+   * question déterministe du questionnaire local.
+   */
+  requestRelance(theme: string, reponse: string): MaybePromise<InterviewRelance | undefined> {
+    if (this.server) {
+      return this.server.requestRelance(theme, reponse);
+    }
+    return Promise.resolve(undefined);
+  }
+
+  /** État courant d'une relance, sans rien déclencher. */
+  refreshRelance(theme: string): MaybePromise<InterviewRelance | undefined> {
+    if (this.server) {
+      return this.server.refreshRelance(theme);
     }
     return Promise.resolve(undefined);
   }
@@ -1514,13 +1553,15 @@ export class DataService {
   /**
    * Modifie un consentement.
    *
-   * Les deux consentements sont distincts : l'un autorise la collecte,
-   * l'autre le partage avec le superviseur. En mode serveur, la demande
-   * part sur la route dédiée et chaque modification est journalisée.
+   * Les trois consentements sont distincts : l'un autorise la collecte,
+   * l'autre le partage avec le superviseur, le troisième le transfert vers
+   * le fournisseur IA (Groq, hors Union européenne). En mode serveur, la
+   * demande part sur la route dédiée et chaque modification est journalisée.
    */
   setConsent(patch: {
     collect?: boolean;
     shareWithSupervisor?: boolean;
+    aiTransfer?: boolean;
   }): MaybePromise<void> {
     if (this.server) {
       return this.server.updateConsent({
@@ -1528,6 +1569,7 @@ export class DataService {
         ...(patch.shareWithSupervisor === undefined
           ? {}
           : { share_with_supervisor: patch.shareWithSupervisor }),
+        ...(patch.aiTransfer === undefined ? {} : { ai_transfer: patch.aiTransfer }),
       });
     }
     const current = this.profile().consent;

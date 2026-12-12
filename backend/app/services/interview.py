@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models import AgentJob
 from app.models.collection import CollectionEvent
 from app.models.enums import CollectionEventType, CollectionSource
 from app.services import analysis, collection, cv
@@ -148,6 +149,66 @@ PRATIQUE = ("daily", "learning", "target")
 #: Statuts acceptés pour un thème.
 STATUTS = ("EN_COURS", "RELANCE", "VALIDE", "PASSEE")
 
+#: Relance proposée quand le thème est inconnu : le serveur a alors le
+#: soin de poser une question, et il le dit sans laisser croire qu'il a
+#: produit une analyse.
+RELANCE_GENERIQUE = (
+    "Donnez un exemple concret : quand, sur quoi, et ce qui a réellement "
+    "changé dans votre pratique."
+)
+
+#: Nom de l'agent de relance, tel que déclaré au registre des agents.
+AGENT_RELANCE = "interviewer"
+
+
+def relances_par_theme(session: Session, employee_id: str) -> dict[str, int]:
+    """Nombre de relances déjà adressées, par thème.
+
+    Le décompte est **serveur** : il est lu dans la trace des travaux de
+    relance déposés pour ce collaborateur. Le navigateur ne peut pas
+    annoncer « je n'ai relancé qu'une fois » si le serveur en a compté
+    deux : c'est la file qui fait foi, et la file est append-only.
+
+    Un travail annulé compte quand même : la relance a bien été demandée,
+    même si aucun appel n'est parti vers le fournisseur.
+    """
+    travaux = session.scalars(
+        select(AgentJob).where(
+            AgentJob.agent_name == AGENT_RELANCE,
+            AgentJob.employee_id == employee_id,
+        )
+    ).all()
+    compte: dict[str, int] = {}
+    for travail in travaux:
+        theme = str((travail.payload or {}).get("theme") or "").strip()
+        if not theme:
+            continue
+        compte[theme] = compte.get(theme, 0) + 1
+    return compte
+
+
+def relance_deterministe(theme: str, reponse: str) -> str:
+    """Relance déterministe : rappel des mots-clés du thème.
+
+    C'est le **filet de sécurité** du serveur. Elle est produite par une
+    règle — les mots-clés du questionnaire — sans aucun modèle, et elle
+    est **étiquetée** comme telle à l'écran : elle ne doit jamais être
+    présentée comme une analyse.
+    """
+    etape = etape_par_id(theme)
+    if etape is None:
+        return RELANCE_GENERIQUE
+    manquants = [
+        mot for mot in etape["keywords"] if mot.lower() not in (reponse or "").lower()
+    ]
+    if not manquants:
+        manquants = list(etape["keywords"][:3])
+    detail = ", ".join(manquants[:3])
+    return (
+        f"Précisez un exemple concret qui mobilise {detail} : "
+        "quand, sur quoi, et ce qui a réellement changé."
+    )
+
 
 def script_public() -> list[dict[str, Any]]:
     """Questionnaire servi au collaborateur."""
@@ -192,6 +253,27 @@ def reponses_valides(reponses: dict[str, Any]) -> dict[str, str]:
         if not valeur:
             continue
         retenues[etape["id"]] = valeur
+    return retenues
+
+
+def relances_retenus(relances: dict[str, Any] | None) -> dict[str, int]:
+    """Ne conserve que les relances de thèmes connus, avec un nombre entier.
+
+    Un nombre négatif ou aberrant est ramené à zéro : la trace ne doit
+    jamais laisser croire à un nombre de relances impossible.
+    """
+    retenues: dict[str, int] = {}
+    for identifiant, valeur in (relances or {}).items():
+        etape = etape_par_id(str(identifiant))
+        if etape is None:
+            continue
+        try:
+            nombre = int(valeur)
+        except (TypeError, ValueError):
+            continue
+        if nombre <= 0:
+            continue
+        retenues[etape["id"]] = min(nombre, MAX_RELANCES)
     return retenues
 
 
@@ -314,8 +396,16 @@ def enregistrer(
     employee_id: str,
     reponses: dict[str, Any],
     statuts: dict[str, Any],
+    relances: dict[str, Any] | None = None,
 ) -> tuple[CollectionEvent, dict[str, Any]]:
-    """Conserve l'entretien et produit son diagnostic côté serveur."""
+    """Conserve l'entretien et produit son diagnostic côté serveur.
+
+    `relances` est une **trace** : le nombre de relances demandées, par
+    thème, tel que l'entretien les a comptées. Elle est conservée avec
+    l'entretien, pour que la lecture d'un entretien montre ce qui s'est
+    passé. Elle ne fait pas foi : le décompte qui fait foi est celui du
+    serveur, dans la trace des travaux.
+    """
     reponses_retenues = reponses_valides(reponses)
     statuts_retenus = statuts_valides(statuts)
     compte = diagnostic(reponses_retenues, statuts_retenus)
@@ -345,6 +435,7 @@ def enregistrer(
             "statuses": statuts_retenus,
             "diagnostic": compte,
             "citations": cites,
+            "relances": relances_retenus(relances),
             "longueurMin": LONGUEUR_MIN,
             "maxRelances": MAX_RELANCES,
         },
@@ -381,4 +472,5 @@ def derniere_session(session: Session, employee_id: str) -> dict[str, Any] | Non
         "statuses": dict(charge.get("statuses") or {}),
         "diagnostic": charge.get("diagnostic"),
         "citations": list(charge.get("citations") or []),
+        "relances": dict(charge.get("relances") or {}),
     }
