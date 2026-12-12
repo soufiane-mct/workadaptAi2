@@ -2,7 +2,7 @@ name: Backend CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/collecteur-api]
     paths:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
@@ -67,11 +67,55 @@ jobs:
       - name: Vérification des types
         run: mypy app
 
+      - name: Contrôler l'encodage du dépôt
+        run: python -m tools.verif_encodage_t9
+
+      - name: Scanner les secrets
+        run: python -m tools.scan_secrets_t9
+
       - name: Appliquer les migrations
         run: alembic upgrade head
 
       - name: Contrôler l'absence de dérive de schéma
         run: alembic check
+
+      - name: Installer une entreprise sur une base neuve
+        # La base neuve prouve que le chemin d'installation complet — et
+        # non seulement la suite de migrations — fonctionne depuis zéro :
+        # création de la base, organisation, catalogue initial,
+        # administrateur provisionné.
+        run: |
+          python -m tools.install_entreprise_t9 \
+            --nom "Entreprise de la chaine d'integration continue" \
+            --email-admin admin.ci@exemple.fr \
+            --base workadapt_neuve \
+            --env "${RUNNER_TEMP}/workadapt-ci.env" \
+            --creer-base
+
+      - name: Contrôler le schéma de la base neuve
+        run: |
+          alembic current
+          alembic check
+        env:
+          DATABASE_URL: postgresql+psycopg://workadapt:workadapt@localhost:5432/workadapt_neuve
+
+      - name: Préparer le client PostgreSQL
+        # `pg_dump` et `psql` servent à la preuve de restauration.
+        run: |
+          if ! command -v pg_dump > /dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          pg_dump --version
+          psql --version
+
+      - name: Prouver la sauvegarde et la restauration
+        run: python -m tools.verif_restauration_t9
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: workadapt
+          PGPASSWORD: workadapt
 
       - name: Tests
         run: pytest

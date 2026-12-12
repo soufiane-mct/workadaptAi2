@@ -2,7 +2,7 @@ name: Intégration serveur CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/collecteur-api]
     paths:
       - 'backend/**'
       - 'frontend/**'
@@ -29,6 +29,14 @@ jobs:
       DATABASE_URL: postgresql+psycopg://workadapt:workadapt@localhost:5432/workadapt
       SEED_PASSWORD: Demo2026!
       API_PORT: 8010
+      # Les plafonds de débit par défaut sont ceux de la production. La
+      # recette, elle, envoie plus de soixante requêtes par minute
+      # depuis 127.0.0.1 : sans relèvement, elle se bloquerait
+      # elle-même. Le relèvement est **limité à cet environnement** ; la
+      # configuration par défaut du produit reste vérifiée par les tests.
+      RATE_LIMIT_IP_PER_MINUTE: 600
+      RATE_LIMIT_IP_AUTH_PER_MINUTE: 120
+      RATE_LIMIT_USER_PER_MINUTE: 600
 
     services:
       postgres:
@@ -71,6 +79,14 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Contrôler l'encodage du dépôt
+        working-directory: backend
+        run: python -m tools.verif_encodage_t9
+
+      - name: Scanner les secrets
+        working-directory: backend
+        run: python -m tools.scan_secrets_t9
+
       - name: Appliquer les migrations
         working-directory: backend
         run: alembic upgrade head
@@ -94,6 +110,18 @@ jobs:
           echo "L'API n'a pas démarré :"
           cat /tmp/workadapt-api.log
           exit 1
+
+      - name: Contrôle rapide de l'API
+        # Le contrôle de fumée : la sonde de santé répond, et la
+        # documentation est servie. Un service qui démarre mais ne
+        # répond pas est un service en panne.
+        run: |
+          echo "Sonde de santé :"
+          curl -fsS "http://127.0.0.1:${API_PORT}/health"
+          echo ""
+          code=$(curl -fsS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT}/docs")
+          echo "Documentation : HTTP $code"
+          test "$code" = "200"
 
       - name: Recette de l'API
         working-directory: backend
