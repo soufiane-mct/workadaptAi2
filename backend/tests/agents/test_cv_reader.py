@@ -101,9 +101,7 @@ def test_les_valeurs_personnelles_sont_pseudonymisees(session, profil) -> None:
     # Ce qui part au fournisseur, c'est le **contenu** : les lignes
     # retenues et pseudonymisées. La table de correspondance est privée :
     # elle ne sort jamais du serveur (le worker la retire avant l'appel).
-    contenu = json.dumps(
-        {"document": charge["document"]}, ensure_ascii=False
-    )
+    contenu = json.dumps({"document": charge["document"]}, ensure_ascii=False)
     assert "Jean" not in contenu
     assert "Dupont" not in contenu
     assert "ENTREPRISE_TEST" not in contenu
@@ -253,12 +251,12 @@ def test_l_extraction_valide_est_lue_par_le_serveur(session, profil) -> None:
             "experiences": [
                 {
                     "intitule": "Developpeur backend",
-                    "organisation": "[ENTREPRISE_1]",                    "debut": None,
+                    "organisation": "[ENTREPRISE_1]",
+                    "debut": None,
                     "fin": None,
                     "competence_code": None,
                     "citation": (
-                        "Jean Dupont — mise en place des pipelines "
-                        "CI/CD chez [ENTREPRISE_1]"
+                        "Jean Dupont — mise en place des pipelines CI/CD chez [ENTREPRISE_1]"
                     ),
                     "ligne": 1,
                 }

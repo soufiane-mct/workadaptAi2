@@ -129,14 +129,8 @@ def _consentements(session: Session, employee_ids: set[str]) -> set[str]:
         return set()
     from app.models import Consent
 
-    lignes = session.scalars(
-        select(Consent).where(Consent.employee_id.in_(employee_ids))
-    ).all()
-    return {
-        ligne.employee_id
-        for ligne in lignes
-        if ligne.collect and ligne.ai_transfer
-    }
+    lignes = session.scalars(select(Consent).where(Consent.employee_id.in_(employee_ids))).all()
+    return {ligne.employee_id for ligne in lignes if ligne.collect and ligne.ai_transfer}
 
 
 def preparer_charge(
@@ -223,11 +217,7 @@ def deposer_analyse_quotidienne(
         return resultat
 
     collaborateurs = {gap.employee_id for gap in gaps}
-    autorises = (
-        _consentements(session, collaborateurs)
-        if donnees_reelles
-        else collaborateurs
-    )
+    autorises = _consentements(session, collaborateurs) if donnees_reelles else collaborateurs
     resultat.collaborateurs_ecartes = len(collaborateurs - autorises)
 
     if donnees_reelles and not settings.llm_allow_real_data:
@@ -253,24 +243,19 @@ def deposer_analyse_quotidienne(
         if inference.en_cache(gap, empreinte):
             resultat.ecarts_en_cache += 1
             continue
-        catalogue.append(
-            inference.catalogue_ecart(skill, gap, faits, divergence, empreinte)
-        )
+        catalogue.append(inference.catalogue_ecart(skill, gap, faits, divergence, empreinte))
         cibles[empreinte] = str(gap.id)
 
     resultat.ecarts_a_analyser = len(catalogue)
     if not catalogue:
         resultat.message = (
-            "Toutes les inférences à jour sont déjà présentes : aucun appel n'est "
-            "nécessaire."
+            "Toutes les inférences à jour sont déjà présentes : aucun appel n'est nécessaire."
         )
         return resultat
 
     for numero, debut in enumerate(range(0, len(catalogue), TAILLE_LOT), start=1):
         tranche = catalogue[debut : debut + TAILLE_LOT]
-        tranche_cibles = {
-            entree["id"]: cibles[entree["id"]] for entree in tranche
-        }
+        tranche_cibles = {entree["id"]: cibles[entree["id"]] for entree in tranche}
         charge = preparer_charge(
             lot=numero,
             jour=jour,

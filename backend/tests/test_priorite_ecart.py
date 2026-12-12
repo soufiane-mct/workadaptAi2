@@ -285,9 +285,8 @@ def test_les_competences_evaluees_passent_en_tete(session) -> None:
     estimation = session.scalar(
         select(SkillEstimate).where(
             SkillEstimate.employee_id == EMPLOYEE_ID,
-            SkillEstimate.skill_id == session.scalar(
-                select(Skill.id).where(Skill.code == "docker")
-            ),
+            SkillEstimate.skill_id
+            == session.scalar(select(Skill.id).where(Skill.code == "docker")),
         )
     )
     assert estimation is not None

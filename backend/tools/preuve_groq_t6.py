@@ -169,9 +169,7 @@ def _profil(session: Session) -> EmployeeProfile:
         )
         session.add(compte)
         session.flush()
-    profil = session.scalar(
-        select(EmployeeProfile).where(EmployeeProfile.employee_id == EMPLOYEE)
-    )
+    profil = session.scalar(select(EmployeeProfile).where(EmployeeProfile.employee_id == EMPLOYEE))
     if profil is None:
         profil = EmployeeProfile(
             user_id=compte.id,
@@ -385,8 +383,7 @@ def _terminer_formation(session: Session, request_id) -> None:
         request_id=request_id,
         employee_id=EMPLOYEE,
         proof=(
-            "Resultat d'execution produit, journal des commandes et decisions "
-            "joint au dossier."
+            "Resultat d'execution produit, journal des commandes et decisions joint au dossier."
         ),
     )
     session.flush()
@@ -451,8 +448,10 @@ def _trace_requete(transport: TransportCapture, numero: int) -> None:
         print(f"  {cle + ' present':<38}: {cle in utilisateur}")
     print(f"  {EMPLOYEE + ' present':<38}: {EMPLOYEE in utilisateur}")
     print(f"  {'email present':<38}: {EMAIL in utilisateur}")
-    print(f"  {'valeurs personnelles presentes':<38}: "
-          f"{'ALPHA BETA' in utilisateur or 'GAMMA' in utilisateur}")
+    print(
+        f"  {'valeurs personnelles presentes':<38}: "
+        f"{'ALPHA BETA' in utilisateur or 'GAMMA' in utilisateur}"
+    )
     cles = _cles(charge_utilisateur)
     interdits = sorted(cles & set(CHAMPS_BAREME))
     print(f"  {'cles de bareme dans la charge':<38}: {interdits or 'aucune'}")
@@ -519,9 +518,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
 
             _terminer_formation(session, request.id)
             session.commit()
-            request = training.demande_du_collaborateur(
-                session, request.id, EMPLOYEE
-            )
+            request = training.demande_du_collaborateur(session, request.id, EMPLOYEE)
             _ligne("statut de la demande", request.status.value)
 
             # ---- Ouverture de l'epreuve -------------------------------
@@ -589,9 +586,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
             _ligne("latence fournisseur", f"{run.latency_ms} ms")
             _ligne("code d'erreur", run.error_code)
 
-            artefact = session.scalar(
-                select(AgentArtifact).where(AgentArtifact.run_id == run.id)
-            )
+            artefact = session.scalar(select(AgentArtifact).where(AgentArtifact.run_id == run.id))
             if artefact is None:
                 print("  aucun artefact : la sortie a ete rejetee")
                 problemes.append("l'agent evaluateur n'a produit aucun artefact")
@@ -691,16 +686,12 @@ def main() -> int:  # pragma: no cover - outil de preuve
             _ligne("statut avant traitement", job_cert.status.value)
             _ligne("marqueur donnees_reelles", job_cert.payload.get("donnees_reelles"))
 
-            resultat_cert = traiter_job(
-                session, job_cert, fournisseur_llm=fournisseur
-            )
+            resultat_cert = traiter_job(session, job_cert, fournisseur_llm=fournisseur)
             session.commit()
             _ligne("statut du job", resultat_cert.status.value)
             _ligne("code d'erreur du job", resultat_cert.error_code)
 
-            run_cert = session.scalar(
-                select(AgentRun).where(AgentRun.job_id == job_cert.id)
-            )
+            run_cert = session.scalar(select(AgentRun).where(AgentRun.job_id == job_cert.id))
             if run_cert is None:
                 print("  aucune execution enregistree pour le travail.")
                 return 1

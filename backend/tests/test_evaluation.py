@@ -427,9 +427,7 @@ def test_sans_accord_ia_l_epreuve_est_prete_immediatement(session) -> None:
     assert epreuve["status"] == "PRETE"
     assert epreuve["origin"] == "DETERMINISTE"
 
-    travaux = session.scalars(
-        select(AgentJob).where(AgentJob.agent_name == "examiner")
-    ).all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "examiner")).all()
     assert travaux == []
 
 
@@ -458,9 +456,7 @@ def test_avec_accord_ia_l_ouverture_depose_un_travail(session, monkeypatch) -> N
     assert epreuve["origin"] == "DETERMINISTE"
 
     session.expire_all()
-    travaux = session.scalars(
-        select(AgentJob).where(AgentJob.agent_name == "examiner")
-    ).all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "examiner")).all()
     assert len(travaux) == 1
     assert travaux[0].status == "PENDING"
     assert travaux[0].payload["_evaluation"] == epreuve["id"]
@@ -487,9 +483,7 @@ def test_le_transfert_bloque_sert_l_epreuve_des_regles_du_serveur(session) -> No
     assert epreuve["origin"] == "DETERMINISTE"
 
     session.expire_all()
-    travaux = session.scalars(
-        select(AgentJob).where(AgentJob.agent_name == "examiner")
-    ).all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "examiner")).all()
     assert travaux == []
 
     notifications = session.scalars(
@@ -511,9 +505,7 @@ def test_l_origine_de_l_epreuve_vient_du_serveur(session) -> None:
     request = parcours_termine(entetes)
     epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
 
-    reponse = client.get(
-        f"/api/v1/evaluations/epreuves/{epreuve['id']}/origine", headers=entetes
-    )
+    reponse = client.get(f"/api/v1/evaluations/epreuves/{epreuve['id']}/origine", headers=entetes)
 
     assert reponse.status_code == 200, reponse.text
     origine = reponse.json()

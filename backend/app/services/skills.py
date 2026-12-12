@@ -63,9 +63,7 @@ def competences_du_collaborateur(session: Session, employee_id: str) -> list[Ski
             evaluated=analysis.est_evalue(estimation),
             last_assessed_at=estimation.last_assessed_at,
         )
-        for skill, estimation in sorted(
-            lignes, key=lambda ligne: _cle_de_tri(ligne[0], ligne[1])
-        )
+        for skill, estimation in sorted(lignes, key=lambda ligne: _cle_de_tri(ligne[0], ligne[1]))
     ]
 
 
@@ -184,9 +182,7 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
                 inference_at=ecart.inference_at,
                 inference_sources=list(ecart.inference_sources or []),
                 inference_divergence=(
-                    dict(ecart.inference_divergence)
-                    if ecart.inference_divergence
-                    else None
+                    dict(ecart.inference_divergence) if ecart.inference_divergence else None
                 ),
                 catalogue_version=ecart.catalogue_version,
                 sources=list(ecart.sources or []),

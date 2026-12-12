@@ -87,9 +87,7 @@ def _consentement(
     sur le traitement du travail, pas sur la politique de consentement.
     Le retrait de l'un d'eux a ses propres tests.
     """
-    consentement = session.scalar(
-        select(Consent).where(Consent.employee_id == employee_id)
-    )
+    consentement = session.scalar(select(Consent).where(Consent.employee_id == employee_id))
     if consentement is None:
         consentement = Consent(
             employee_id=employee_id,
@@ -750,9 +748,7 @@ def test_une_citation_absente_du_document_rejette_la_sortie(session) -> None:
     il a produit une invention : elle n'est jamais stockée.
     """
     payload = {
-        "document": {
-            "lignes": [{"numero": 3, "texte": "Mise en place des pipelines CI/CD."}]
-        }
+        "document": {"lignes": [{"numero": 3, "texte": "Mise en place des pipelines CI/CD."}]}
     }
     _job(session, payload=payload)
     charge = json.loads(json.dumps(SORTIE_VALIDE))

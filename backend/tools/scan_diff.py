@@ -109,9 +109,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
                 problemes += 1
         for caractere in ligne:
             if parasite(caractere):
-                print(
-                    f"PARASITE dans {origine} : U+{ord(caractere):04X} ({ascii(caractere)})"
-                )
+                print(f"PARASITE dans {origine} : U+{ord(caractere):04X} ({ascii(caractere)})")
                 problemes += 1
                 break
         for interdite in INTERDITES:
@@ -122,10 +120,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
     if problemes:
         print(f"\n{problemes} probleme(s) detecte(s)")
         return 1
-    print(
-        f"aucun secret ni caractere parasite detecte "
-        f"({len(elements)} ligne(s) analysee(s))"
-    )
+    print(f"aucun secret ni caractere parasite detecte ({len(elements)} ligne(s) analysee(s))")
     return 0
 
 

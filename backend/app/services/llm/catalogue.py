@@ -54,9 +54,7 @@ class CatalogueModeles:
         """Modèle d'une clé de rôle."""
         modele = self.modeles.get(cle)
         if modele is None:
-            raise ConfigurationLLMInvalide(
-                f"Aucun modèle n'est configuré pour la clé « {cle} »."
-            )
+            raise ConfigurationLLMInvalide(f"Aucun modèle n'est configuré pour la clé « {cle} ».")
         return modele
 
     def par_identifiant(self, identifiant: str) -> ModeleLLM | None:

@@ -149,9 +149,7 @@ def slug_organisation_courante(session: Session) -> str | None:
     organisation = organization_courante()
     if organisation is None:
         return None
-    slug = session.scalar(
-        select(Organization.slug).where(Organization.id == organisation)
-    )
+    slug = session.scalar(select(Organization.slug).where(Organization.id == organisation))
     return str(slug) if slug else None
 
 
@@ -340,9 +338,7 @@ def _criteres_organisation(
 def _filtre_tenant(execute_state: Any) -> None:
     """Filtre global : restreint chaque requête à l'organisation courante."""
     statement = execute_state.statement
-    if not (
-        execute_state.is_select or execute_state.is_update or execute_state.is_delete
-    ):
+    if not (execute_state.is_select or execute_state.is_update or execute_state.is_delete):
         return
 
     tables = _tables_references(statement)

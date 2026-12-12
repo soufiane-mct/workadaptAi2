@@ -198,9 +198,7 @@ def relance_deterministe(theme: str, reponse: str) -> str:
     etape = etape_par_id(theme)
     if etape is None:
         return RELANCE_GENERIQUE
-    manquants = [
-        mot for mot in etape["keywords"] if mot.lower() not in (reponse or "").lower()
-    ]
+    manquants = [mot for mot in etape["keywords"] if mot.lower() not in (reponse or "").lower()]
     if not manquants:
         manquants = list(etape["keywords"][:3])
     detail = ", ".join(manquants[:3])

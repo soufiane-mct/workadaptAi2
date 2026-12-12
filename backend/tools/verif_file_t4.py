@@ -22,9 +22,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
     session = SessionLocal()
     try:
         with contexte_installation(session):
-            jobs = session.scalars(
-                select(AgentJob).order_by(AgentJob.created_at)
-            ).all()
+            jobs = session.scalars(select(AgentJob).order_by(AgentJob.created_at)).all()
             print(f"travaux en base : {len(jobs)}")
             for job in jobs:
                 print(

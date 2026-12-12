@@ -972,9 +972,7 @@ def _preuve_de_drill(
         str(item.get("id")): item for item in verdict.get("results") or [] if isinstance(item, dict)
     }
     questions = {
-        str(item.get("id")): item
-        for item in deck.get("drills") or []
-        if isinstance(item, dict)
+        str(item.get("id")): item for item in deck.get("drills") or [] if isinstance(item, dict)
     }
 
     criteres: list[EvidenceItem] = []

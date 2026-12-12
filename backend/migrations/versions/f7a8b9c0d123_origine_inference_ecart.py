@@ -157,9 +157,7 @@ def downgrade() -> None:
     op.drop_index("ix_skill_gaps_inference_hash", table_name="skill_gaps")
     op.drop_column("skill_gaps", "inference_hash")
     op.drop_index("ix_skill_gaps_inference_run_id", table_name="skill_gaps")
-    op.drop_constraint(
-        "fk_skill_gaps_inference_run_id", "skill_gaps", type_="foreignkey"
-    )
+    op.drop_constraint("fk_skill_gaps_inference_run_id", "skill_gaps", type_="foreignkey")
     op.drop_column("skill_gaps", "inference_run_id")
     op.drop_column("skill_gaps", "inference_at")
     op.drop_column("skill_gaps", "inference_model")

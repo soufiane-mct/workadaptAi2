@@ -167,9 +167,7 @@ class GroqFournisseur:
                 "statut": reponse.status_code,
             }
         donnees = reponse.json().get("data", [])
-        observes = sorted(
-            str(modele.get("id")) for modele in donnees if isinstance(modele, dict)
-        )
+        observes = sorted(str(modele.get("id")) for modele in donnees if isinstance(modele, dict))
         return {"configure": True, "modeles": observes, "statut": 200}
 
     # -- Appel -----------------------------------------------------------
@@ -260,9 +258,7 @@ class GroqFournisseur:
                 # signale l'attente. Le job repart plus tard.
                 self.breaker.enregistrer_echec()
                 delai = self._delai_retry_after(reponse)
-                journal.warning(
-                    "quota LLM atteint (429), attente de %.1fs avant reprise", delai
-                )
+                journal.warning("quota LLM atteint (429), attente de %.1fs avant reprise", delai)
                 raise QuotaDepasse(
                     "Le quota de generations IA est atteint pour aujourd'hui.",
                 )
@@ -330,11 +326,7 @@ class GroqFournisseur:
         identifiant: str,
     ) -> ReponseLLM:
         """Lit une réponse 200 : contenu, tokens, coût, latence."""
-        quotas = {
-            nom: reponse.headers[nom]
-            for nom in EN_TETES_QUOTA
-            if nom in reponse.headers
-        }
+        quotas = {nom: reponse.headers[nom] for nom in EN_TETES_QUOTA if nom in reponse.headers}
         try:
             corps = reponse.json()
         except json.JSONDecodeError as erreur:

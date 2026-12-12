@@ -937,8 +937,7 @@ def appliquer_composition(
         action="Composition d’épreuve",
         target=str(item.id),
         detail=(
-            f"{len(composes)} question(s) ouverte(s) composée(s) — barème et "
-            "correction inchangés."
+            f"{len(composes)} question(s) ouverte(s) composée(s) — barème et correction inchangés."
         ),
         employee_id=item.employee_id,
     )

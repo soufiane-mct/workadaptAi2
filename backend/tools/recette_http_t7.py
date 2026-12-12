@@ -86,9 +86,7 @@ def main() -> int:  # pragma: no cover - outil de recette
         _ligne(f"compte RH ({EMAIL_RH})", message_rh)
         jeton_admin, message_admin = _connexion(client, EMAIL_ADMIN)
         _ligne(f"compte administrateur ({EMAIL_ADMIN})", message_admin)
-        jeton_collaborateur, message_collaborateur = _connexion(
-            client, EMAIL_COLLABORATEUR
-        )
+        jeton_collaborateur, message_collaborateur = _connexion(client, EMAIL_COLLABORATEUR)
         _ligne(f"compte collaborateur ({EMAIL_COLLABORATEUR})", message_collaborateur)
         if not jeton_rh or not jeton_admin or not jeton_collaborateur:
             for probleme in ("connexion impossible pour au moins un compte",):
@@ -128,10 +126,7 @@ def main() -> int:  # pragma: no cover - outil de recette
                 "rétention zéro n'est pourtant pas prouvée"
             )
         if compte.get("lots"):
-            problemes.append(
-                "des lots ont été déposés alors que les données réelles sont "
-                "bloquées"
-            )
+            problemes.append("des lots ont été déposés alors que les données réelles sont bloquées")
 
         _titre("ANALYSE QUOTIDIENNE - ADMINISTRATEUR ET COLLABORATEUR")
         administration = client.post(
@@ -184,15 +179,11 @@ def main() -> int:  # pragma: no cover - outil de recette
             if origine not in ("DETERMINISTE", "AGENT"):
                 problemes.append(f"origine d'inférence inattendue : {origine}")
             if origine == "AGENT" and not ecart.get("inference_model"):
-                problemes.append(
-                    "une inférence d'agent ne porte pas le modèle réellement utilisé"
-                )
-            if origine == "DETERMINISTE" and not str(
-                ecart.get("inference") or ""
-            ).startswith(MARQUEUR_REGLES):
-                problemes.append(
-                    "une inférence de règles du serveur ne dit pas qu'elle en est une"
-                )
+                problemes.append("une inférence d'agent ne porte pas le modèle réellement utilisé")
+            if origine == "DETERMINISTE" and not str(ecart.get("inference") or "").startswith(
+                MARQUEUR_REGLES
+            ):
+                problemes.append("une inférence de règles du serveur ne dit pas qu'elle en est une")
         _ligne("origines rencontrées", sorted(origines))
 
         _titre("LE TEXTE NE LAIT PAS CROIRE A UNE PRODUCTION D'IA")
@@ -213,8 +204,10 @@ def main() -> int:  # pragma: no cover - outil de recette
         for probleme in problemes:
             print(f"  PROBLEME : {probleme}")
         return 1
-    print("  OK : analyse quotidienne servie par le serveur, origine de l'inférence "
-          "exposée, aucun appel depuis le service HTTP.")
+    print(
+        "  OK : analyse quotidienne servie par le serveur, origine de l'inférence "
+        "exposée, aucun appel depuis le service HTTP."
+    )
     return 0
 
 

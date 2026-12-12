@@ -118,9 +118,11 @@ class DataSource(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """État d'une source de collecte pour un collaborateur donné."""
 
     __tablename__ = "data_sources"
-    __table_args__ = (UniqueConstraint(
+    __table_args__ = (
+        UniqueConstraint(
             "organization_id", "employee_id", "code", name="uq_data_sources_owner_code"
-        ),)
+        ),
+    )
 
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     code: Mapped[CollectionSource] = mapped_column(

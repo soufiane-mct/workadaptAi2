@@ -121,9 +121,7 @@ def _profil(session: Session) -> EmployeeProfile:
         )
         session.add(compte)
         session.flush()
-    profil = session.scalar(
-        select(EmployeeProfile).where(EmployeeProfile.employee_id == EMPLOYEE)
-    )
+    profil = session.scalar(select(EmployeeProfile).where(EmployeeProfile.employee_id == EMPLOYEE))
     if profil is None:
         profil = EmployeeProfile(
             user_id=compte.id,
@@ -236,8 +234,7 @@ def _demande(session: Session) -> TrainingRequest:
         gap_id=ecart.id,
         format=TrainingFormat.PRACTICAL,
         justification=(
-            "Combler l'ecart de niveau sur la conteneurisation et l'expliciter "
-            "devant l'equipe."
+            "Combler l'ecart de niveau sur la conteneurisation et l'expliciter devant l'equipe."
         ),
         commit=False,
     )
@@ -256,8 +253,10 @@ def _trace_requete(transport: TransportCapture, numero: int) -> None:
         print(f"  {cle + ' present':<38}: {cle in utilisateur}")
     print(f"  {EMPLOYEE + ' present':<38}: {EMPLOYEE in utilisateur}")
     print(f"  {'email present':<38}: {EMAIL in utilisateur}")
-    print(f"  {'valeurs personnelles presentes':<38}: "
-          f"{'ALPHA BETA' in utilisateur or 'GAMMA' in utilisateur}")
+    print(
+        f"  {'valeurs personnelles presentes':<38}: "
+        f"{'ALPHA BETA' in utilisateur or 'GAMMA' in utilisateur}"
+    )
     schema = charge["response_format"]["json_schema"]
     print(f"  {'schema strict':<38}: {schema['strict']}")
     print(f"  {'nom du schema':<38}: {schema['name']}")
@@ -309,9 +308,7 @@ def _apercu_parcours(contenu: dict[str, Any], programme: Program) -> None:
 def _verifier_contenu_serveur(avant: dict[str, Any], apres: dict[str, Any]) -> list[str]:
     """Verifie que le contenu d'evaluation reste celui du serveur."""
     problemes: list[str] = []
-    if avant.get("completion", {}).get("passScore") != apres.get("completion", {}).get(
-        "passScore"
-    ):
+    if avant.get("completion", {}).get("passScore") != apres.get("completion", {}).get("passScore"):
         problemes.append("le seuil de reussite a ete modifie")
     if apres.get("completion", {}).get("requireCapstone") is not True:
         problemes.append("l'obligation du dossier de fin a ete supprimee")
@@ -319,9 +316,7 @@ def _verifier_contenu_serveur(avant: dict[str, Any], apres: dict[str, Any]) -> l
         problemes.append("l'obligation des points de controle a ete supprimee")
     if len(avant.get("labs", [])) != len(apres.get("labs", [])):
         problemes.append("le nombre d'unites a ete modifie")
-    for unite_avant, unite_apres in zip(
-        avant.get("labs", []), apres.get("labs", []), strict=False
-    ):
+    for unite_avant, unite_apres in zip(avant.get("labs", []), apres.get("labs", []), strict=False):
         if unite_avant.get("steps") != unite_apres.get("steps"):
             problemes.append("les etapes d'une unite ont ete modifiees")
         if unite_avant.get("successCriteria") != unite_apres.get("successCriteria"):
@@ -351,9 +346,7 @@ def _reinitialiser(session: Session) -> None:
     ).all()
     for artefact in artefacts:
         session.delete(artefact)
-    runs = session.scalars(
-        select(_Run).where(_Run.agent_name == "trainer")
-    ).all()
+    runs = session.scalars(select(_Run).where(_Run.agent_name == "trainer")).all()
     for run in runs:
         session.delete(run)
     jobs = session.scalars(
@@ -374,9 +367,7 @@ def _reinitialiser(session: Session) -> None:
     ).all()
     for notification in notifications:
         session.delete(notification)
-    entries = session.scalars(
-        select(AuditEntry).where(AuditEntry.employee_id == EMPLOYEE)
-    ).all()
+    entries = session.scalars(select(AuditEntry).where(AuditEntry.employee_id == EMPLOYEE)).all()
     for entry in entries:
         session.delete(entry)
     session.flush()
@@ -466,9 +457,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
             _ligne("empreinte sortie (SHA256)", run.output_sha256)
             _ligne("code d'erreur", run.error_code)
 
-            artefact = session.scalar(
-                select(AgentArtifact).where(AgentArtifact.run_id == run.id)
-            )
+            artefact = session.scalar(select(AgentArtifact).where(AgentArtifact.run_id == run.id))
             if artefact is None:
                 print("  aucun artefact : la sortie a ete rejetee")
             else:

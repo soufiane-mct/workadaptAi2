@@ -81,8 +81,7 @@ def test_health_ne_laisse_aucune_connexion_ouverte(session) -> None:
     apres = _sessions_en_transaction_ouverte(session)
 
     assert apres <= avant, (
-        "la sonde de santé laisse une connexion en transaction ouverte "
-        f"({avant} -> {apres})"
+        f"la sonde de santé laisse une connexion en transaction ouverte ({avant} -> {apres})"
     )
 
 

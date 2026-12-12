@@ -117,4 +117,3 @@ def charger() -> None:
         trainer,
         watch,
     )
-

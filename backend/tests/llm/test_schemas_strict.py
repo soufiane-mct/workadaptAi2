@@ -81,6 +81,7 @@ def test_les_champs_optionnels_sont_nullable() -> None:
         variantes = element["properties"][nom]["anyOf"]
         assert any(variante.get("type") == "null" for variante in variantes), nom
 
+
 def test_les_champs_obligatoires_ne_sont_pas_nullable() -> None:
     """Un champ obligatoire garde son type : le modèle doit le fournir."""
     schema = AGENT_LECTURE_DOCUMENT.schema_strict()

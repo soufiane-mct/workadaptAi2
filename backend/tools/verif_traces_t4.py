@@ -25,9 +25,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
         with contexte_installation(session):
             debut = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
             runs = session.scalars(
-                select(AgentRun)
-                .where(AgentRun.started_at >= debut)
-                .order_by(AgentRun.started_at)
+                select(AgentRun).where(AgentRun.started_at >= debut).order_by(AgentRun.started_at)
             ).all()
             print(f"executions du jour : {len(runs)}")
             total_tokens = 0

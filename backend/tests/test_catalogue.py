@@ -158,19 +158,27 @@ def test_les_outils_du_catalogue_ne_produisent_aucun_niveau(session) -> None:
     for code in ("postgresql", "vscode", "n8n"):
         skill = session.scalar(select(Skill).where(Skill.code == code))
         assert skill is None, f"{code} ne doit pas devenir une compétence suivie"
-        estimation = session.scalar(
-            select(SkillEstimate).where(
-                SkillEstimate.employee_id == "emp-test-catalogue",
-                SkillEstimate.skill_id == skill.id,
+        estimation = (
+            session.scalar(
+                select(SkillEstimate).where(
+                    SkillEstimate.employee_id == "emp-test-catalogue",
+                    SkillEstimate.skill_id == skill.id,
+                )
             )
-        ) if skill is not None else None
+            if skill is not None
+            else None
+        )
         assert estimation is None
-        ecart = session.scalar(
-            select(SkillGap).where(
-                SkillGap.employee_id == "emp-test-catalogue",
-                SkillGap.skill_id == skill.id,
+        ecart = (
+            session.scalar(
+                select(SkillGap).where(
+                    SkillGap.employee_id == "emp-test-catalogue",
+                    SkillGap.skill_id == skill.id,
+                )
             )
-        ) if skill is not None else None
+            if skill is not None
+            else None
+        )
         assert ecart is None
 
 

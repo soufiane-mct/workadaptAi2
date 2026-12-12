@@ -151,9 +151,7 @@ def pseudonymiser(
     """
     table = table or TablePseudonymisation()
 
-    index_personne = 1 + sum(
-        1 for jeton in table.inverses if jeton.startswith(PREFIXE_PERSONNE)
-    )
+    index_personne = 1 + sum(1 for jeton in table.inverses if jeton.startswith(PREFIXE_PERSONNE))
     for valeur in personne or []:
         propre = (valeur or "").strip()
         if not propre or propre in table.remplacements:
@@ -171,9 +169,7 @@ def pseudonymiser(
         table.enregistrer(propre, _jeton(JETON_ENTREPRISE, index_entreprise))
         index_entreprise += 1
 
-    index_projet = 1 + sum(
-        1 for jeton in table.inverses if jeton.startswith(PREFIXE_PROJET)
-    )
+    index_projet = 1 + sum(1 for jeton in table.inverses if jeton.startswith(PREFIXE_PROJET))
     for valeur in projet or []:
         propre = (valeur or "").strip()
         if not propre or propre in table.remplacements:

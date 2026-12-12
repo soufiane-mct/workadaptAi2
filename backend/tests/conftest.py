@@ -53,8 +53,7 @@ from app.models.enums import RoleSource  # noqa: E402
 # organisation de test renommée ne doit pas laisser le chemin synthétique
 # ouvert sur une autre organisation, ni fermé sur la bonne.
 assert SLUG_ORGANISATION_DEFAUT == "default", (
-    "le slug de l'organisation de test a changé : la déclaration "
-    "synthétique doit être mise à jour"
+    "le slug de l'organisation de test a changé : la déclaration synthétique doit être mise à jour"
 )
 
 

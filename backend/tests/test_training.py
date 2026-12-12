@@ -914,9 +914,7 @@ def _composer(session, request_id: UUID) -> None:
     from app.models.enums import AgentJobStatus, AgentRunStatus
     from app.services import curriculum, training
 
-    programme_lu = session.scalar(
-        select(Program).where(Program.request_id == request_id)
-    )
+    programme_lu = session.scalar(select(Program).where(Program.request_id == request_id))
     assert programme_lu is not None
     ancres = curriculum.ancres_du_programme(dict(programme_lu.content))
     plan = {
@@ -933,8 +931,7 @@ def _composer(session, request_id: UUID) -> None:
                 "objectif": f"Être capable de réaliser {ancre.titre} sans aide.",
                 "minutes": ancre.minutes,
                 "raison": (
-                    "Cette unité correspond directement à l'écart de niveau "
-                    "observé sur ce poste."
+                    "Cette unité correspond directement à l'écart de niveau observé sur ce poste."
                 ),
             }
             for ancre in ancres
@@ -964,9 +961,7 @@ def _composer(session, request_id: UUID) -> None:
     )
     session.add(run)
     session.flush()
-    training.appliquer_plan(
-        session, request_id=request_id, plan=plan, run_id=run.id
-    )
+    training.appliquer_plan(session, request_id=request_id, plan=plan, run_id=run.id)
     session.commit()
 
 
@@ -1099,9 +1094,7 @@ def test_le_parcours_compose_par_agent_reste_jouable(session) -> None:
         headers=entetes,
     )
     assert preuve_fin.status_code == 200, preuve_fin.text
-    cloture = client.post(
-        f"/api/v1/formations/demandes/{demande['id']}/cloturer", headers=entetes
-    )
+    cloture = client.post(f"/api/v1/formations/demandes/{demande['id']}/cloturer", headers=entetes)
     assert cloture.status_code == 200, cloture.text
     assert cloture.json()["status"] == "COMPLETED"
     assert contenu["completion"]["passScore"] == 75

@@ -112,9 +112,7 @@ def _profil(session: Session) -> EmployeeProfile:
         )
         session.add(compte)
         session.flush()
-    profil = session.scalar(
-        select(EmployeeProfile).where(EmployeeProfile.employee_id == EMPLOYEE)
-    )
+    profil = session.scalar(select(EmployeeProfile).where(EmployeeProfile.employee_id == EMPLOYEE))
     if profil is None:
         profil = EmployeeProfile(
             user_id=compte.id,
@@ -267,9 +265,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
                 select(EmployeeProfile).where(EmployeeProfile.employee_id == EMPLOYEE)
             )
             assert profil is not None
-            charge = cv_reader.preparer_charge(
-                session, profil, DOCUMENT, donnees_reelles=False
-            )
+            charge = cv_reader.preparer_charge(session, profil, DOCUMENT, donnees_reelles=False)
             _ligne("lignes du document d'origine", charge["document"]["nombre_lignes"])
             _ligne("lignes retenues (minimisation)", len(charge["document"]["lignes"]))
             _ligne("marqueur donnees_reelles", charge["donnees_reelles"])
@@ -296,9 +292,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
 
             run, appel = _executer(session, job, fournisseur=fournisseur)
             _afficher_run(run)
-            artefact = session.scalar(
-                select(AgentArtifact).where(AgentArtifact.run_id == run.id)
-            )
+            artefact = session.scalar(select(AgentArtifact).where(AgentArtifact.run_id == run.id))
             if artefact is None:
                 print("  aucun artefact : la sortie a ete rejetee")
             else:
@@ -340,9 +334,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
             _ligne("job depose", job_relance.id)
             _ligne("statut avant traitement", job_relance.status.value)
 
-            run_relance, appel = _executer(
-                session, job_relance, fournisseur=fournisseur
-            )
+            run_relance, appel = _executer(session, job_relance, fournisseur=fournisseur)
             _afficher_run(run_relance)
 
             artefact_relance = session.scalar(

@@ -40,8 +40,7 @@ def _reponse(
                 {
                     "message": {
                         "content": (
-                            '{"experiences": [], "certifications": [], '
-                            '"projects": [], "tools": []}'
+                            '{"experiences": [], "certifications": [], "projects": [], "tools": []}'
                         )
                     },
                     "finish_reason": "stop",
@@ -302,19 +301,22 @@ def test_un_404_bascule_sur_le_modele_de_repli() -> None:
         modeles.append(charge["model"])
         if charge["model"] == "openai/gpt-oss-120b":
             return _reponse(404, corps={"error": {"message": "no access"}})
-        return _reponse(200, corps={
-            "model": "openai/gpt-oss-20b",
-            "choices": [
-                {
-                    "message": {
-                        "content": '{"experiences": [], "certifications": [], '
-                        '"projects": [], "tools": []}'
-                    },
-                    "finish_reason": "stop",
-                }
-            ],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_time": 0.1},
-        })
+        return _reponse(
+            200,
+            corps={
+                "model": "openai/gpt-oss-20b",
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"experiences": [], "certifications": [], '
+                            '"projects": [], "tools": []}'
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_time": 0.1},
+            },
+        )
 
     fournisseur = _fournisseur(gestionnaire)
     reponse = fournisseur.completer(_requete())

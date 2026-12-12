@@ -48,9 +48,7 @@ MOT_DE_PASSE = settings.seed_password
 
 def _ecart_actionnable(session) -> SkillGap:
     """Écart du collaborateur de démonstration qui justifie une formation."""
-    ecarts = session.scalars(
-        select(SkillGap).where(SkillGap.employee_id == EMPLOYEE_ID)
-    ).all()
+    ecarts = session.scalars(select(SkillGap).where(SkillGap.employee_id == EMPLOYEE_ID)).all()
     actionnables = [ecart for ecart in ecarts if ecart.basis != GapBasis.EXPOSITION]
     assert actionnables, "la graine doit produire au moins un écart actionnable"
     return actionnables[0]
@@ -481,8 +479,6 @@ def test_la_correction_ne_depend_pas_de_la_composition(session, epreuve) -> None
         run_id=run.id,
     )
     session.flush()
-    apres = evaluation.correct(
-        EvaluationMethod.KNOWLEDGE_TEST, dict(epreuve.document), reponses
-    )
+    apres = evaluation.correct(EvaluationMethod.KNOWLEDGE_TEST, dict(epreuve.document), reponses)
 
     assert avant == apres

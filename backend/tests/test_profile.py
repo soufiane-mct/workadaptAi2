@@ -128,9 +128,7 @@ def test_le_retrait_du_consentement_ia_est_trace(session) -> None:
         headers=connexion(),
     )
 
-    evenement = session.scalar(
-        select(ConsentEvent).order_by(ConsentEvent.changed_at.desc())
-    )
+    evenement = session.scalar(select(ConsentEvent).order_by(ConsentEvent.changed_at.desc()))
     assert evenement is not None
     assert evenement.ai_transfer is True
     assert evenement.reason == "Accord"

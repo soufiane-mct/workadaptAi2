@@ -72,9 +72,9 @@ class Consent(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """
 
     __tablename__ = "consents"
-    __table_args__ = (UniqueConstraint(
-            "organization_id", "employee_id", name="uq_consents_employee_id"
-        ),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "employee_id", name="uq_consents_employee_id"),
+    )
 
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False)
     collect: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

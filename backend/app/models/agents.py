@@ -123,9 +123,7 @@ class AgentJob(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     #: Worker qui traite le job, pour éviter qu'un autre ne le prenne.
     locked_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     #: Date de prise du job.
-    locked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Code de la dernière erreur. Jamais de contenu, jamais de donnée.
     error_code: Mapped[str | None] = mapped_column(String(60), nullable=True)
     #: Exécution produite par ce job, s'il y en a une.
@@ -180,9 +178,7 @@ class AgentRun(Base, UUIDPrimaryKeyMixin, TenantMixin):
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
     #: Date de fin de l'exécution.
-    finished_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AgentArtifact(Base, UUIDPrimaryKeyMixin, TenantMixin):

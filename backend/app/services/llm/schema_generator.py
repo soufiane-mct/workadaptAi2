@@ -103,8 +103,7 @@ def _est_nullable(schema: dict[str, Any]) -> bool:
     if "anyOf" in schema:
         variantes = schema["anyOf"]
         return any(
-            isinstance(variante, dict) and variante.get("type") == "null"
-            for variante in variantes
+            isinstance(variante, dict) and variante.get("type") == "null" for variante in variantes
         )
     return schema.get("type") == "null"
 
@@ -121,9 +120,7 @@ def _enveloppe_nullable(sous_schema: dict[str, Any]) -> dict[str, Any]:
     la première variante, sinon l'enveloppe contredirait `null`.
     """
     enveloppe = {
-        cle: valeur
-        for cle, valeur in sous_schema.items()
-        if cle in ("title", "description")
+        cle: valeur for cle, valeur in sous_schema.items() if cle in ("title", "description")
     }
     enveloppe["anyOf"] = [sous_schema, {"type": "null"}]
     return enveloppe
@@ -226,9 +223,7 @@ def verifier_strict(schema: dict[str, Any]) -> None:
 
     for cle in schema:
         if cle not in MOTS_CLES_AUTORISES:
-            raise SchemaNonStrict(
-                f"Mot-clé JSON Schema non supporté en mode strict : « {cle} »."
-            )
+            raise SchemaNonStrict(f"Mot-clé JSON Schema non supporté en mode strict : « {cle} ».")
 
     if schema.get("type") == "object" or "properties" in schema:
         if schema.get("additionalProperties") is not False:

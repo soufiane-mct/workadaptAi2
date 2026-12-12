@@ -146,8 +146,7 @@ def minutes_cible_du_programme(programme: dict[str, Any]) -> int:
     filet de sécurité.
     """
     return sum(
-        int(unite.get("minutes") or 0)
-        for unite in training_content.program_units(programme)
+        int(unite.get("minutes") or 0) for unite in training_content.program_units(programme)
     )
 
 
@@ -172,9 +171,7 @@ def valider_plan(
     """
     unites = list(plan.get("unites") or [])
     if not unites:
-        raise CurriculumInvalide(
-            "Le plan proposé ne contient aucune unité.", code="PLAN_VIDE"
-        )
+        raise CurriculumInvalide("Le plan proposé ne contient aucune unité.", code="PLAN_VIDE")
 
     # Le volume est vérifié **avant** le contenu : un plan plus long que le
     # catalogue est un plan mal formé, quel que soit le contenu qu'il

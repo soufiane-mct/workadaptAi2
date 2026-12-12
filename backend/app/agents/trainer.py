@@ -273,6 +273,4 @@ def statut_lisible(resultat: ResultatAgent) -> str:
         return "Curriculum en cours de composition."
     if resultat.statut == StatutAgent.PRET:
         return "Curriculum composé : chaque unité porte sa justification."
-    return (
-        "Curriculum indisponible : le parcours déterministe reste appliqué."
-    )
+    return "Curriculum indisponible : le parcours déterministe reste appliqué."

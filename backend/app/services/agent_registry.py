@@ -700,8 +700,7 @@ class AnalystOutput(BaseModel):
         min_length=1,
         max_length=30,
         description=(
-            "Une inférence par écart reçu, dans l'ordre du catalogue, sans "
-            "doublon et sans oubli."
+            "Une inférence par écart reçu, dans l'ordre du catalogue, sans doublon et sans oubli."
         ),
     )
 

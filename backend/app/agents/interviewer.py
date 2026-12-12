@@ -48,8 +48,7 @@ MAX_RELANCES = interview.MAX_RELANCES
 #: Libellé du repli déterministe. Il est affiché tel quel : une question
 #: produite par une règle ne doit jamais ressembler à une analyse.
 LIBELLE_DETERMINISTE = (
-    "Question de relance du serveur (règles déterministes, "
-    "aucune inférence automatique)."
+    "Question de relance du serveur (règles déterministes, aucune inférence automatique)."
 )
 
 #: Libellé de la question produite par l'agent.
@@ -218,8 +217,7 @@ def _reponse(
         "max_relances": MAX_RELANCES,
         "code_erreur": resultat.code_erreur,
         "message": (
-            "Relance indisponible : la question déterministe du serveur est "
-            "proposée à la place."
+            "Relance indisponible : la question déterministe du serveur est proposée à la place."
         ),
     }
 
@@ -301,7 +299,4 @@ def statut_lisible(resultat: ResultatAgent) -> str:
         return "Relance en cours."
     if resultat.statut == StatutAgent.PRET:
         return "Relance disponible."
-    return (
-        "Relance indisponible : la question déterministe du serveur est "
-        "proposée à la place."
-    )
+    return "Relance indisponible : la question déterministe du serveur est proposée à la place."

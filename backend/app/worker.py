@@ -139,9 +139,7 @@ def _consentement_valide(session: Session, employee_id: str | None) -> bool:
     """
     if not employee_id:
         return True
-    consentement = session.scalar(
-        select(Consent).where(Consent.employee_id == employee_id)
-    )
+    consentement = session.scalar(select(Consent).where(Consent.employee_id == employee_id))
     if consentement is None:
         return False
     return bool(consentement.collect)
@@ -160,9 +158,7 @@ def _consentement_ia_valide(session: Session, employee_id: str | None) -> bool:
     """
     if not employee_id:
         return True
-    consentement = session.scalar(
-        select(Consent).where(Consent.employee_id == employee_id)
-    )
+    consentement = session.scalar(select(Consent).where(Consent.employee_id == employee_id))
     if consentement is None:
         return False
     return bool(consentement.ai_transfer)
@@ -322,8 +318,7 @@ def _controler_ancrages(
             ancre = str(element.get(cle_element) or "").strip()
             if ancre not in connus:
                 raise SortieInvalide(
-                    f"Un élément de « {nom} » ne désigne rien de ce que le serveur "
-                    "a proposé."
+                    f"Un élément de « {nom} » ne désigne rien de ce que le serveur a proposé."
                 )
 
 
@@ -363,9 +358,7 @@ def _controler_faits(charge: dict[str, Any], payload: dict[str, Any]) -> None:
     }
     inferences = charge.get("inferences")
     if not isinstance(inferences, list):
-        raise SortieInvalide(
-            "La sortie de l’agent « analyste » ne porte aucune inférence."
-        )
+        raise SortieInvalide("La sortie de l’agent « analyste » ne porte aucune inférence.")
 
     for inference in inferences:
         if not isinstance(inference, dict):
@@ -377,26 +370,18 @@ def _controler_faits(charge: dict[str, Any], payload: dict[str, Any]) -> None:
                 "Une inférence ne désigne aucun écart de ce que le serveur a proposé."
             )
         if int(inference.get("cible") or 0) != int(cible.get("cible") or 0):
-            raise SortieInvalide(
-                "Une inférence annonce une cible différente de celle du serveur."
-            )
+            raise SortieInvalide("Une inférence annonce une cible différente de celle du serveur.")
         faits = inference.get("faits")
         if not isinstance(faits, list) or not faits:
-            raise SortieInvalide(
-                "Une inférence ne cite aucun fait : elle ne repose sur rien."
-            )
+            raise SortieInvalide("Une inférence ne cite aucun fait : elle ne repose sur rien.")
         connus = {
-            str(fait.get("id"))
-            for fait in (cible.get("faits") or [])
-            if isinstance(fait, dict)
+            str(fait.get("id")) for fait in (cible.get("faits") or []) if isinstance(fait, dict)
         }
         for cite in faits:
             if not isinstance(cite, dict):
                 continue
             if str(cite.get("fait") or "").strip() not in connus:
-                raise SortieInvalide(
-                    "Une inférence cite un fait qui n’appartient pas à son écart."
-                )
+                raise SortieInvalide("Une inférence cite un fait qui n’appartient pas à son écart.")
         if inference.get("divergence") and not cible.get("divergence"):
             raise SortieInvalide(
                 "Une inférence annonce une divergence que le serveur n’a pas détectée."
@@ -433,8 +418,7 @@ def _controler_veille(charge: dict[str, Any], payload: dict[str, Any]) -> None:
     sources = payload.get("sources")
     if not isinstance(sources, list) or not sources:
         raise SortieInvalide(
-            "Le travail ne porte aucune source : impossible de vérifier "
-            "l’ancrage de la sortie."
+            "Le travail ne porte aucune source : impossible de vérifier l’ancrage de la sortie."
         )
     par_url = {
         str(source.get("url") or "").strip(): source
@@ -444,9 +428,7 @@ def _controler_veille(charge: dict[str, Any], payload: dict[str, Any]) -> None:
 
     propositions = charge.get("propositions")
     if not isinstance(propositions, list) or not propositions:
-        raise SortieInvalide(
-            "La sortie de l’agent « veille » ne porte aucune proposition."
-        )
+        raise SortieInvalide("La sortie de l’agent « veille » ne porte aucune proposition.")
 
     vues: set[str] = set()
     for proposition in propositions:
@@ -454,20 +436,14 @@ def _controler_veille(charge: dict[str, Any], payload: dict[str, Any]) -> None:
             continue
         outil = str(proposition.get("outil") or "").strip().lower()
         if outil not in connus:
-            raise SortieInvalide(
-                "Une proposition désigne un outil que le serveur n’a pas observé."
-            )
+            raise SortieInvalide("Une proposition désigne un outil que le serveur n’a pas observé.")
         if outil in vues:
-            raise SortieInvalide(
-                "Un outil est proposé deux fois dans la même production."
-            )
+            raise SortieInvalide("Un outil est proposé deux fois dans la même production.")
         vues.add(outil)
 
         citees = proposition.get("sources")
         if not isinstance(citees, list) or not citees:
-            raise SortieInvalide(
-                "Une proposition ne cite aucune source : elle ne repose sur rien."
-            )
+            raise SortieInvalide("Une proposition ne cite aucune source : elle ne repose sur rien.")
         for cite in citees:
             if not isinstance(cite, dict):
                 continue
@@ -590,9 +566,7 @@ def _construire_requete(
     charge = {
         cle: valeur
         for cle, valeur in payload.items()
-        if cle != "donnees_reelles"
-        and cle not in CLES_PRIVEES
-        and not cle.startswith("_")
+        if cle != "donnees_reelles" and cle not in CLES_PRIVEES and not cle.startswith("_")
     }
     utilisateur = json.dumps(charge, ensure_ascii=False, sort_keys=True)
     #: Un agent **rejouable** doit produire la même sortie pour la même
@@ -643,9 +617,7 @@ def traiter_job(
         job.error_code = "CONSENTEMENT_RETIRE"
         session.flush()
         _signaler_incident(session, job, job.error_code)
-        journal.info(
-            "job %s annule : consentement de collecte retire", job.id
-        )
+        journal.info("job %s annule : consentement de collecte retire", job.id)
         return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
 
     # 2. Le consentement IA est revérifié **de son côté** : c'est un
@@ -657,9 +629,7 @@ def traiter_job(
         job.error_code = "CONSENTEMENT_IA_RETIRE"
         session.flush()
         _signaler_incident(session, job, job.error_code)
-        journal.info(
-            "job %s annule : consentement de transfert IA retire", job.id
-        )
+        journal.info("job %s annule : consentement de transfert IA retire", job.id)
         return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
 
     # 3. Le quota du jour est vérifié **avant** l'appel : un quota atteint
@@ -670,7 +640,9 @@ def traiter_job(
         job.available_at = quota.prochaine_reprise()
         job.error_code = raison
         session.flush()
-        _signaler_incident(session, job, raison)
+        # `raison` est renseignée dès que l'appel est refusé ; le repli
+        # évite un incident sans code, qui serait impossible à diagnostiquer.
+        _signaler_incident(session, job, raison or "quota_indisponible")
         journal.info("job %s mis en attente : %s", job.id, raison)
         return ResultatJob(job_id=job.id, status=job.status, error_code=raison)
 

@@ -94,9 +94,7 @@ def artefact_de(session: Session, job: AgentJob | None) -> AgentArtifact | None:
         return None
     if job.run_id is None:
         return None
-    return session.scalar(
-        select(AgentArtifact).where(AgentArtifact.run_id == job.run_id)
-    )
+    return session.scalar(select(AgentArtifact).where(AgentArtifact.run_id == job.run_id))
 
 
 def resultat_de(session: Session, job: AgentJob | None) -> ResultatAgent:

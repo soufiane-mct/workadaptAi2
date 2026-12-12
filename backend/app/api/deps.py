@@ -52,7 +52,7 @@ def get_current_user(
         raise CREDENTIALS_ERROR
 
     # Le compte est relu **dans** son organisation : un jeton qui
-    #_pointerait ailleurs ne trouverait rien. Le contexte de la requête
+    # _pointerait ailleurs ne trouverait rien. Le contexte de la requête
     # est normalement déjà posé par le middleware ; ce bloc garantit
     # qu'une lecture directe de cette dépendance reste cloisonnée.
     with contexte_organization(organisation):

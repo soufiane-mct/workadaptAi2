@@ -266,8 +266,15 @@ def valider_composition(
     return composes
 
 
-def _chemin_existant(document: dict[str, Any], chemin: str) -> tuple[dict[str, Any], str] | None:
-    """Container et clé de l'item désigné par son chemin."""
+def _chemin_existant(
+    document: dict[str, Any], chemin: str
+) -> tuple[dict[str, Any] | list[Any], str] | None:
+    """Container et clé de l'item désigné par son chemin.
+
+    Le container peut être une **liste** : le chemin d'un item peut pointer
+    un élément d'un tableau (`tasks.0`). Les appelants traitent les deux
+    formes explicitement.
+    """
     parties = chemin.split(".")
     container: Any = document
     for partie in parties[:-1]:
@@ -345,9 +352,7 @@ def assembler_document(
 
     nouveau["origin"] = origine
     nouveau["originLabel"] = (
-        f"Épreuve composée par le modèle {modele}"
-        if modele
-        else "Épreuve composée par un agent"
+        f"Épreuve composée par le modèle {modele}" if modele else "Épreuve composée par un agent"
     )
     if genere_le:
         nouveau["generatedAt"] = genere_le

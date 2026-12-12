@@ -215,12 +215,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_constraint(
-        "fk_agent_jobs_run_id_agent_runs", "agent_jobs", type_="foreignkey"
-    )
-    op.drop_constraint(
-        "fk_agent_runs_job_id_agent_jobs", "agent_runs", type_="foreignkey"
-    )
+    op.drop_constraint("fk_agent_jobs_run_id_agent_runs", "agent_jobs", type_="foreignkey")
+    op.drop_constraint("fk_agent_runs_job_id_agent_jobs", "agent_runs", type_="foreignkey")
 
     op.drop_index("ix_agent_artifacts_sha256", table_name="agent_artifacts")
     op.drop_index("ix_agent_artifacts_kind", table_name="agent_artifacts")

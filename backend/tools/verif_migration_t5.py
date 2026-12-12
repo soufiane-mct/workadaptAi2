@@ -25,9 +25,7 @@ from app.core.db import engine
 
 def main() -> int:
     with engine.connect() as connexion:
-        version = connexion.execute(
-            text("SELECT version_num FROM alembic_version")
-        ).scalar_one()
+        version = connexion.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         total = connexion.execute(text("SELECT count(*) FROM programs")).scalar_one()
         determinants = connexion.execute(
             text(
@@ -79,9 +77,7 @@ def main() -> int:
     if total == 0:
         problems.append("la table programs est vide : la preuve est sans valeur")
     if determinants != total:
-        problems.append(
-            "des parcours ne sont pas marqués DETERMINISTE après la migration"
-        )
+        problems.append("des parcours ne sont pas marqués DETERMINISTE après la migration")
     if index != 1:
         problems.append("l'index sur generator_run_id est absent")
     if cle_etrangere != "n":

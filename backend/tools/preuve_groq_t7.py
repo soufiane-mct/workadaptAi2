@@ -178,9 +178,7 @@ def _organisation(session: Session, slug: str, nom: str) -> Organization:
     l'organisation de l'installation, qui porte les comptes de
     demonstration.
     """
-    organisation = session.scalar(
-        select(Organization).where(Organization.slug == slug)
-    )
+    organisation = session.scalar(select(Organization).where(Organization.slug == slug))
     if organisation is None:
         organisation = Organization(slug=slug, name=nom)
         session.add(organisation)
@@ -354,17 +352,12 @@ def _reinitialiser(session: Session) -> None:
     """
     from app.models import AuditEntry, Notification
 
-    employes = [
-        row
-        for row in session.scalars(select(SkillGap.employee_id).distinct()).all()
-    ]
+    employes = [row for row in session.scalars(select(SkillGap.employee_id).distinct()).all()]
     for artefact in session.scalars(
         select(AgentArtifact).where(AgentArtifact.agent_name == "analyst")
     ).all():
         session.delete(artefact)
-    for travail in session.scalars(
-        select(AgentJob).where(AgentJob.agent_name == "analyst")
-    ).all():
+    for travail in session.scalars(select(AgentJob).where(AgentJob.agent_name == "analyst")).all():
         session.delete(travail)
     for employe in employes:
         for notification in session.scalars(
@@ -379,9 +372,7 @@ def _reinitialiser(session: Session) -> None:
             select(CollectionEvent).where(CollectionEvent.employee_id == employe)
         ).all():
             session.delete(evenement)
-        for ecart in session.scalars(
-            select(SkillGap).where(SkillGap.employee_id == employe)
-        ).all():
+        for ecart in session.scalars(select(SkillGap).where(SkillGap.employee_id == employe)).all():
             session.delete(ecart)
     session.flush()
 
@@ -399,14 +390,19 @@ def _trace_requete(transport: TransportCapture, numero: int) -> None:
         print(f"  {cle + ' present':<38}: {cle in utilisateur}")
     print(f"  {EMPLOYEE + ' present':<38}: {EMPLOYEE in utilisateur}")
     print(f"  {'email present':<38}: {EMAIL in utilisateur}")
-    print(f"  {'valeurs personnelles presentes':<38}: "
-          f"{'ALPHA BETA' in utilisateur or 'GAMMA' in utilisateur}")
-    print(f"  {'nombre d ecarts dans la charge':<38}: "
-          f"{len(charge_utilisateur.get('ecarts') or [])}")
+    print(
+        f"  {'valeurs personnelles presentes':<38}: "
+        f"{'ALPHA BETA' in utilisateur or 'GAMMA' in utilisateur}"
+    )
+    print(
+        f"  {'nombre d ecarts dans la charge':<38}: {len(charge_utilisateur.get('ecarts') or [])}"
+    )
     for ecart in charge_utilisateur.get("ecarts") or []:
-        print(f"    ecart {ecart.get('id')[:12]} : competence={ecart.get('competence')!r} "
-              f"cible={ecart.get('cible')} faits={len(ecart.get('faits') or [])} "
-              f"divergence={ecart.get('divergence')!r}")
+        print(
+            f"    ecart {ecart.get('id')[:12]} : competence={ecart.get('competence')!r} "
+            f"cible={ecart.get('cible')} faits={len(ecart.get('faits') or [])} "
+            f"divergence={ecart.get('divergence')!r}"
+        )
     schema = charge["response_format"]["json_schema"]
     print(f"  {'schema strict':<38}: {schema['strict']}")
     print(f"  {'nom du schema':<38}: {schema['name']}")
@@ -620,9 +616,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
             _ligne("code d'erreur", run.error_code)
             _afficher_refus(transport)
 
-            artefact = session.scalar(
-                select(AgentArtifact).where(AgentArtifact.run_id == run.id)
-            )
+            artefact = session.scalar(select(AgentArtifact).where(AgentArtifact.run_id == run.id))
             if artefact is None:
                 print("  aucun artefact : la sortie a ete rejetee")
                 problemes.append("l'agent analyste n'a produit aucun artefact")
@@ -659,9 +653,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
                         f"l'ecart {code} n'a pas ete marque comme produit par un agent"
                     )
                 if ecart.inference_model != run.model:
-                    problemes.append(
-                        f"l'ecart {code} ne porte pas le modele reellement utilise"
-                    )
+                    problemes.append(f"l'ecart {code} ne porte pas le modele reellement utilise")
                 if not ecart.inference_hash:
                     problemes.append(f"l'ecart {code} ne porte pas l'empreinte de son contenu")
                 if not ecart.inference_sources:
@@ -695,9 +687,7 @@ def main() -> int:  # pragma: no cover - outil de preuve
                     "ete detectee par le serveur"
                 )
             if divergence != (ecart.inference_divergence or {}).get("nature"):
-                problemes.append(
-                    "la divergence stockee n'est pas celle du serveur"
-                )
+                problemes.append("la divergence stockee n'est pas celle du serveur")
             for code in COMPETENCES:
                 ecart = session.get(SkillGap, ecarts_prevus[code].id)
                 _, _, divergence, _ = service_inference.cible_ecart(session, ecart)

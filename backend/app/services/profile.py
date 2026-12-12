@@ -92,9 +92,7 @@ def consentement_ia(session: Session, employee_id: str) -> bool:
     européenne). Il ne se déduit ni de la collecte, ni du partage avec
     l'encadrant : il est accordé, ou il ne l'est pas.
     """
-    consentement = session.scalar(
-        select(Consent).where(Consent.employee_id == employee_id)
-    )
+    consentement = session.scalar(select(Consent).where(Consent.employee_id == employee_id))
     if consentement is None:
         return False
     return bool(consentement.ai_transfer)

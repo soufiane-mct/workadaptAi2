@@ -302,9 +302,7 @@ def test_l_etat_de_relance_est_lisible_sans_demander(session) -> None:
     """L'interface peut relire l'état d'une relance sans rien déclencher."""
     seed(session, MOT_DE_PASSE)
 
-    avant = client.get(
-        "/api/v1/profil/entretien/relance?theme=daily", headers=connexion()
-    )
+    avant = client.get("/api/v1/profil/entretien/relance?theme=daily", headers=connexion())
     assert avant.status_code == 200, avant.text
     assert avant.json()["statut"] == "NON_DEMANDE"
     assert avant.json()["question"] is None
@@ -315,9 +313,7 @@ def test_l_etat_de_relance_est_lisible_sans_demander(session) -> None:
         headers=connexion(),
     )
 
-    apres = client.get(
-        "/api/v1/profil/entretien/relance?theme=daily", headers=connexion()
-    )
+    apres = client.get("/api/v1/profil/entretien/relance?theme=daily", headers=connexion())
     assert apres.status_code == 200, apres.text
     assert apres.json()["statut"] == "EN_ATTENTE"
     assert apres.json()["relance"] == 1

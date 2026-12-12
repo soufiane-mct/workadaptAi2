@@ -421,7 +421,6 @@ def en_cache(gap: SkillGap, empreinte: str) -> bool:
     C'est le **cache** de l'analyse quotidienne : un écart dont le contenu
     n'a pas bougé n'est pas renvoyé au modèle.
     """
-    return (
-        gap.inference_origin == InferenceOrigin.AGENT
-        and str(gap.inference_hash or "") == str(empreinte)
+    return gap.inference_origin == InferenceOrigin.AGENT and str(gap.inference_hash or "") == str(
+        empreinte
     )

@@ -93,8 +93,6 @@ def downgrade() -> None:
     serveur redevient cohérent avec le schéma précédent.
     """
     op.drop_index("ix_programs_generator_run_id", table_name="programs")
-    op.drop_constraint(
-        "fk_programs_generator_run_id", "programs", type_="foreignkey"
-    )
+    op.drop_constraint("fk_programs_generator_run_id", "programs", type_="foreignkey")
     op.drop_column("programs", "generator_run_id")
     op.drop_column("programs", "origin")

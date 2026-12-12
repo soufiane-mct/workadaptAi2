@@ -205,8 +205,7 @@ def test_programme_serve_sans_bareme_pour_les_sept_formats(session) -> None:
         charge = programme(demande, entetes)
 
         assert cles_interdites(charge) == [], (
-            f"le format {format} expose encore une clé de correction : "
-            f"{cles_interdites(charge)}"
+            f"le format {format} expose encore une clé de correction : {cles_interdites(charge)}"
         )
 
         # La demande est close : l'écart peut accueillir un autre parcours.
@@ -294,9 +293,7 @@ def test_le_verdict_conserve_les_reponses_corrigees(session) -> None:
     demarrer(demande, entetes, entetes_manager())
     deck_id = decks(demande, entetes)[0]["id"]
 
-    deposer_reponses(
-        demande, deck_id, reponses_correctes(session, demande, deck_id), entetes
-    )
+    deposer_reponses(demande, deck_id, reponses_correctes(session, demande, deck_id), entetes)
 
     session.expire_all()
     progress = session.scalar(
@@ -388,9 +385,10 @@ def test_preuve_refusee_sans_correction_serveur(session) -> None:
     )
 
     assert reponse.status_code == 409
-    assert "drills" in reponse.json()["detail"].lower() or "parcours" in reponse.json()[
-        "detail"
-    ].lower()
+    assert (
+        "drills" in reponse.json()["detail"].lower()
+        or "parcours" in reponse.json()["detail"].lower()
+    )
 
 
 def test_preuve_refusee_si_la_maitrise_est_sous_le_seuil(session) -> None:
@@ -420,9 +418,7 @@ def test_deck_valide_par_le_serveur_peut_etre_termine(session) -> None:
     demande = demander(entetes, "INTERACTIVE")
     demarrer(demande, entetes, entetes_manager())
     deck_id = decks(demande, entetes)[0]["id"]
-    deposer_reponses(
-        demande, deck_id, reponses_correctes(session, demande, deck_id), entetes
-    )
+    deposer_reponses(demande, deck_id, reponses_correctes(session, demande, deck_id), entetes)
 
     preuve = client.post(
         f"/api/v1/formations/demandes/{demande['id']}/preuves",

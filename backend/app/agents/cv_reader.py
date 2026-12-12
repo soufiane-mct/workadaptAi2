@@ -281,8 +281,7 @@ def statut_lisible(resultat: ResultatAgent) -> str:
     if resultat.statut == StatutAgent.PRET:
         return "Document lu : chaque élément est sourcé par sa citation."
     return (
-        "Lecture du document indisponible. "
-        "Les éléments déterministes du profil restent valables."
+        "Lecture du document indisponible. Les éléments déterministes du profil restent valables."
     )
 
 
@@ -319,9 +318,7 @@ def etat(session: Session, employee_id: str, *, document_depose: bool) -> dict[s
         if not settings.llm_allow_real_data:
             code = "DONNEES_REELLES_BLOQUEES"
         else:
-            consentement = session.scalar(
-                select(Consent).where(Consent.employee_id == employee_id)
-            )
+            consentement = session.scalar(select(Consent).where(Consent.employee_id == employee_id))
             if consentement is None or not consentement.ai_transfer:
                 code = "CONSENTEMENT_IA_RETIRE"
     message = MESSAGES_BLOCAGE.get(code or "") or statut_lisible(resultat)

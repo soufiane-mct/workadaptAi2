@@ -109,8 +109,6 @@ def downgrade() -> None:
     """
     op.drop_column("certificates", "dossier")
     op.drop_index("ix_evaluations_generator_run_id", table_name="evaluations")
-    op.drop_constraint(
-        "fk_evaluations_generator_run_id", "evaluations", type_="foreignkey"
-    )
+    op.drop_constraint("fk_evaluations_generator_run_id", "evaluations", type_="foreignkey")
     op.drop_column("evaluations", "generator_run_id")
     op.drop_column("evaluations", "origin")

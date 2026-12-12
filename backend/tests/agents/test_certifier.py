@@ -54,9 +54,7 @@ MOT_DE_PASSE = settings.seed_password
 
 def _ecart_actionnable(session) -> SkillGap:
     """Écart du collaborateur de démonstration qui justifie une formation."""
-    ecarts = session.scalars(
-        select(SkillGap).where(SkillGap.employee_id == EMPLOYEE_ID)
-    ).all()
+    ecarts = session.scalars(select(SkillGap).where(SkillGap.employee_id == EMPLOYEE_ID)).all()
     actionnables = [ecart for ecart in ecarts if ecart.basis != GapBasis.EXPOSITION]
     assert actionnables, "la graine doit produire au moins un écart actionnable"
     return actionnables[0]
@@ -161,8 +159,7 @@ def _dossier(preuves: list[dict]) -> dict:
             "du poste, sur un parcours suivi jusqu'à son terme."
         ),
         "perimetre": (
-            "Docker appliqué, évalué par test de connaissances, niveau atteint "
-            "70 sur 100."
+            "Docker appliqué, évalué par test de connaissances, niveau atteint 70 sur 100."
         ),
         "niveau": "Niveau 70 sur 100, soit une maîtrise partielle du domaine.",
         "preuves": [

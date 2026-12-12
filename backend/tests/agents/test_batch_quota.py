@@ -45,9 +45,7 @@ def test_trente_collaborateurs_tiennent_en_deux_appels(session) -> None:
     assert len(resultat.jobs) == 2
 
     # Chaque lot porte au plus `TAILLE_LOT` écarts.
-    jobs = session.scalars(
-        select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)
-    ).all()
+    jobs = session.scalars(select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)).all()
     assert len(jobs) == 2
     tailles = sorted(len(job.payload["ecarts"]) for job in jobs)
     assert tailles == [analyst.TAILLE_LOT, 30 - analyst.TAILLE_LOT]
@@ -81,9 +79,7 @@ def test_le_lot_est_idempotent(session) -> None:
     _deposer(session)
     second = _deposer(session)
 
-    jobs = session.scalars(
-        select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)
-    ).all()
+    jobs = session.scalars(select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)).all()
     assert len(jobs) == 1
     assert second.lots == 1
     assert second.jobs == [str(jobs[0].id)]
@@ -163,9 +159,7 @@ def test_un_quota_atteint_renvoie_le_lot_en_attente(session) -> None:
     assert resultat.error_code == "QUOTA_ATTEINT"
 
     job = session.scalar(
-        select(AgentJob)
-        .where(AgentJob.agent_name == analyst.AGENT)
-        .order_by(AgentJob.created_at)
+        select(AgentJob).where(AgentJob.agent_name == analyst.AGENT).order_by(AgentJob.created_at)
     )
     assert job is not None
     assert job.status == AgentJobStatus.PENDING
@@ -218,9 +212,7 @@ def test_le_travail_reste_rejouable_apres_un_quota(session) -> None:
 
     # Le lendemain, le quota repart : le même lot est disponible, et il est
     # repris tel quel, sans être redéposé.
-    job = session.scalar(
-        select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)
-    )
+    job = session.scalar(select(AgentJob).where(AgentJob.agent_name == analyst.AGENT))
     assert job is not None
     job.available_at = datetime.now(UTC)
     session.flush()
@@ -253,9 +245,7 @@ def test_les_donnees_reelles_bloquent_l_analyse(session, monkeypatch) -> None:
     assert resultat.message
     assert "rétention zéro" in resultat.message
 
-    jobs = session.scalars(
-        select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)
-    ).all()
+    jobs = session.scalars(select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)).all()
     assert jobs == [], "aucun travail ne doit être déposé"
 
 
@@ -292,9 +282,7 @@ def test_une_organisation_non_synthetique_ne_peut_pas_declencher_le_chemin_synth
     assert resultat.jobs == []
     assert resultat.message
 
-    jobs = session.scalars(
-        select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)
-    ).all()
+    jobs = session.scalars(select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)).all()
     assert jobs == [], "aucun travail ne doit être déposé"
 
 
@@ -311,9 +299,7 @@ def test_la_charge_transmise_ne_porte_ni_matricule_ni_table(session) -> None:
     _collaborateur(session, 1)
     _deposer(session)
 
-    job = session.scalar(
-        select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)
-    )
+    job = session.scalar(select(AgentJob).where(AgentJob.agent_name == analyst.AGENT))
     assert job is not None
     requete = _construire_requete(agent_registry.obtenir(analyst.AGENT), dict(job.payload))
     contenu = requete.messages[1]["content"]

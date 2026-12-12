@@ -54,9 +54,7 @@ COMPETENCE = "docker"
 
 def _consentement(session, employee_id: str, *, ai: bool = True) -> Consent:
     """Consentement de test : collecte et transfert accordés."""
-    consentement = session.scalar(
-        select(Consent).where(Consent.employee_id == employee_id)
-    )
+    consentement = session.scalar(select(Consent).where(Consent.employee_id == employee_id))
     if consentement is None:
         consentement = Consent(
             employee_id=employee_id,
@@ -97,9 +95,7 @@ def _collaborateur(
                 else "Réponses au diagnostic conversationnel"
             ),
             event_type=(
-                CollectionEventType.APP_USAGE
-                if observe
-                else CollectionEventType.PROFILE_UPDATE
+                CollectionEventType.APP_USAGE if observe else CollectionEventType.PROFILE_UPDATE
             ),
             titre="Docker — 2 h de travail",
             detail="Session de travail sur Docker relevée par le collecteur.",
@@ -420,10 +416,7 @@ def test_la_divergence_entretien_poste_est_signalee(session) -> None:
 
     ecart = _ecarts(session)[0]
     assert ecart.inference_divergence is not None
-    assert (
-        ecart.inference_divergence["nature"]
-        == inference.DIVERGENCE_DECLARATION_SANS_OBSERVATION
-    )
+    assert ecart.inference_divergence["nature"] == inference.DIVERGENCE_DECLARATION_SANS_OBSERVATION
     assert "entretien" in ecart.inference_divergence["texte"].lower()
 
 

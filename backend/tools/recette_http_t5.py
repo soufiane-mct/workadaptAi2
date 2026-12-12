@@ -76,14 +76,11 @@ def main() -> int:  # pragma: no cover - outil de recette
             return 1
         # La recomposition n'est possible que tant que le parcours n'est pas
         # commence : la recette retient donc une demande eligible.
-        eligibles = [
-            item for item in corps if item["status"] in STATUTS_RECOMPOSABLES
-        ]
+        eligibles = [item for item in corps if item["status"] in STATUTS_RECOMPOSABLES]
         _ligne("demandes encore recomposables", len(eligibles))
         if not eligibles:
             print(
-                "  aucune demande recomposable : la preuve porte sur la lecture "
-                "seule de l'origine."
+                "  aucune demande recomposable : la preuve porte sur la lecture seule de l'origine."
             )
             return 1
         demande = eligibles[0]

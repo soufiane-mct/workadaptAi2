@@ -77,9 +77,7 @@ def _etat(engine) -> dict[str, object]:
     s'en passer au lieu d'échouer.
     """
     with engine.connect() as connexion:
-        version = connexion.execute(
-            text("SELECT version_num FROM alembic_version")
-        ).scalar_one()
+        version = connexion.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         total = connexion.execute(text("SELECT count(*) FROM skill_gaps")).scalar_one()
         colonnes = connexion.execute(
             text(
@@ -97,20 +95,21 @@ def _etat(engine) -> dict[str, object]:
                 "ORDER BY conname"
             )
         ).all()
-        index = connexion.execute(
-            text(
-                "SELECT indexname FROM pg_indexes WHERE tablename = 'skill_gaps' "
-                "AND indexname LIKE 'ix_skill_gaps_inference%' ORDER BY indexname"
+        index = (
+            connexion.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes WHERE tablename = 'skill_gaps' "
+                    "AND indexname LIKE 'ix_skill_gaps_inference%' ORDER BY indexname"
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         determinants = 0
         agents = 0
         if any(ligne[0] == "inference_origin" for ligne in colonnes):
             determinants = connexion.execute(
-                text(
-                    "SELECT count(*) FROM skill_gaps "
-                    "WHERE inference_origin = 'DETERMINISTE'"
-                )
+                text("SELECT count(*) FROM skill_gaps WHERE inference_origin = 'DETERMINISTE'")
             ).scalar_one()
             agents = connexion.execute(
                 text("SELECT count(*) FROM skill_gaps WHERE inference_origin = 'AGENT'")

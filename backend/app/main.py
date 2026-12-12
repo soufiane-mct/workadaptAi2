@@ -132,9 +132,7 @@ def health() -> dict[str, Any]:
             from app.models.enums import AgentJobStatus
 
             en_attente = session.scalar(
-                select(func.count(AgentJob.id)).where(
-                    AgentJob.status == AgentJobStatus.PENDING
-                )
+                select(func.count(AgentJob.id)).where(AgentJob.status == AgentJobStatus.PENDING)
             )
             etat["worker"] = {"file": "up", "jobs_en_attente": int(en_attente or 0)}
         except Exception:  # pragma: no cover - la base est déjà vérifiée
@@ -152,9 +150,7 @@ def health() -> dict[str, Any]:
                 "circuit_ouvert": sante.get("circuit_ouvert", False),
                 # Tant que la rétention zéro n'est pas prouvée, les agents ne
                 # reçoivent que des contenus synthétiques.
-                "donnees_reelles_autorisees": sante.get(
-                    "donnees_reelles_autorisees", False
-                ),
+                "donnees_reelles_autorisees": sante.get("donnees_reelles_autorisees", False),
                 "quota": quota_llm.resume(session),
             }
         except Exception:  # pragma: no cover - jamais de health cassé

@@ -36,9 +36,7 @@ def main() -> int:
         from app.core.db import engine  # noqa: PLC0415
 
     with engine.connect() as connexion:
-        version = connexion.execute(
-            text("SELECT version_num FROM alembic_version")
-        ).scalar_one()
+        version = connexion.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         total = connexion.execute(text("SELECT count(*) FROM evaluations")).scalar_one()
         determinants = connexion.execute(
             text(
@@ -101,17 +99,13 @@ def main() -> int:
     if total == 0:
         problems.append("la table evaluations est vide : la preuve est sans valeur")
     if determinants != total:
-        problems.append(
-            "des épreuves ne sont pas marquées DETERMINISTE après la migration"
-        )
+        problems.append("des épreuves ne sont pas marquées DETERMINISTE après la migration")
     if index != 1:
         problems.append("l'index sur generator_run_id est absent")
     if "SET NULL" not in definitions.get("fk_evaluations_generator_run_id", ""):
         problems.append("la clé étrangère n'est pas en SET NULL")
     definition_origine = definitions.get("ck_evaluations_evaluation_origin", "")
-    if not (
-        "DETERMINISTE" in definition_origine and "AGENT" in definition_origine
-    ):
+    if not ("DETERMINISTE" in definition_origine and "AGENT" in definition_origine):
         problems.append("la contrainte d'énumération est absente ou incomplète")
     if type_dossier != "jsonb":
         problems.append(f"certificates.dossier n'est pas en JSONB ({type_dossier})")

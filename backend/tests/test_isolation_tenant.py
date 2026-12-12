@@ -236,9 +236,7 @@ def test_le_cache_d_identite_ne_fuit_pas_d_une_entreprise_a_l_autre(
     installation, autre = deux_entreprises
 
     with contexte_organization(installation.id):
-        cible = session.scalar(
-            select(User).where(User.email == EMAIL_ENTREPRISE_A)
-        )
+        cible = session.scalar(select(User).where(User.email == EMAIL_ENTREPRISE_A))
         assert cible is not None
         identifiant = cible.id
 
@@ -246,9 +244,7 @@ def test_le_cache_d_identite_ne_fuit_pas_d_une_entreprise_a_l_autre(
         assert session.get(User, identifiant) is None
 
 
-def test_les_propositions_de_catalogue_sont_cloisonnees(
-    session, deux_entreprises
-) -> None:
+def test_les_propositions_de_catalogue_sont_cloisonnees(session, deux_entreprises) -> None:
     """Les propositions d'outils appartiennent à une entreprise, pas au produit.
 
     Une proposition est une **décision** d'entreprise : elle ne traverse
@@ -340,9 +336,7 @@ def test_les_ecarts_sont_cloisonnes_par_entreprise(session, deux_entreprises) ->
     assert total_autre == avant_autre + 1
 
 
-def test_les_comptages_agreges_ne_melange_pas_les_entreprises(
-    session, deux_entreprises
-) -> None:
+def test_les_comptages_agreges_ne_melange_pas_les_entreprises(session, deux_entreprises) -> None:
     """Un agrégat ne compte que les lignes de l'organisation courante."""
     installation, autre = deux_entreprises
 
@@ -382,9 +376,7 @@ def test_les_tables_de_catalogue_restent_partagees(session, deux_entreprises) ->
 # ---------------------------------------------------------------------------
 
 
-def test_l_idempotence_de_la_file_est_propre_a_l_entreprise(
-    session, deux_entreprises
-) -> None:
+def test_l_idempotence_de_la_file_est_propre_a_l_entreprise(session, deux_entreprises) -> None:
     """Deux entreprises peuvent produire la même charge utile.
 
     La clé d'idempotence est calculée sur le contenu du travail : si elle
@@ -479,9 +471,7 @@ def test_un_jeton_sans_organisation_est_refuse(session, deux_entreprises) -> Non
     payload.pop("organization_id")
     forge = jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
-    reponse = client.get(
-        "/api/v1/profil", headers={"Authorization": f"Bearer {forge}"}
-    )
+    reponse = client.get("/api/v1/profil", headers={"Authorization": f"Bearer {forge}"})
     assert reponse.status_code == 401, reponse.text
 
 
@@ -514,9 +504,7 @@ def test_la_migration_couvre_toutes_les_tables_cloisonnees() -> None:
     crée, et le garde-fou le vérifie.
     """
     tables_modele = {
-        table.name
-        for table in Base.metadata.tables.values()
-        if "organization_id" in table.c
+        table.name for table in Base.metadata.tables.values() if "organization_id" in table.c
     }
     tables_migration: set[str] = set()
     for nom_fichier, alias in (
@@ -539,9 +527,7 @@ def test_les_tables_globales_du_produit_sont_connues() -> None:
     module = _module_migration("a8b9c0d1e234_veille_catalogue.py", "migration_t8")
 
     tables_globales = {
-        table.name
-        for table in Base.metadata.tables.values()
-        if "organization_id" not in table.c
+        table.name for table in Base.metadata.tables.values() if "organization_id" not in table.c
     }
 
     assert "catalogue_versions" in tables_globales
@@ -549,9 +535,7 @@ def test_les_tables_globales_du_produit_sont_connues() -> None:
     assert set(module.TABLES_CLOISONNEES).isdisjoint(module.TABLES_GLOBALES)
 
 
-def test_le_backfill_de_la_migration_ne_perd_aucune_ligne(
-    session, deux_entreprises
-) -> None:
+def test_le_backfill_de_la_migration_ne_perd_aucune_ligne(session, deux_entreprises) -> None:
     """Le rattachement des lignes existantes conserve toutes les lignes.
 
     Le même SQL que la migration est exécuté sur des tables peuplées : le
@@ -564,8 +548,7 @@ def test_le_backfill_de_la_migration_ne_perd_aucune_ligne(
         avant = session.scalar(text(f'select count(*) from "{table}"'))
         session.execute(
             text(
-                f'update "{table}" set organization_id = :identifiant '
-                "where organization_id is null"
+                f'update "{table}" set organization_id = :identifiant where organization_id is null'
             ).bindparams(identifiant=installation.id)
         )
         session.commit()

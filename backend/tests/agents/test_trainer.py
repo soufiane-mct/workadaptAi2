@@ -47,12 +47,8 @@ MOT_DE_PASSE = settings.seed_password
 
 def _ecart_actionnable(session) -> SkillGap:
     """Écart du collaborateur de démonstration qui justifie un parcours."""
-    ecarts = session.scalars(
-        select(SkillGap).where(SkillGap.employee_id == EMPLOYEE_ID)
-    ).all()
-    actionnables = [
-        ecart for ecart in ecarts if ecart.basis != GapBasis.EXPOSITION
-    ]
+    ecarts = session.scalars(select(SkillGap).where(SkillGap.employee_id == EMPLOYEE_ID)).all()
+    actionnables = [ecart for ecart in ecarts if ecart.basis != GapBasis.EXPOSITION]
     assert actionnables, "la graine doit produire au moins un écart actionnable"
     return actionnables[0]
 
@@ -74,9 +70,7 @@ def parcours(session) -> tuple[BuildContext, dict]:
         format=TrainingFormat.PRACTICAL,
         skill_code=competence.code,
         skill_label=competence.label,
-        subject=training.SUBJETS.get(
-            competence.code, f"{competence.label} appliqué au poste"
-        ),
+        subject=training.SUBJETS.get(competence.code, f"{competence.label} appliqué au poste"),
         domain=Domain.DEV,
         level_from=ecart.current_level,
         level_to=ecart.target_level,
@@ -91,9 +85,7 @@ def parcours(session) -> tuple[BuildContext, dict]:
     return contexte, build_program(contexte, pack)
 
 
-def _plan_valide(
-    ancres: list[curriculum.Ancre], minutes: int | None = None
-) -> dict:
+def _plan_valide(ancres: list[curriculum.Ancre], minutes: int | None = None) -> dict:
     """Plan conforme aux invariants : toutes les ancres, dans l'ordre."""
     return {
         "titre": "Parcours personnalisé",
@@ -109,8 +101,7 @@ def _plan_valide(
                 "objectif": f"Être capable de réaliser {ancre.titre} sans aide.",
                 "minutes": minutes if minutes is not None else ancre.minutes,
                 "raison": (
-                    "Cette unité correspond directement à l'écart de niveau "
-                    "observé sur ce poste."
+                    "Cette unité correspond directement à l'écart de niveau observé sur ce poste."
                 ),
             }
             for ancre in ancres
@@ -512,9 +503,7 @@ def test_un_plan_refuse_ne_remplace_pas_le_parcours(session, parcours) -> None:
         commit=False,
     )
     session.flush()
-    programme_avant = session.scalar(
-        select(Program).where(Program.request_id == request.id)
-    )
+    programme_avant = session.scalar(select(Program).where(Program.request_id == request.id))
     assert programme_avant is not None
     contenu_avant = dict(programme_avant.content)
     version_avant = programme_avant.version
@@ -543,9 +532,7 @@ def test_un_plan_refuse_ne_remplace_pas_le_parcours(session, parcours) -> None:
     assert programme_avant.origin == ProgramOrigin.DETERMINISTE
 
 
-def test_un_plan_valide_remplace_le_parcours_et_trace_son_origine(
-    session, parcours
-) -> None:
+def test_un_plan_valide_remplace_le_parcours_et_trace_son_origine(session, parcours) -> None:
     """Un plan valide remplace le parcours, et l'origine est tracée."""
     seed(session, MOT_DE_PASSE)
     ecart = _ecart_actionnable(session)
@@ -558,9 +545,7 @@ def test_un_plan_valide_remplace_le_parcours_et_trace_son_origine(
         commit=False,
     )
     session.flush()
-    programme_avant = session.scalar(
-        select(Program).where(Program.request_id == request.id)
-    )
+    programme_avant = session.scalar(select(Program).where(Program.request_id == request.id))
     assert programme_avant is not None
     ancres = curriculum.ancres_du_programme(dict(programme_avant.content))
     plan = _plan_valide(ancres)
@@ -573,9 +558,7 @@ def test_un_plan_valide_remplace_le_parcours_et_trace_son_origine(
         run_id=run.id,
     )
     session.flush()
-    programme_apres = session.scalar(
-        select(Program).where(Program.request_id == request.id)
-    )
+    programme_apres = session.scalar(select(Program).where(Program.request_id == request.id))
     assert programme_apres is not None
     assert programme_apres.origin == ProgramOrigin.AGENT
     assert programme_apres.generator_run_id == run.id
@@ -600,9 +583,7 @@ def test_le_travail_du_formateur_est_depose_dans_la_file(session, parcours) -> N
         commit=False,
     )
     session.flush()
-    consentement = session.scalar(
-        select(Consent).where(Consent.employee_id == EMPLOYEE_ID)
-    )
+    consentement = session.scalar(select(Consent).where(Consent.employee_id == EMPLOYEE_ID))
     if consentement is None:
         session.add(
             Consent(
@@ -623,14 +604,10 @@ def test_le_travail_du_formateur_est_depose_dans_la_file(session, parcours) -> N
         commit=False,
     )
     session.flush()
-    job = session.scalar(
-        select(AgentJob).where(AgentJob.agent_name == trainer.AGENT)
-    )
+    job = session.scalar(select(AgentJob).where(AgentJob.agent_name == trainer.AGENT))
     assert job is not None
     assert job.status.value == "PENDING"
     assert job.payload[trainer.CLE_DEMANDE] == str(request.id)
-    programme = session.scalar(
-        select(Program).where(Program.request_id == request.id)
-    )
+    programme = session.scalar(select(Program).where(Program.request_id == request.id))
     assert programme is not None
     assert programme.origin == ProgramOrigin.DETERMINISTE

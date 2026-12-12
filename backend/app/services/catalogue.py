@@ -134,13 +134,9 @@ def _valider(contenu: Mapping[str, Any]) -> None:
     """Vérifie la structure d'un contenu de catalogue."""
     for cle in ("version", "suivies", "catalogue"):
         if cle not in contenu:
-            raise CatalogueInvalide(
-                f"Le catalogue des outils est incomplet : « {cle} » absent."
-            )
+            raise CatalogueInvalide(f"Le catalogue des outils est incomplet : « {cle} » absent.")
     if not isinstance(contenu["suivies"], dict) or not isinstance(contenu["catalogue"], dict):
-        raise CatalogueInvalide(
-            "Le catalogue des outils doit contenir deux tables d'objets."
-        )
+        raise CatalogueInvalide("Le catalogue des outils doit contenir deux tables d'objets.")
 
 
 def _canonique(contenu: Mapping[str, Any]) -> str:
@@ -170,18 +166,14 @@ def _construire(contenu: Mapping[str, Any]) -> tuple[Mapping[str, str], Mapping[
         cle = str(terme).strip().lower()
         valeur = str(code).strip().lower()
         if not cle or not valeur:
-            raise CatalogueInvalide(
-                "Le catalogue des outils contient une correspondance vide."
-            )
+            raise CatalogueInvalide("Le catalogue des outils contient une correspondance vide.")
         table[cle] = valeur
 
     connues: dict[str, Proposition] = {}
     for terme, details in contenu["catalogue"].items():
         cle = str(terme).strip().lower()
         if not cle:
-            raise CatalogueInvalide(
-                "Le catalogue des outils contient une proposition sans terme."
-            )
+            raise CatalogueInvalide("Le catalogue des outils contient une proposition sans terme.")
         libelle = str((details or {}).get("libelle") or cle)
         famille = str((details or {}).get("famille") or "Autre")
         connues[cle] = Proposition(terme=cle, libelle=libelle, famille=famille)

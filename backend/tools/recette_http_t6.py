@@ -103,10 +103,7 @@ def main() -> int:  # pragma: no cover - outil de recette
         ]
         _ligne("demandes terminees sans certificat", len(eligibles))
         if not eligibles:
-            print(
-                "  aucune demande eligible : la recette ne peut pas ouvrir "
-                "d'epreuve."
-            )
+            print("  aucune demande eligible : la recette ne peut pas ouvrir d'epreuve.")
             return 1
         demande = eligibles[0]
         _ligne("demande retenue", demande["id"])
@@ -135,9 +132,7 @@ def main() -> int:  # pragma: no cover - outil de recette
             f"{avant['llm']['quota']['requetes']} / {apres['llm']['quota']['requetes']}",
         )
         _ligne("donnees reelles autorisees", apres["llm"]["donnees_reelles_autorisees"])
-        if (
-            avant["llm"]["quota"]["requetes"] != apres["llm"]["quota"]["requetes"]
-        ):
+        if avant["llm"]["quota"]["requetes"] != apres["llm"]["quota"]["requetes"]:
             problemes.append("une requete de generation est partie depuis le service HTTP")
         if apres["llm"]["donnees_reelles_autorisees"]:
             problemes.append("le transfert de donnees reelles devrait rester bloque")
@@ -157,9 +152,7 @@ def main() -> int:  # pragma: no cover - outil de recette
             problemes.append("le serveur ne fournit pas de libelle d'origine")
 
         _titre("LE BAREME NE QUITTE PAS LE SERVEUR")
-        relu = client.get(
-            f"{BASE}/evaluations/epreuves/{epreuve['id']}", headers=entetes
-        )
+        relu = client.get(f"{BASE}/evaluations/epreuves/{epreuve['id']}", headers=entetes)
         _ligne("statut", relu.status_code)
         document = relu.json()["document"]
         _ligne("questions de l'epreuve", len(_questions(document)))

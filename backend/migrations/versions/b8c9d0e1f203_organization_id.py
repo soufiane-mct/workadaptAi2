@@ -131,8 +131,7 @@ def upgrade() -> None:
     )
     op.execute(
         sa.text(
-            "insert into organizations (id, slug, name) "
-            "values (:identifiant, :slug, :nom)"
+            "insert into organizations (id, slug, name) values (:identifiant, :slug, :nom)"
         ).bindparams(
             sa.bindparam("identifiant", value=ORGANISATION_DEFAUT, type_=sa.Uuid()),
             slug=SLUG_ORGANISATION_DEFAUT,
@@ -149,11 +148,8 @@ def upgrade() -> None:
         # l'installation. Aucune ligne n'est perdue ni dupliquee.
         op.execute(
             sa.text(
-                f'update "{table}" set organization_id = :identifiant '
-                "where organization_id is null"
-            ).bindparams(
-                sa.bindparam("identifiant", value=ORGANISATION_DEFAUT, type_=sa.Uuid())
-            )
+                f'update "{table}" set organization_id = :identifiant where organization_id is null'
+            ).bindparams(sa.bindparam("identifiant", value=ORGANISATION_DEFAUT, type_=sa.Uuid()))
         )
         op.alter_column(
             table,
