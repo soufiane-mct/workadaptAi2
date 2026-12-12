@@ -30,7 +30,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models import AgentRun
+from app.models import AgentJob, AgentRun
 from app.models.enums import AgentRunStatus
 
 
@@ -164,6 +164,87 @@ def peut_appeler(
     """
     consommation = consommation_du_jour(session, instant=instant)
     return consommation.peut_envoyer(tokens_estimes)
+
+
+def consommation_collaborateur_du_jour(
+    session: Session,
+    employee_id: str | None,
+    *,
+    instant: datetime | None = None,
+) -> Consommation:
+    """Consommation du jour **d'un collaborateur**.
+
+    Le comptage reste **conservateur**, comme celui de l'organisation : une
+    exécution qui a échoué est comptée comme une exécution qui a réussi.
+
+    LeCollaborateur est identifié par son `employee_id`, celui que portent
+    les travaux d'agents. Il ne s'agit jamais d'un nom : c'est un
+    identifiant métier, et la ligne ne contient aucun contenu.
+    """
+    if not employee_id:
+        # Un travail d'organisation ne vise personne : il n'est soumis
+        # qu'au quota de l'organisation.
+        return Consommation(
+            requetes=0,
+            tokens=0,
+            cout_usd=0.0,
+            plafond_requetes=settings.llm_daily_request_budget_per_employee,
+            plafond_tokens=settings.llm_daily_token_budget_per_employee,
+            plafond_cout_usd=settings.llm_daily_cost_budget_usd,
+        )
+    debut = _debut_de_journee(instant)
+    ligne = session.execute(
+        select(
+            func.count(AgentRun.id),
+            func.coalesce(func.sum(AgentRun.tokens_in), 0),
+            func.coalesce(func.sum(AgentRun.tokens_out), 0),
+            func.coalesce(func.sum(AgentRun.cost_usd), 0.0),
+        )
+        .join(AgentJob, AgentRun.job_id == AgentJob.id)
+        .where(
+            AgentRun.started_at >= debut,
+            AgentJob.employee_id == employee_id,
+            AgentRun.status.in_(
+                (AgentRunStatus.SUCCEEDED, AgentRunStatus.REJECTED, AgentRunStatus.FAILED)
+            ),
+        )
+    ).one()
+    requetes, tokens_in, tokens_out, cout = ligne
+    return Consommation(
+        requetes=int(requetes or 0),
+        tokens=int(tokens_in or 0) + int(tokens_out or 0),
+        cout_usd=float(cout or 0.0),
+        plafond_requetes=settings.llm_daily_request_budget_per_employee,
+        plafond_tokens=settings.llm_daily_token_budget_per_employee,
+        plafond_cout_usd=settings.llm_daily_cost_budget_usd,
+    )
+
+
+def peut_appeler_collaborateur(
+    session: Session,
+    employee_id: str | None,
+    *,
+    tokens_estimes: int = 0,
+    instant: datetime | None = None,
+) -> tuple[bool, str | None]:
+    """Vrai si l'appel peut partir, pour l'organisation **et** la personne.
+
+    Les deux plafonds s'appliquent : celui de l'organisation protège le
+    compte du fournisseur, celui du collaborateur protège l'entreprise d'un
+    seul usage intensif. Un travail qui ne vise aucun collaborateur
+    n'est soumis qu'au premier.
+    """
+    autorise, raison = peut_appeler(session, tokens_estimes=tokens_estimes, instant=instant)
+    if not autorise:
+        return False, raison
+    if not employee_id:
+        return True, None
+    consommation = consommation_collaborateur_du_jour(session, employee_id, instant=instant)
+    if consommation.requetes >= consommation.plafond_requetes:
+        return False, "QUOTA_COLLABORATEUR_REQUETES"
+    if consommation.tokens + max(0, tokens_estimes) > consommation.plafond_tokens:
+        return False, "QUOTA_COLLABORATEUR_TOKENS"
+    return True, None
 
 
 def prochaine_reprise(instant: datetime | None = None) -> datetime:

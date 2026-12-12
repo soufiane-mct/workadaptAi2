@@ -3,7 +3,16 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, Float, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import (
@@ -77,4 +86,63 @@ class TechSignal(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     relevance: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
     detected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class RateLimitCounter(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Compteur de limitation de débit, durable et partagé par le service.
+
+    La table est **globale**, et c'est délibéré : une limitation par
+    adresse IP doit s'appliquer **avant** toute session — c'est-à-dire aux
+    tentatives de connexion, quand aucune organisation n'est encore connue.
+    Un compteur rattaché à une entreprise ne pourrait pas faire son travail.
+
+    Elle ne porte **aucune donnée métier** : une empreinte de l'adresse IP
+    (calculée avec une clé secrète du serveur, donc non réversible), le
+    nom du périmètre, l'ouverture de la fenêtre et un compteur. Ni nom, ni
+    matricule, ni contenu.
+
+    L'incrément est fait en base, en une seule instruction : deux requêtes
+    simultanées ne peuvent pas franchir le plafond en se croyant chacune
+    sous la limite.
+    """
+
+    __tablename__ = "rate_limit_counters"
+    __table_args__ = (
+        UniqueConstraint(
+            "scope",
+            "key_hash",
+            "window_started_at",
+            name="uq_rate_limit_counters_scope_key_window",
+        ),
+    )
+
+    #: Périmètre compté : `ip`, `ip_auth`, `user` ou `user_day`.
+    scope: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        index=True,
+        comment="Perimetre compte : ip, ip_auth, user ou user_day",
+    )
+    #: Empreinte de la clé comptée (adresse IP ou compte).
+    key_hash: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        index=True,
+        comment="Empreinte de la cle comptee (adresse IP ou compte)",
+    )
+    #: Ouverture de la fenêtre de comptage.
+    window_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+        comment="Ouverture de la fenetre de comptage",
+    )
+    #: Nombre d'appels observés dans la fenêtre.
+    count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+        comment="Nombre d'appels observes dans la fenetre",
     )

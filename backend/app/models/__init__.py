@@ -42,7 +42,13 @@ from app.models.evaluation import (
     Remediation,
 )
 from app.models.identity import Device, RefreshToken, User
-from app.models.operations import AuditEntry, KpiSnapshot, Notification, TechSignal
+from app.models.operations import (
+    AuditEntry,
+    KpiSnapshot,
+    Notification,
+    RateLimitCounter,
+    TechSignal,
+)
 from app.models.organization import Organization
 from app.models.profile import Consent, ConsentEvent, EmployeeProfile
 from app.models.skills import (
@@ -99,6 +105,7 @@ __all__ = [
     "Program",
     "ProposalOrigin",
     "ProposalStatus",
+    "RateLimitCounter",
     "RefreshToken",
     "Remediation",
     "RemediationStatus",

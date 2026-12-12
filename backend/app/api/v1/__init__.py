@@ -1,7 +1,19 @@
-"""Router v1 : les routers métier s'ajoutent ici au fil des incréments B1 à B7."""
+"""Router v1 : les routers métier s'ajoutent ici au fil des incréments B1 à B7.
 
-from fastapi import APIRouter
+Le router v1 porte la **limitation de débit générale** : par adresse IP
+pour toutes les routes, et par utilisateur pour les routes authentifiées.
+Les routes d'authentification portent en plus une limite **plus stricte**,
+déclenchée dans leur propre router.
 
+La route `/ping` est elle aussi limitée : c'est une route publique, et
+une sonde de disponibilité ne doit pas pouvoir être utilisée pour épuiser
+le service. La route `/health`, elle, est hors du préfixe `/api/v1` : une
+supervision doit toujours pouvoir joindre le service.
+"""
+
+from fastapi import APIRouter, Depends
+
+from app.api.deps import limitation_debit
 from app.api.v1 import (
     admin,
     auth,
@@ -14,7 +26,11 @@ from app.api.v1 import (
     training,
 )
 
-router = APIRouter(prefix="/api/v1", tags=["v1"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["v1"],
+    dependencies=[Depends(limitation_debit)],
+)
 
 
 @router.get("/ping")

@@ -91,6 +91,21 @@ class Settings(BaseSettings):
     llm_minute_token_budget: int = 8_000
     llm_daily_cost_budget_usd: float = 1.0
 
+    #: Quota quotidien **par collaborateur**.
+    #:
+    #: Le quota de l'organisation protège le compte Groq. Celui-ci protège
+    #: l'entreprise d'un seul collaborateur : sans plafond individuel, une
+    #: analyse quotidienne répétée sur un effectif important consommerait
+    #: pour elle seule tout le budget de l'organisation, et les autres
+    #: collaborateurs n'auraient plus rien.
+    #:
+    #: Un travail qui ne vise aucun collaborateur en particulier — une
+    #: passe de veille, par exemple — n'est **pas** soumis à ce plafond :
+    #: il ne porte pas la donnée d'une personne. Le quota de l'organisation
+    #: s'applique seul.
+    llm_daily_request_budget_per_employee: int = 40
+    llm_daily_token_budget_per_employee: int = 40_000
+
     #: Le worker **sérialise** ses appels : un seul appel LLM à la fois,
     #: pour ne jamais dépasser le plafond de tokens par minute.
     llm_max_concurrency: int = 1
@@ -180,6 +195,38 @@ class Settings(BaseSettings):
 
     #: Longueur minimale du secret de signature des jetons, en production.
     jwt_secret_min_length: int = 32
+
+    # ------------------------------------------------------------------ *
+    # Limitation de débit de l'API
+    # ------------------------------------------------------------------ *
+    #
+    # Les plafonds sont **durels** et comptés en base : un redémarrage du
+    # service ne les remet pas à zéro, et un attaquant ne peut pas les
+    # contourner en changeant d'instance.
+    #
+    # Deux périmètres coexistent :
+    #
+    # - par **adresse IP** — elle s'applique avant toute session, donc aux
+    #   tentatives de connexion, quand aucun compte n'est encore connu ;
+    # - par **utilisateur** — elle s'applique à la session établie, et
+    #   borne la part de service qu'une personne peut consommer.
+
+    #: Nombre de requêtes autorisées par minute et par adresse IP.
+    rate_limit_ip_per_minute: int = 60
+
+    #: Nombre de tentatives de connexion autorisées par minute et par
+    #: adresse IP. Plus strict : une connexion est un essai de mot de passe.
+    rate_limit_ip_auth_per_minute: int = 10
+
+    #: Nombre de requêtes autorisées par minute et par utilisateur.
+    rate_limit_user_per_minute: int = 240
+
+    #: Nombre de requêtes autorisées par jour et par utilisateur.
+    rate_limit_user_per_day: int = 5_000
+
+    #: Durée de conservation des compteurs de débit, en jours. Au-delà, la
+    #: ligne ne sert plus à rien : elle est purgée.
+    rate_limit_counter_retention_days: int = 7
 
     @property
     def cors_origin_list(self) -> list[str]:

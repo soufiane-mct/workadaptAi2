@@ -634,8 +634,11 @@ def traiter_job(
         return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
 
     # 3. Le quota du jour est vérifié **avant** l'appel : un quota atteint
-    #    ne doit pas coûter une requête au fournisseur.
-    autorise, raison = quota.peut_appeler(session)
+    #    ne doit pas coûter une requête au fournisseur. Deux plafonds
+    #    s'appliquent : celui de l'organisation, qui protège le compte du
+    #    fournisseur, et celui du collaborateur, qui empêche qu'une seule
+    #    personne consomme tout le budget de l'entreprise.
+    autorise, raison = quota.peut_appeler_collaborateur(session, job.employee_id)
     if not autorise:
         job.status = AgentJobStatus.PENDING
         job.available_at = quota.prochaine_reprise()
@@ -907,6 +910,12 @@ DERNIER_ANALYSE: datetime | None = None
 #: Intervalle minimal entre deux déclenchements de l'analyse quotidienne.
 INTERVALLE_ANALYSE_S = 3_600
 
+#: Horodatage de la **dernière purge** des compteurs de limitation de débit.
+#:
+#: Elle est faite une fois par jour : au-delà, les compteurs ne servent plus
+#: à rien, et les garder ne ferait que grossir la table.
+DERNIERE_PURGE_COMPTEURS: datetime | None = None
+
 
 def declencher_analyse_quotidienne(session: Session, *, jour: date | None = None) -> int:
     """Dépose l'analyse quotidienne, pour chaque organisation de la plateforme.
@@ -962,6 +971,38 @@ def _rafraichir_catalogue(session: Session) -> None:
         journal.exception("catalogue illisible")
 
 
+def _purger_compteurs_de_debit(session: Session) -> None:
+    """Retire les compteurs de débit hors de leur durée de conservation.
+
+    Un compteur de plus de sept jours ne peut plus bloquer qui que ce soit :
+    sa fenêtre est depuis longtemps refermée. Le garder ne servirait qu'à
+    gonfler la table.
+
+    La purge est faite **une fois par jour**, au premier tour de boucle :
+    la limiter évite d'écrire en base à chaque tour.
+    """
+    global DERNIERE_PURGE_COMPTEURS
+
+    maintenant = datetime.now(UTC)
+    if (
+        DERNIERE_PURGE_COMPTEURS is not None
+        and (maintenant - DERNIERE_PURGE_COMPTEURS).total_seconds() < 86_400
+    ):
+        return
+    DERNIERE_PURGE_COMPTEURS = maintenant
+
+    from app.services import rate_limit
+
+    try:
+        supprimes = rate_limit.purger(session)
+        session.commit()
+        if supprimes:
+            journal.info("%d compteur(s) de debit purge(s)", supprimes)
+    except Exception:  # pragma: no cover - jamais une boucle cassée
+        journal.exception("purge des compteurs de debit impossible")
+        session.rollback()
+
+
 def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) -> None:
     """Boucle continue du worker.
 
@@ -982,6 +1023,7 @@ def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) 
             if reprise:
                 journal.info("%d job(s) repris", reprise)
             _rafraichir_catalogue(session)
+            _purger_compteurs_de_debit(session)
             declencher_analyse_quotidienne(session)
             resultats = executer(session, max_jobs=max_jobs)
             if not resultats:

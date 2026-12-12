@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, limitation_debit_authentification
 from app.core.db import get_db
 from app.core.session_cookies import (
     cookies_actifs,
@@ -90,13 +90,23 @@ def register(
     return paire
 
 
-@router.post("/login", response_model=TokenPair)
+@router.post(
+    "/login",
+    response_model=TokenPair,
+    dependencies=[Depends(limitation_debit_authentification)],
+)
 def login(
     data: LoginInput,
     response: Response,
     session: Session = Depends(get_db),
 ) -> TokenPair:
-    """Ouvre une session à partir d'une adresse e-mail et d'un mot de passe."""
+    """Ouvre une session à partir d'une adresse e-mail et d'un mot de passe.
+
+    La connexion est le seul moment où le serveur vérifie un **secret** :
+    c'est donc le seul moment où le plafond strict s'applique. Le reste de
+    la route (inscription, renouvellement, déconnexion) reste borné par le
+    plafond général.
+    """
     try:
         user = authenticate_user(session, data.email, data.password)
     except AccountRejected as error:

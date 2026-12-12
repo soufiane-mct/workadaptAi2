@@ -8,6 +8,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.db import get_db
 from app.core.security import TokenError, decode_access_token, hash_token, organization_from_token
 from app.core.session_cookies import lire_cookie_acces
@@ -17,6 +18,7 @@ from app.core.tenant import (
 )
 from app.models import Device, User
 from app.models.enums import Role
+from app.services import rate_limit
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -40,6 +42,143 @@ def _jeton_present(
     if credentials is not None and credentials.credentials:
         return credentials.credentials.strip()
     return lire_cookie_acces(request)
+
+
+def _adresse_client(request: Request) -> str:
+    """Adresse réseau de l'appelant.
+
+    C'est l'adresse vue par le serveur. Derrière un reverse proxy, elle
+    n'est l'adresse réelle du client que si le proxy est **déclaré
+    fiable** : Uvicorn ne prend alors en compte les en-têtes
+    `X-Forwarded-For` que pour les proxies listés dans
+    `FORWARDED_ALLOW_IPS`. C'est le réglage documenté dans le guide
+    d'exploitation.
+    """
+    client = request.client
+    if client is not None and client.host:
+        return client.host
+    return "adresse-inconnue"
+
+
+def _identifiant_du_jeton(request: Request) -> str | None:
+    """Identifiant du compte porté par le jeton présenté, s'il y en a un.
+
+    Le jeton est décodé, pas vérifié ici : un jeton falsifié donne un
+    identifiant qui ne correspond à aucun compte, et le contrôle d'accès
+    de la route le refusera de toute façon. Le but est seulement de
+    compter les requêtes par personne, même sur une requête refusée.
+    """
+    jeton = lire_cookie_acces(request)
+    if not jeton:
+        entete = request.headers.get("authorization")
+        if not entete:
+            return None
+        morceaux = entete.split(None, 1)
+        if len(morceaux) != 2 or morceaux[0].lower() != "bearer":
+            return None
+        jeton = morceaux[1].strip()
+    if not jeton:
+        return None
+    try:
+        payload = decode_access_token(jeton)
+    except TokenError:
+        return None
+    sujet = payload.get("sub")
+    return str(sujet) if sujet else None
+
+
+def _refus_debit(decision: rate_limit.Decision) -> HTTPException:
+    """Réponse 429, avec le délai avant réouverture de la fenêtre."""
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=(f"Trop de requêtes. Réessayez dans {decision.retry_after_s} seconde(s)."),
+        headers={
+            "Retry-After": str(decision.retry_after_s),
+            "X-RateLimit-Scope": decision.scope,
+        },
+    )
+
+
+def limitation_debit(
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    """Plafonne le débit de l'API, par adresse IP et par utilisateur.
+
+    Le plafond **par adresse IP** s'applique à toutes les requêtes, et
+    donc aussi aux tentatives de connexion : c'est le seul moyen de
+    borner une attaque par essai de mot de passe, puisqu'aucun compte
+    n'existe encore à ce moment-là.
+
+    Les plafonds **par utilisateur** ne s'appliquent qu'à une session
+    établie : ils borment la part de service qu'une personne peut
+    consommer, sans punir une entreprise dont plusieurs personnes
+    travaillent en même temps depuis la même adresse.
+    """
+    adresse = rate_limit.pseudonyme_adresse(_adresse_client(request))
+    decision = rate_limit.autorise(
+        session,
+        scope="ip",
+        cle=adresse,
+        plafond=settings.rate_limit_ip_per_minute,
+        fenetre_s=rate_limit.FENETRE_MINUTE,
+    )
+    if not decision.autorise:
+        session.commit()
+        raise _refus_debit(decision)
+
+    identifiant = _identifiant_du_jeton(request)
+    if identifiant:
+        decision = rate_limit.autorise(
+            session,
+            scope="user",
+            cle=identifiant,
+            plafond=settings.rate_limit_user_per_minute,
+            fenetre_s=rate_limit.FENETRE_MINUTE,
+        )
+        if not decision.autorise:
+            session.commit()
+            raise _refus_debit(decision)
+
+        decision = rate_limit.autorise(
+            session,
+            scope="user_day",
+            cle=identifiant,
+            plafond=settings.rate_limit_user_per_day,
+            fenetre_s=rate_limit.FENETRE_JOUR,
+        )
+        if not decision.autorise:
+            session.commit()
+            raise _refus_debit(decision)
+
+    # Le compteur est validé **immédiatement** : il doit compter la
+    # requête même si la route échoue ensuite, et si le client abandonne.
+    session.commit()
+
+
+def limitation_debit_authentification(
+    request: Request,
+    session: Session = Depends(get_db),
+) -> None:
+    """Plafonne les tentatives de connexion, plus strictement.
+
+    Une connexion est un essai de mot de passe : la limite générale par
+    adresse IP laisse passer trop de tentatives pour être une protection.
+    Celle-ci est **dix fois** plus basse, et s'applique en plus de la
+    limite générale.
+    """
+    adresse = rate_limit.pseudonyme_adresse(_adresse_client(request))
+    decision = rate_limit.autorise(
+        session,
+        scope="ip_auth",
+        cle=adresse,
+        plafond=settings.rate_limit_ip_auth_per_minute,
+        fenetre_s=rate_limit.FENETRE_MINUTE,
+    )
+    if not decision.autorise:
+        session.commit()
+        raise _refus_debit(decision)
+    session.commit()
 
 
 def get_current_user(
