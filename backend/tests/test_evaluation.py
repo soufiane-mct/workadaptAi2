@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from app.db.seed import EMPLOYEE_ID, seed
 from app.main import app
 from app.models import (
+    AgentJob,
     Certificate,
     CollectionEvent,
     Evaluation,
@@ -395,6 +396,240 @@ def test_le_niveau_de_reussite_vient_du_programme(session) -> None:
 
     assert rapport["pass_score"] == 75
     assert rapport["report"]["passScore"] == 75
+
+
+# --- Composition par un agent -----------------------------------------------
+
+
+def _accorder_transfert_ia(entetes: dict[str, str]) -> None:
+    """Accorde l'accord distinct de transfert vers le fournisseur IA."""
+    reponse = client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True},
+        headers=entetes,
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.json()["ai_transfer"] is True
+
+
+def test_sans_accord_ia_l_epreuve_est_prete_immediatement(session) -> None:
+    """Pas d'accord de transfert : l'épreuve est celle des règles du serveur.
+
+    C'est une évaluation **valide**, pas une dégradation : le collaborateur
+    peut passer son épreuve normalement.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    assert epreuve["status"] == "PRETE"
+    assert epreuve["origin"] == "DETERMINISTE"
+
+    travaux = session.scalars(
+        select(AgentJob).where(AgentJob.agent_name == "examiner")
+    ).all()
+    assert travaux == []
+
+
+def test_avec_accord_ia_l_ouverture_depose_un_travail(session, monkeypatch) -> None:
+    """Avec l'accord, le travail de composition part dans la file.
+
+    Le service HTTP ne fait **jamais** d'appel au fournisseur : il dépose
+    un travail, et c'est le worker qui le traitera.
+
+    Le transfert de données réelles est autorisé pour ce test : la preuve
+    que la rétention zéro est acquise est faite **ailleurs** (console
+    Groq), et l'absence de cette preuve bloque le flux réel — c'est
+    vérifié par le test suivant.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    _accorder_transfert_ia(entetes)
+    request = parcours_termine(entetes)
+
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    assert epreuve["status"] == "GENERATION"
+    assert epreuve["origin"] == "DETERMINISTE"
+
+    session.expire_all()
+    travaux = session.scalars(
+        select(AgentJob).where(AgentJob.agent_name == "examiner")
+    ).all()
+    assert len(travaux) == 1
+    assert travaux[0].status == "PENDING"
+    assert travaux[0].payload["_evaluation"] == epreuve["id"]
+
+
+def test_le_transfert_bloque_sert_l_epreuve_des_regles_du_serveur(session) -> None:
+    """Sans rétention zéro prouvée, l'épreuve est servie quand même.
+
+    On ne dépose pas un travail qui ne peut pas aboutir : le collaborateur
+    obtient une épreuve valide, et il est **dit** que la composition par
+    l'agent n'a pas été engagée.
+    """
+    from app.core.config import settings
+
+    assert settings.llm_allow_real_data is False, "le garde-fou doit rester actif"
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    _accorder_transfert_ia(entetes)
+    request = parcours_termine(entetes)
+
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    assert epreuve["status"] == "PRETE"
+    assert epreuve["origin"] == "DETERMINISTE"
+
+    session.expire_all()
+    travaux = session.scalars(
+        select(AgentJob).where(AgentJob.agent_name == "examiner")
+    ).all()
+    assert travaux == []
+
+    notifications = session.scalars(
+        select(Notification).where(Notification.employee_id == EMPLOYEE_ID)
+    ).all()
+    messages = " ".join(str(notification.message) for notification in notifications)
+    assert "transfert de données vers le fournisseur IA" in messages
+    assert "barème et correction inchangés" in messages
+
+
+def test_l_origine_de_l_epreuve_vient_du_serveur(session) -> None:
+    """L'endpoint d'origine renvoie le libellé et le modèle du serveur.
+
+    L'interface ne recompose jamais un nom de modèle : elle ne peut pas
+    annoncer un modèle que la base n'a pas enregistré.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    reponse = client.get(
+        f"/api/v1/evaluations/epreuves/{epreuve['id']}/origine", headers=entetes
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    origine = reponse.json()
+    assert origine["origin"] == "DETERMINISTE"
+    assert origine["model"] is None
+    assert "règles du serveur" in origine["label"]
+
+
+def test_le_corrige_ne_quitte_le_serveur_qu_apres_la_correction(session) -> None:
+    """Le corrigé n'est pas dans l'épreuve, mais il est dans le rapport.
+
+    Le corrigé est un retour pédagogique : il se lit une fois l'épreuve
+    corrigée. Avant cela, il ne quitterait pas le serveur — il rendrait
+    l'épreuve sans valeur.
+    """
+    from app.services import examination
+
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    # Sans composition d'agent, il n'y a pas de corrigé : rien à divulguer.
+    assert examination.corriges_du_document(bareme(session, epreuve)) == []
+
+    # L'agent compose : l'épreuve conserve désormais un corrigé par item
+    # ouvert, **conservé en base**.
+    _composer(session, epreuve)
+
+    # La copie publique ne le porte pas.
+    public = client.get(f"/api/v1/evaluations/epreuves/{epreuve['id']}", headers=entetes).json()
+    for section in public["document"].get("sections", []):
+        for question in section.get("questions", []):
+            assert "corrige" not in question
+
+    # Le rapport, lui, le publie : c'est le moment où il a du sens.
+    rapport = remettre(
+        entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST")
+    )
+
+    corriges = rapport["report"]["corriges"]
+    assert corriges
+    for corrige in corriges:
+        assert corrige["reponseAttendue"]
+        assert corrige["justification"]
+        # Aucun élément de barème ne se glisse dans le corrigé.
+        assert "correctIndexes" not in corrige
+        assert "points" not in corrige
+
+
+def _composer(session, epreuve: dict) -> None:
+    """Applique une composition d'agent valide, comme le ferait le worker.
+
+    Le worker n'est pas démarré dans les tests : c'est le **domaine** qui
+    décide, et c'est donc lui qu'on met en œuvre ici.
+    """
+    from app.models import AgentJob, AgentRun
+    from app.models.enums import AgentJobStatus, AgentRunStatus
+    from app.services import evaluation, examination
+
+    item = session.get(Evaluation, UUID(epreuve["id"]))
+    assert item is not None
+    catalogue = examination.catalogue_composable(dict(item.document or {}))
+    composition = {
+        "items": [
+            {
+                "element": item_examen.id,
+                "situation": (
+                    "Vous reprenez un service en production après une mise en "
+                    "production ratée, et l'équipe attend un diagnostic."
+                ),
+                "reponse_attendue": (
+                    "La réponse distingue les faits observés, le mécanisme en "
+                    "jeu et la décision prise, avec les commandes exécutées."
+                ),
+                "justification": (
+                    "Une réponse maîtrisée s'appuie sur des faits vérifiables et "
+                    "explicite le mécanisme avant de conclure."
+                ),
+            }
+            for item_examen in catalogue
+        ]
+    }
+    job = AgentJob(
+        agent_name="examiner",
+        employee_id=item.employee_id,
+        dedup_key=str(item.id),
+        payload={"kind": "epreuve"},
+        status=AgentJobStatus.SUCCEEDED,
+    )
+    session.add(job)
+    session.flush()
+    run = AgentRun(
+        job_id=job.id,
+        agent_name="examiner",
+        model="openai/gpt-oss-20b",
+        prompt_version=1,
+        prompt_sha256="0" * 64,
+        input_sha256="1" * 64,
+        tokens_in=900,
+        tokens_out=520,
+        cost_usd=0.0009,
+        latency_ms=1600,
+        status=AgentRunStatus.SUCCEEDED,
+    )
+    session.add(run)
+    session.flush()
+    evaluation.appliquer_composition(
+        session,
+        evaluation_id=item.id,
+        composition=composition,
+        run_id=run.id,
+    )
+    # La transaction est **close** : les appels API qui suivent ouvrent leur
+    # propre session, et verrouilleraient la ligne si elle restait ouverte.
+    session.commit()
 
 
 # --- Correction ------------------------------------------------------------

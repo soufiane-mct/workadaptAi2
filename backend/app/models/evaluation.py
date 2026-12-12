@@ -27,6 +27,7 @@ from app.db.base import (
 )
 from app.models.enums import (
     EvaluationMethod,
+    EvaluationOrigin,
     EvaluationStatus,
     RemediationStatus,
     TrainingFormat,
@@ -58,6 +59,22 @@ class Evaluation(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     draft_saved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Origine de l'épreuve : règles du serveur, ou composition par un agent.
+    #: Décidée par le serveur, jamais recopiée depuis la sortie du modèle.
+    origin: Mapped[EvaluationOrigin] = mapped_column(
+        enum_type(EvaluationOrigin, "evaluation_origin"),
+        nullable=False,
+        default=EvaluationOrigin.DETERMINISTE,
+        comment="Origine de l'épreuve : règles du serveur ou composition par un agent",
+    )
+    #: Exécution d'agent ayant composé l'épreuve. Elle est **effacée** si la
+    #: trace d'exécution disparaît : l'épreuve, elle, reste valable.
+    generator_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Exécution d'agent ayant composé l'épreuve",
+    )
 
 
 class EvaluationRecord(Base, UUIDPrimaryKeyMixin, TenantMixin):
@@ -115,6 +132,18 @@ class Certificate(Base, UUIDPrimaryKeyMixin, TenantMixin):
     level_before: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     level_after: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     criteria: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
+    #: Dossier de certification rédigé par l'agent, **après** délivrance.
+    #:
+    #: Vide tant que le dossier n'a pas été rédigé : le certificat est
+    #: alors valable sans dossier, et l'interface le dit. Le dossier ne
+    #: contient aucune donnée de délivrance : le numéro de série et
+    #: l'horodatage restent des colonnes.
+    dossier: Mapped[dict[str, Any]] = mapped_column(
+        JSONType,
+        nullable=False,
+        default=dict,
+        comment="Dossier de certification rédigé après la délivrance",
+    )
     serial: Mapped[str] = mapped_column(String(64), nullable=False)
     issued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

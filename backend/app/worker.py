@@ -269,7 +269,25 @@ def _controler_citations(charge: dict[str, Any]) -> None:
                 )
 
 
-def _controler_ancrages(charge: dict[str, Any], payload: dict[str, Any]) -> None:
+#: Ancrage exigé de la sortie, par politique : (clé du catalogue dans la
+#: charge utile, clé de l'élément dans la sortie).
+#:
+#: Un agent qui compose un contenu doit **désigner** ce sur quoi il
+#: compose : une ancre du catalogue d'unités, un item du catalogue d'épreuve,
+#: une preuve du dossier. Le serveur refuse toute désignation qu'il n'a
+#: pas proposée lui-même.
+POLITIQUES_ANCRAGE: dict[str, tuple[str, str]] = {
+    "ANCRE": ("ancres", "ancre"),
+    "ELEMENT": ("items", "element"),
+    "PREUVE": ("preuves", "preuve"),
+}
+
+
+def _controler_ancrages(
+    charge: dict[str, Any],
+    payload: dict[str, Any],
+    politique: str = "ANCRE",
+) -> None:
     """Refuse une sortie dont un élément n'est pas ancré sur le catalogue.
 
     Un curriculum n'est pas extrait d'un document : il est **composé** à
@@ -278,18 +296,22 @@ def _controler_ancrages(charge: dict[str, Any], payload: dict[str, Any]) -> None
 
     Le catalogue est celui de la charge utile déposée : il est donc
     impossible à l'agent de s'ancrer sur une unité qui n'a pas été
-    proposée.
+    proposée. La même règle vaut pour les items d'épreuve (agent
+    « évaluateur ») et pour les preuves de certification (agent
+    « certificateur ») : chacun cite ce que le serveur lui a proposé, et
+    rien d'autre.
     """
-    ancres = payload.get("ancres")
+    cle_catalogue, cle_element = POLITIQUES_ANCRAGE.get(politique, POLITIQUES_ANCRAGE["ANCRE"])
+    catalogue = payload.get(cle_catalogue)
     connus = {
-        str(ancre.get("id"))
-        for ancre in (ancres if isinstance(ancres, list) else [])
-        if isinstance(ancre, dict) and ancre.get("id")
+        str(element.get("id"))
+        for element in (catalogue if isinstance(catalogue, list) else [])
+        if isinstance(element, dict) and element.get("id")
     }
     if not connus:
         raise SortieInvalide(
-            "Le travail ne porte aucun catalogue d'ancres : impossible de "
-            "vérifier l'ancrage de la sortie."
+            f"Le travail ne porte aucun catalogue « {cle_catalogue} » : impossible de "
+            "vérifier l’ancrage de la sortie."
         )
     for nom, elements in charge.items():
         if not isinstance(elements, list):
@@ -297,11 +319,11 @@ def _controler_ancrages(charge: dict[str, Any], payload: dict[str, Any]) -> None
         for element in elements:
             if not isinstance(element, dict):
                 continue
-            ancre = str(element.get("ancre") or "").strip()
+            ancre = str(element.get(cle_element) or "").strip()
             if ancre not in connus:
                 raise SortieInvalide(
-                    f"Un élément de « {nom} » ne s'ancre sur aucune unité "
-                    "proposée par le serveur."
+                    f"Un élément de « {nom} » ne désigne rien de ce que le serveur "
+                    "a proposé."
                 )
 
 
@@ -324,6 +346,28 @@ def _applicateur_de(nom_agent: str) -> applicateurs.Applicateur | None:
     """
     applicateurs.charger()
     return applicateurs.obtenir(nom_agent)
+
+
+def _signaler_incident(session: Session, job: AgentJob, code: str) -> None:
+    """Prévient le domaine que l'agent n'a rien produit.
+
+    Un agent sans production laisse le domaine dans le vide : une épreuve
+    resterait « en préparation » sans fin. Le gestionnaire d'incident du
+    domaine répond donc, **explicitement** : l'épreuve est servie selon les
+    règles du serveur, et le collaborateur en est informé.
+
+    L'incident ne fait jamais échouer le worker : c'est un **avis**, pas une
+    erreur de traitement.
+    """
+    incident = applicateurs.obtenir_incident(job.agent_name)
+    if incident is None:
+        return
+    try:
+        incident(session, job, code)
+        session.flush()
+    except Exception:  # pragma: no cover - l'avis ne doit jamais casser le job
+        journal.exception("incident non signalé pour le job %s", job.id)
+        session.rollback()
 
 
 def _construire_requete(
@@ -406,6 +450,7 @@ def traiter_job(
         job.status = AgentJobStatus.CANCELLED
         job.error_code = "CONSENTEMENT_RETIRE"
         session.flush()
+        _signaler_incident(session, job, job.error_code)
         journal.info(
             "job %s annule : consentement de collecte retire", job.id
         )
@@ -419,6 +464,7 @@ def traiter_job(
         job.status = AgentJobStatus.CANCELLED
         job.error_code = "CONSENTEMENT_IA_RETIRE"
         session.flush()
+        _signaler_incident(session, job, job.error_code)
         journal.info(
             "job %s annule : consentement de transfert IA retire", job.id
         )
@@ -432,6 +478,7 @@ def traiter_job(
         job.available_at = quota.prochaine_reprise()
         job.error_code = raison
         session.flush()
+        _signaler_incident(session, job, raison)
         journal.info("job %s mis en attente : %s", job.id, raison)
         return ResultatJob(job_id=job.id, status=job.status, error_code=raison)
 
@@ -475,6 +522,7 @@ def traiter_job(
         job.locked_by = None
         job.locked_at = None
         session.flush()
+        _signaler_incident(session, job, erreur.code)
         journal.warning("job %s mis en attente : quota atteint", job.id)
         return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
     except CircuitOuvert as erreur:
@@ -487,6 +535,7 @@ def traiter_job(
         job.locked_by = None
         job.locked_at = None
         session.flush()
+        _signaler_incident(session, job, erreur.code)
         return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
     except ErreurLLM as erreur:
         run.status = AgentRunStatus.FAILED
@@ -497,6 +546,7 @@ def traiter_job(
         job.locked_by = None
         job.locked_at = None
         session.flush()
+        _signaler_incident(session, job, erreur.code)
         journal.warning("job %s en echec : %s", job.id, erreur.code)
         return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
 
@@ -510,17 +560,18 @@ def traiter_job(
         charge = _valider(reponse.contenu, agent)
         # Le contrôle de sourcing dépend de la **nature** de la production :
         # un agent de lecture cite des **lignes de document**, un agent de
-        # composition cite des **ancres du catalogue** que le serveur lui a
-        # proposé. Dans les deux cas, le serveur est l'autorité.
-        if agent.politique_citations == "ANCRE":
-            _controler_ancrages(charge, job.payload)
-        else:
+        # composition cite les **ancres**, les **items** ou les **preuves**
+        # que le serveur lui a proposés. Dans les deux cas, le serveur est
+        # l'autorité.
+        if agent.politique_citations == "DOCUMENT":
             # Les citations sont **retrouvées dans le document source**, et le
             # numéro de ligne est **recalculé par le serveur**. Le numéro
             # annoncé par le modèle n'est jamais recopié : un agent qui cite
             # une source absente voit sa sortie entière rejetée.
             charge = verifier_et_corriger(charge, job.payload)
             _controler_citations(charge)
+        else:
+            _controler_ancrages(charge, job.payload, agent.politique_citations)
     except SortieInvalide as erreur:
         run.status = AgentRunStatus.REJECTED
         run.error_code = erreur.code
@@ -531,6 +582,7 @@ def traiter_job(
         job.locked_by = None
         job.locked_at = None
         session.flush()
+        _signaler_incident(session, job, erreur.code)
         journal.warning("job %s rejete : sortie non conforme", job.id)
         return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
 
@@ -566,6 +618,7 @@ def traiter_job(
             job.locked_by = None
             job.locked_at = None
             session.flush()
+            _signaler_incident(session, job, erreur.code)
             journal.warning("job %s refuse par le domaine : %s", job.id, erreur.code)
             return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
 

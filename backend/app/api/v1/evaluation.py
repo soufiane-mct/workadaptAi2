@@ -14,17 +14,19 @@ from sqlalchemy.orm import Session
 from app.api.deps import employee_id_de, require_validated_account
 from app.core.db import get_db
 from app.models import (
+    AgentRun,
     Certificate,
     Evaluation,
     EvaluationRecord,
     Remediation,
     User,
 )
-from app.models.enums import EvaluationMethod, Role
+from app.models.enums import EvaluationMethod, EvaluationOrigin, Role
 from app.schemas.evaluation import (
     CertificateOut,
     EvaluationAnswersIn,
     EvaluationOpenIn,
+    EvaluationOriginOut,
     EvaluationOut,
     EvaluationRecordOut,
     FinalizationOut,
@@ -41,6 +43,16 @@ router = APIRouter(prefix="/evaluations", tags=["evaluation"])
 #: outils de développement et rendent l'épreuve sans valeur.
 CHAMPS_BAREME = ("correctIndexes", "explanation")
 
+#: Champs du document d'épreuve qui ne sortent qu'**après** la correction.
+#:
+#: Le corrigé rédigé par l'agent est un retour pédagogique : il est lu une
+#: fois l'épreuve corrigée, dans le rapport. Avant cela, il ne quitterait
+#: pas le serveur.
+CHAMPS_CORRIGE = ("corrige",)
+
+#: Collections d'items du document d'épreuve, par méthode.
+COLLECTIONS_ITEMS = ("sections", "questions", "tasks", "requirements", "defenseQuestions")
+
 
 def _sans_bareme(document: dict[str, Any]) -> dict[str, Any]:
     """Copie publique du document d'épreuve, dépourvue du barème.
@@ -56,19 +68,28 @@ def _sans_bareme(document: dict[str, Any]) -> dict[str, Any]:
             {
                 **section,
                 "questions": [
-                    {key: value for key, value in question.items() if key not in CHAMPS_BAREME}
+                    {
+                        key: value
+                        for key, value in question.items()
+                        if key not in CHAMPS_BAREME and key not in CHAMPS_CORRIGE
+                    }
                     for question in section.get("questions", [])
                 ],
             }
             for section in sections
         ]
 
-    questions = public.get("questions")
-    if isinstance(questions, list):
-        public["questions"] = [
-            {key: value for key, value in question.items() if key not in CHAMPS_BAREME}
-            for question in questions
-        ]
+    for collection in ("questions", "tasks", "requirements", "defenseQuestions"):
+        questions = public.get(collection)
+        if isinstance(questions, list):
+            public[collection] = [
+                {
+                    key: value
+                    for key, value in question.items()
+                    if key not in CHAMPS_BAREME and key not in CHAMPS_CORRIGE
+                }
+                for question in questions
+            ]
 
     return public
 
@@ -88,6 +109,7 @@ def _vers_schema(item: Evaluation, attempt: int = 1) -> EvaluationOut:
         draft_saved_at=item.draft_saved_at,
         opened_at=item.opened_at,
         submitted_at=item.submitted_at,
+        origin=item.origin,
     )
 
 
@@ -126,6 +148,7 @@ def _certificat(certificate: Certificate, employee_name: str = "") -> Certificat
         level_before=certificate.level_before,
         level_after=certificate.level_after,
         criteria=list(certificate.criteria or []),
+        dossier=dict(certificate.dossier or {}),
         issued_at=certificate.issued_at,
     )
 
@@ -228,6 +251,57 @@ def lire(
             detail="Cette épreuve ne vous appartient pas.",
         ) from error
     return _vers_schema(item, _tentatives(session, item.request_id))
+
+
+@router.get("/epreuves/{evaluation_id}/origine", response_model=EvaluationOriginOut)
+def origine(
+    evaluation_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> EvaluationOriginOut:
+    """Origine d'une épreuve : règles du serveur, ou composition par un agent.
+
+    Le libellé et le modèle viennent du **serveur** : l'interface ne
+    recompose jamais un nom de modèle, et ne peut pas annoncer un modèle
+    que la base n'a pas enregistré.
+    """
+    from app.agents import examiner
+
+    try:
+        item = evaluation.evaluation_du_collaborateur(session, evaluation_id, employee_id)
+    except evaluation.UnknownEvaluation as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Épreuve introuvable.",
+        ) from error
+    except evaluation.NotEvaluationOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette épreuve ne vous appartient pas.",
+        ) from error
+
+    etat = examiner.etat(session, item.id)
+    modele: str | None = None
+    if item.generator_run_id is not None:
+        run = session.get(AgentRun, item.generator_run_id)
+        modele = run.model if run is not None else None
+    if item.origin == EvaluationOrigin.AGENT:
+        libelle = (
+            f"Épreuve composée par le modèle {modele}"
+            if modele
+            else "Épreuve composée par un agent"
+        )
+    else:
+        libelle = "Épreuve construite par les règles du serveur"
+    return EvaluationOriginOut(
+        origin=item.origin,
+        version=1,
+        model=modele,
+        label=libelle,
+        generated_at=(item.document or {}).get("generatedAt"),
+        agent_status=str(etat.get("statut") or "NON_DEMANDE"),
+        agent_message=str(etat.get("message") or ""),
+    )
 
 
 @router.post("/epreuves/{evaluation_id}/demarrer", response_model=EvaluationOut)

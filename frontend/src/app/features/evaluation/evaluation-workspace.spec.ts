@@ -40,6 +40,7 @@ describe('Évaluation — messages de résultat', () => {
     decision: 'ECHOUE',
     attempt: 1,
     generatedAt: '2026-01-01T00:00:00.000Z',
+    origin: 'DETERMINISTE',
   };
 
   function report(overrides: Partial<EvaluationReport> = {}): EvaluationReport {
@@ -74,6 +75,14 @@ describe('Évaluation — messages de résultat', () => {
       myCertificateFor: vi.fn().mockReturnValue(undefined),
       evaluationAttempts: vi.fn().mockReturnValue(1),
       canEvaluate: vi.fn().mockReturnValue({ allowed: true, reason: '' }),
+      evaluationOrigin: vi.fn().mockResolvedValue({
+        origin: 'DETERMINISTE',
+        model: null,
+        label: 'Épreuve construite par les règles du serveur',
+        agentStatus: 'NON_DEMANDE',
+        agentMessage: 'Aucune composition n’a été demandée à l’agent.',
+      }),
+      refreshEvaluation: vi.fn().mockResolvedValue(undefined),
       loading: signal(false),
     };
 
@@ -115,6 +124,14 @@ describe('Évaluation — messages de résultat', () => {
         reason:
           'Un certificat a déjà été délivré pour cette formation : aucune nouvelle évaluation n’est nécessaire.',
       }),
+      evaluationOrigin: vi.fn().mockResolvedValue({
+        origin: 'DETERMINISTE',
+        model: null,
+        label: 'Épreuve construite par les règles du serveur',
+        agentStatus: 'NON_DEMANDE',
+        agentMessage: 'Aucune composition n’a été demandée à l’agent.',
+      }),
+      refreshEvaluation: vi.fn().mockResolvedValue(undefined),
       loading: signal(false),
     };
 

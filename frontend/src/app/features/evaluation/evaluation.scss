@@ -48,6 +48,24 @@
   font-weight: 600;
 }
 
+/**
+ * Badge d'origine.
+ *
+ * Il n'apparaît que si l'épreuve a été **composée par un agent** : une
+ * épreuve écrite par les règles du serveur ne porte aucun badge. Le
+ * libellé nomme le modèle réellement utilisé, et rappelle que le barème
+ * reste au serveur.
+ */
+.eval-badge--agent {
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--wa-primary-deep);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.eval-badge--agent .material-symbols-outlined {
+  font-size: 15px;
+}
+
 .eval-panel {
   background: var(--wa-surface);
   border: 1px solid var(--wa-border);

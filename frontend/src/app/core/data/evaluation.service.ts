@@ -210,6 +210,9 @@ export class EvaluationService {
       decision: 'REVUE_HUMAINE',
       attempt: this.attempts(requestId) + 1,
       generatedAt: new Date().toISOString(),
+      // En mode démonstration, aucune composition par un agent n'existe :
+      // l'épreuve est celle des règles du serveur, et l'interface le dit.
+      origin: 'DETERMINISTE',
     };
 
     this._records.update((records) => [record, ...records]);

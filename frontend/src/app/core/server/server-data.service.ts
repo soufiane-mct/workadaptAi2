@@ -760,6 +760,56 @@ export class ServerDataService {
     );
   }
 
+  /**
+   * Origine d'une épreuve, et modèle qui l'a composée.
+   *
+   * L'information vient du **serveur** : l'interface ne recompose jamais
+   * un nom de modèle. En mode démonstration, la route n'existe pas : le
+   * résultat est alors « non demandé », ce qui est exact.
+   */
+  async evaluationOrigin(
+    evaluationId: string,
+  ): Promise<{
+    origin: 'DETERMINISTE' | 'AGENT';
+    model: string | null;
+    label: string;
+    agentStatus: string;
+    agentMessage: string;
+  }> {
+    const origine = await this.api.evaluationOrigin(evaluationId);
+    return {
+      origin: origine.origin,
+      model: origine.model,
+      label: origine.label,
+      agentStatus: origine.agent_status,
+      agentMessage: origine.agent_message,
+    };
+  }
+
+  /**
+   * Relit l'épreuve dont la composition est en cours.
+   *
+   * Une épreuve confiée à un agent passe par le statut `GENERATION` : le
+   * worker la rend `PRETE` quand la composition est validée, ou quand
+   * l'agent n'a rien produit. L'interface **relit** l'épreuve et ne
+   * devine jamais l'issue.
+   */
+  async refreshEvaluation(evaluationId: string): Promise<void> {
+    const existante = this.evaluations().find((record) => record.id === evaluationId);
+    const epreuve = await this.api.evaluation(evaluationId);
+    const record = toEvaluation(
+      epreuve,
+      existante?.trainingId ?? '',
+      existante?.employeeName ?? this.employeeName(),
+    );
+    this._evaluations.update((records) => {
+      const existe = records.some((item) => item.id === record.id);
+      return existe
+        ? records.map((item) => (item.id === record.id ? record : item))
+        : [...records, record];
+    });
+  }
+
   /* ------------------------------------------------------------------ *
    * Profil et consentements
    * ------------------------------------------------------------------ */
@@ -1010,6 +1060,7 @@ export class ServerDataService {
       draft_saved_at: string | null;
       opened_at: string | null;
       submitted_at: string | null;
+      origin: 'DETERMINISTE' | 'AGENT';
     },
     existante: EvaluationRecord,
   ): void {

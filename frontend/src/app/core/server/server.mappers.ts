@@ -6,6 +6,7 @@ import {
   AppNotification,
   AuditEntry,
   Certificate,
+  CertificateDossier,
   CollectionEvent,
   CollectionRun,
   CollectionSource,
@@ -18,6 +19,7 @@ import {
   EVALUATION_METHOD_LABELS,
   EvaluationDocument,
   EvaluationMethod,
+  EvaluationOrigin,
   EvaluationRecord,
   EvaluationReport,
   EvaluationStatus,
@@ -808,6 +810,7 @@ export function toEvaluation(
     generatedAt: dto.opened_at ?? new Date().toISOString(),
     submittedAt: dto.submitted_at ?? undefined,
     correctedAt: dto.submitted_at ?? undefined,
+    origin: oneOf(dto.origin, ['DETERMINISTE', 'AGENT'], 'DETERMINISTE') as EvaluationOrigin,
   };
 }
 
@@ -829,6 +832,7 @@ export function toReport(dto: ServerEvaluationRecord): EvaluationReport {
     levelBefore: Number(rapport['levelBefore'] ?? 0),
     levelAfter: Number(rapport['levelAfter'] ?? 0),
     recommendations: (rapport['recommendations'] ?? []) as EvaluationReport['recommendations'],
+    corriges: (rapport['corriges'] ?? []) as EvaluationReport['corriges'],
     at: String(rapport['at'] ?? dto.corrected_at),
     attempt: Number(rapport['attempt'] ?? 1),
   };
@@ -961,6 +965,48 @@ export function toCertificate(dto: ServerCertificate, employeeName: string): Cer
     criteriaValidated: (dto.criteria ?? []).map((critere) => String(critere)),
     issuedAt: dto.issued_at,
     format: oneOf(dto.format, FORMATS, 'PRACTICAL'),
+    dossier: toCertificateDossier(dto.dossier),
+  };
+}
+
+/**
+ * Dossier de certification rédigé par l'agent.
+ *
+ * Le dossier est **vide** tant qu'il n'a pas été rédigé : le certificat
+ * reste alors valable, et l'interface le dit. Un dossier présent mais
+ * incomplet est traité comme absent : mieux vaut une information
+ * absente qu'une information à moitié lue.
+ */
+function toCertificateDossier(dossier: Record<string, unknown> | undefined): CertificateDossier | undefined {
+  if (!dossier) {
+    return undefined;
+  }
+  const resume = String(dossier['resume'] ?? '');
+  const perimetre = String(dossier['perimetre'] ?? '');
+  const niveau = String(dossier['niveau'] ?? '');
+  if (!resume || !perimetre || !niveau) {
+    return undefined;
+  }
+  const preuves = Array.isArray(dossier['preuves'])
+    ? dossier['preuves']
+        .filter((preuve): preuve is Record<string, unknown> => typeof preuve === 'object' && preuve !== null)
+        .map((preuve) => ({
+          preuve: String(preuve['preuve'] ?? ''),
+          portee: String(preuve['portee'] ?? ''),
+        }))
+    : [];
+  const limites = Array.isArray(dossier['limites'])
+    ? dossier['limites'].map((limite) => String(limite))
+    : [];
+  return {
+    resume,
+    perimetre,
+    niveau,
+    preuves,
+    limites,
+    origin: oneOf(dossier['origin'], ['DETERMINISTE', 'AGENT'], 'DETERMINISTE') as EvaluationOrigin,
+    modele: dossier['modele'] ? String(dossier['modele']) : null,
+    genereLe: dossier['genereLe'] ? String(dossier['genereLe']) : undefined,
   };
 }
 

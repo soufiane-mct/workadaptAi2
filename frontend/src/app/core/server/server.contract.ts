@@ -427,6 +427,25 @@ export interface ServerEvaluation {
   draft_saved_at: string | null;
   opened_at: string | null;
   submitted_at: string | null;
+  /** Origine de l'épreuve : règles du serveur, ou composition par un agent. */
+  origin: 'DETERMINISTE' | 'AGENT';
+}
+
+/**
+ * Origine d'une épreuve, et modèle qui l'a composée.
+ *
+ * Le libellé et le modèle viennent du **serveur** : l'interface ne
+ * recompose jamais un nom de modèle, et ne peut pas annoncer un modèle
+ * que la base n'a pas enregistré.
+ */
+export interface ServerEvaluationOrigin {
+  origin: 'DETERMINISTE' | 'AGENT';
+  version: number;
+  model: string | null;
+  label: string;
+  generated_at: string | null;
+  agent_status: string;
+  agent_message: string;
 }
 
 export interface ServerEvaluationRecord {
@@ -510,6 +529,8 @@ export interface ServerCertificate {
   level_before: number;
   level_after: number;
   criteria: unknown[];
+  /** Dossier de certification rédigé après la délivrance, s'il existe. */
+  dossier: Record<string, unknown>;
   issued_at: string;
 }
 
@@ -870,6 +891,14 @@ export abstract class ServerApi {
   ): Promise<ServerEvaluationRecord>;
 
   abstract evaluationReport(evaluationId: string): Promise<ServerEvaluationRecord>;
+
+  /**
+   * Origine d'une épreuve et modèle qui l'a composée.
+   *
+   * Le serveur est seul juge de cette information : l'interface ne la
+   * recompose pas.
+   */
+  abstract evaluationOrigin(evaluationId: string): Promise<ServerEvaluationOrigin>;
 
   abstract finalizeEvaluation(evaluationId: string): Promise<ServerFinalization>;
 

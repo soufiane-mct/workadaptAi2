@@ -1430,6 +1430,47 @@ export class DataService {
   }
 
   /**
+   * Origine d'une épreuve, et modèle qui l'a composée.
+   *
+   * L'information vient du **serveur**. En mode démonstration, la route
+   * n'existe pas : le service le dit franchement, plutôt que de fabriquer
+   * une origine.
+   */
+  evaluationOrigin(
+    evaluationId: string,
+  ): MaybePromise<{
+    origin: 'DETERMINISTE' | 'AGENT';
+    model: string | null;
+    label: string;
+    agentStatus: string;
+    agentMessage: string;
+  }> {
+    if (this.server) {
+      return this.server.evaluationOrigin(evaluationId);
+    }
+    return Promise.resolve({
+      origin: 'DETERMINISTE' as const,
+      model: null,
+      label: 'Épreuve construite par les règles du serveur',
+      agentStatus: 'NON_DEMANDE',
+      agentMessage: 'Cette information n’est disponible qu’en mode serveur.',
+    });
+  }
+
+  /**
+   * Relit l'épreuve dont la composition est en cours.
+   *
+   * L'épreuve passe par le statut `GENERATION` quand elle est confiée à
+   * un agent : l'interface relit alors le serveur, elle ne devine pas
+   * l'issue.
+   */
+  refreshEvaluation(evaluationId: string): MaybePromise<void> {
+    if (this.server) {
+      return this.server.refreshEvaluation(evaluationId);
+    }
+  }
+
+  /**
    * Lance une collecte quotidienne.
    *
    * En mode serveur, la collecte est alimentée par le collecteur local :

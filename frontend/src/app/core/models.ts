@@ -1306,6 +1306,55 @@ export interface CriterionResult {
 
 export type EvaluationDecision = 'REUSSI' | 'ECHOUE' | 'REVUE_HUMAINE';
 
+/**
+ * Origine d'une épreuve.
+ *
+ * `DETERMINISTE` : l'épreuve a été construite par les règles du serveur —
+ * c'est le filet de sécurité, toujours présent.
+ * `AGENT` : les mises en situation et les corrigés des questions ouvertes
+ * ont été composés par un agent, puis validés par le serveur. Le **barème**
+ * et la correction restent, dans les deux cas, ceux du serveur.
+ *
+ * La valeur est décidée par le serveur : elle n'est jamais devinée par
+ * l'interface, et elle n'est jamais recopiée depuis la sortie du modèle.
+ */
+export type EvaluationOrigin = 'DETERMINISTE' | 'AGENT';
+
+/**
+ * Corrigé d'une question ouverte, publié **après** la correction.
+ *
+ * C'est un retour pédagogique : il se lit une fois l'épreuve corrigée.
+ * Avant cela, il ne quitterait pas le serveur — il rendrait l'épreuve sans
+ * valeur. Il ne contient aucun élément de barème.
+ */
+export interface EvaluationCorrige {
+  id: string;
+  label: string;
+  reponseAttendue: string;
+  justification: string;
+}
+
+/**
+ * Dossier de certification rédigé par l'agent, **après** la délivrance.
+ *
+ * Le dossier **décrit** ce qui est attesté. Il ne délivre rien : le
+ * numéro de série, l'horodatage et l'audit restent produits par le
+ * serveur.
+ */
+export interface CertificateDossier {
+  resume: string;
+  perimetre: string;
+  niveau: string;
+  preuves: { preuve: string; portee: string }[];
+  limites: string[];
+  /** Origine du dossier : règles du serveur ou rédaction par un agent. */
+  origin?: EvaluationOrigin;
+  /** Modèle **réellement** utilisé, si le dossier en vient d'un agent. */
+  modele?: string | null;
+  /** Horodatage de rédaction. */
+  genereLe?: string;
+}
+
 export interface EvaluationRecord {
   id: string;
   requestId: string;
@@ -1323,6 +1372,8 @@ export interface EvaluationRecord {
   generatedAt: string;
   submittedAt?: string;
   correctedAt?: string;
+  /** Origine de l'épreuve : règles du serveur, ou composition par un agent. */
+  origin: EvaluationOrigin;
 }
 
 export interface NextRecommendation {
@@ -1356,6 +1407,15 @@ export interface EvaluationReport {
   levelBefore: number;
   levelAfter: number;
   recommendations: NextRecommendation[];
+  /**
+   * Corrigés des questions ouvertes.
+   *
+   * Ils ne sont publiés qu'**après** la correction : c'est un retour
+   * pédagogique, pas une aide à la triche. Absents d'une épreuve servie
+   * par les règles du serveur, ils n'existent que si un agent a composé
+   * les questions ouvertes.
+   */
+  corriges?: EvaluationCorrige[];
   at: string;
   attempt: number;
   /**
@@ -1389,6 +1449,13 @@ export interface Certificate {
   criteriaValidated: string[];
   issuedAt: string;
   format: TrainingFormat;
+  /**
+   * Dossier de certification rédigé par l'agent, après la délivrance.
+   *
+   * Vide tant que le dossier n'a pas été rédigé : le certificat reste
+   * alors valable, et l'interface le dit.
+   */
+  dossier?: CertificateDossier;
 }
 
 /* ------------------------------------------------------------------ *

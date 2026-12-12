@@ -26,6 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    AgentRun,
     Certificate,
     CollectionEvent,
     DataSource,
@@ -46,6 +47,7 @@ from app.models.enums import (
     CollectionSource,
     DataSourceStatus,
     EvaluationMethod,
+    EvaluationOrigin,
     EvaluationStatus,
     GapLifecycle,
     RemediationStatus,
@@ -53,8 +55,9 @@ from app.models.enums import (
     SkillSource,
     TrainingRequestStatus,
 )
-from app.services import analysis, audit, notifications, training
+from app.services import analysis, audit, examination, notifications, training
 from app.services.evaluation_content import build_evaluation_document, program_topics
+from app.services.profile import consentement_ia, transfert_ia_autorise
 
 # Libellés français des méthodes, repris du contrat frontend.
 LIBELLES_METHODES: dict[str, str] = {
@@ -93,6 +96,22 @@ class InvalidTransition(Exception):
 
 class NoRecord(Exception):
     """L'épreuve n'a pas encore été corrigée."""
+
+
+class CompositionRefusee(Exception):
+    """Le domaine refuse une composition ou un dossier proposé par un agent.
+
+    Le code est stable : il est journalisé et renvoyé à l'interface, sans
+    aucun contenu. Le domaine n'est **pas** modifié : l'épreuve et le
+    certificat restent exactement ce qu'ils étaient.
+    """
+
+    #: Code stable de la cause du refus.
+    code: str = "COMPOSITION_REFUSEE"
+
+    def __init__(self, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _now() -> datetime:
@@ -699,10 +718,26 @@ def ouvrir_evaluation(
     request_id: uuid.UUID,
     employee_id: str,
     method: EvaluationMethod,
+    donnees_reelles: bool = True,
 ) -> Evaluation:
     """Ouvre une épreuve à partir du parcours réellement suivi.
 
     La méthode est choisie par le collaborateur **après** la formation.
+
+    L'épreuve est d'abord construite par le serveur : c'est le filet de
+    sécurité, et son barème est définitif. Si l'agent peut composer — accord
+    de transfert IA donné, questions ouvertes à composer, transfert réel
+    autorisé — le travail est déposé dans la file et l'épreuve passe en
+    `GENERATION` ; elle n'est servie qu'une fois la composition **validée
+    par le serveur**, ou, si l'agent ne produit rien, une fois le repli
+    déterministe **explicite**.
+
+    `donnees_reelles` vaut `True` par défaut : une charge utile est présumée
+    contenir des données personnelles tant qu'elle ne déclare pas le
+    contraire. Quand il est vrai et que le transfert réel est bloqué — la
+    rétention zéro du compte fournisseur n'est pas prouvée — l'épreuve est
+    servie **directement** par les règles du serveur : on ne dépose pas un
+    travail qui ne peut aboutir.
     """
     request = training.demande_du_collaborateur(session, request_id, employee_id)
     autorise, raison = can_evaluate(request)
@@ -726,43 +761,330 @@ def ouvrir_evaluation(
         request_id=request.id,
         employee_id=employee_id,
         method=method,
-        status=EvaluationStatus.PRETE,
+        status=EvaluationStatus.GENERATION,
         document=document,
         answers={},
         duration_minutes=max(1, duration),
         opened_at=_now(),
+        origin=EvaluationOrigin.DETERMINISTE,
     )
     session.add(item)
     session.flush()
     request.evaluation_id = item.id
 
-    notifications.notifier(
-        session,
-        employee_id=employee_id,
-        type=AppNotificationType.EVALUATION_READY,
-        title=f"Épreuve prête : {LIBELLES_METHODES[method.value]}",
-        message=(
-            f"{LIBELLES_METHODES[method.value]} généré depuis le parcours "
-            f"{program.title} ({len(program_topics(contenu))} sujets travaillés). "
-            f"Durée indicative : {duration // 60} min."
-        ),
-        audience=["EMPLOYEE"],
-        link=f"/app/evaluations/{request.id}",
+    #: La composition par l'agent n'a lieu que si l'accord de transfert IA
+    #: est donné, qu'il reste des questions ouvertes à composer, et que le
+    #: transfert de données réelles est autorisé. Sans accord, l'épreuve
+    #: reste celle des règles du serveur : c'est une evaluation valide, pas
+    #: une dégradation.
+    composable = bool(examination.catalogue_composable(document))
+    accord = consentement_ia(session, employee_id)
+    transfert_autorise = (
+        True if not donnees_reelles else transfert_ia_autorise(session, employee_id)
     )
+    depose = False
+    if composable and accord and transfert_autorise:
+        from app.agents import examiner
+
+        examiner.deposer_composition(
+            session,
+            evaluation=item,
+            programme=contenu,
+            donnees_reelles=donnees_reelles,
+        )
+        depose = True
+
+    if depose:
+        notifications.notifier(
+            session,
+            employee_id=employee_id,
+            type=AppNotificationType.EVALUATION_READY,
+            title=f"Épreuve en préparation : {LIBELLES_METHODES[method.value]}",
+            message=(
+                f"La composition de l'épreuve est confiée à l'agent, à partir du "
+                f"parcours {program.title}. Le barème et la correction restent "
+                "ceux du serveur."
+            ),
+            audience=["EMPLOYEE"],
+            link=f"/app/evaluations/{request.id}",
+        )
+    else:
+        item.status = EvaluationStatus.PRETE
+        if composable and accord and not transfert_autorise:
+            #: Le transfert est bloqué : le collaborateur doit le savoir, et
+            #: savoir que son épreuve n'est pas dégradée pour autant.
+            message = (
+                f"{LIBELLES_METHODES[method.value]} généré depuis le parcours "
+                f"{program.title} ({len(program_topics(contenu))} sujets travaillés). "
+                f"Durée indicative : {duration // 60} min. La composition par "
+                "l'agent n'a pas été engagée : le transfert de données vers le "
+                "fournisseur IA (Groq, hors UE) reste bloqué. Épreuve servie "
+                "selon les règles du serveur : barème et correction inchangés."
+            )
+        else:
+            message = (
+                f"{LIBELLES_METHODES[method.value]} généré depuis le parcours "
+                f"{program.title} ({len(program_topics(contenu))} sujets travaillés). "
+                f"Durée indicative : {duration // 60} min. Épreuve selon les règles "
+                "du serveur : barème et correction inchangés."
+            )
+        notifications.notifier(
+            session,
+            employee_id=employee_id,
+            type=AppNotificationType.EVALUATION_READY,
+            title=f"Épreuve prête : {LIBELLES_METHODES[method.value]}",
+            message=message,
+            audience=["EMPLOYEE"],
+            link=f"/app/evaluations/{request.id}",
+        )
+
     audit.journaliser(
         session,
         actor="Agent d’évaluation et de certification",
         action="Génération d’évaluation",
         target=str(item.id),
         detail=(
-            f"{LIBELLES_METHODES[method.value]} généré depuis le parcours "
-            f"{program.title} (tentative {int(nombre or 0) + 1})."
+            f"{LIBELLES_METHODES[method.value]} depuis le parcours "
+            f"{program.title} (tentative {int(nombre or 0) + 1}) — "
+            f"composition confiée à l'agent : {depose}."
         ),
         employee_id=employee_id,
     )
     session.commit()
     session.refresh(item)
     return item
+
+
+# --- Composition par un agent ------------------------------------------------
+
+
+def _modele_de(session: Session, run_id: uuid.UUID | None) -> str | None:
+    """Modèle **réellement** utilisé par l'exécution d'agent.
+
+    C'est la base qui l'a produit qui le dit : l'interface ne recompose
+    jamais un nom de modèle.
+    """
+    if run_id is None:
+        return None
+    run = session.get(AgentRun, run_id)
+    return run.model if run is not None else None
+
+
+def appliquer_composition(
+    session: Session,
+    *,
+    evaluation_id: uuid.UUID,
+    composition: dict[str, Any],
+    run_id: uuid.UUID,
+) -> Evaluation:
+    """Applique la composition d'un agent à l'épreuve visée.
+
+    La composition a déjà passé le **schéma strict**. Elle est ici soumise
+    aux **invariants du domaine** : couverture exacte du catalogue, item
+    inconnu, item dupliqué, situation ou corrigé manquant.
+
+    Le barème n'est **jamais** touché : l'assemblage reprend chaque champ de
+    correction du document du serveur, tel quel. Une composition refusée
+    laisse l'épreuve déterministe exactement telle qu'elle était.
+    """
+    item = session.get(Evaluation, evaluation_id)
+    if item is None:
+        raise UnknownEvaluation()
+    if item.status not in (EvaluationStatus.GENERATION, EvaluationStatus.PRETE):
+        raise CompositionRefusee(
+            "L’épreuve a déjà été commencée : sa composition n’est plus modifiable.",
+            code="EPREUVE_COMMENCEE",
+        )
+
+    document = dict(item.document or {})
+    catalogue = examination.catalogue_composable(document)
+    if not catalogue:
+        raise CompositionRefusee(
+            "L’épreuve ne comporte aucune question ouverte à composer.",
+            code="AUCUN_ITEM_COMPOSABLE",
+        )
+
+    composes = examination.valider_composition(composition, catalogue)
+    nouveau = examination.assembler_document(
+        document,
+        composes,
+        origine=EvaluationOrigin.AGENT.value,
+        modele=_modele_de(session, run_id),
+        genere_le=_now().isoformat(),
+    )
+
+    item.document = nouveau
+    item.origin = EvaluationOrigin.AGENT
+    item.generator_run_id = run_id
+    item.status = EvaluationStatus.PRETE
+
+    notifications.notifier(
+        session,
+        employee_id=item.employee_id,
+        type=AppNotificationType.EVALUATION_READY,
+        title=f"Épreuve prête : {LIBELLES_METHODES[item.method.value]}",
+        message=(
+            f"Mises en situation et corrigés composés par l’agent sur "
+            f"{len(composes)} question(s) ouverte(s). Le barème et la correction "
+            "restent ceux du serveur."
+        ),
+        audience=["EMPLOYEE"],
+        link=f"/app/evaluations/{item.request_id}",
+    )
+    audit.journaliser(
+        session,
+        actor="Agent évaluateur (composition de l’épreuve)",
+        action="Composition d’épreuve",
+        target=str(item.id),
+        detail=(
+            f"{len(composes)} question(s) ouverte(s) composée(s) — barème et "
+            "correction inchangés."
+        ),
+        employee_id=item.employee_id,
+    )
+    return item
+
+
+def preparer_evaluation_deterministe(
+    session: Session,
+    *,
+    evaluation_id: uuid.UUID,
+    motif: str,
+) -> Evaluation:
+    """Sert l'épreuve des règles du serveur, quand l'agent n'a rien produit.
+
+    Le repli est **explicite** : l'épreuve est préparée, son origine reste
+    `DETERMINISTE`, et le collaborateur en est informé. Rien n'est jamais
+    présenté comme produit par un agent qui n'a rien produit.
+    """
+    item = session.get(Evaluation, evaluation_id)
+    if item is None:
+        raise UnknownEvaluation()
+    if item.status != EvaluationStatus.GENERATION:
+        return item
+
+    item.status = EvaluationStatus.PRETE
+    item.origin = EvaluationOrigin.DETERMINISTE
+
+    notifications.notifier(
+        session,
+        employee_id=item.employee_id,
+        type=AppNotificationType.EVALUATION_READY,
+        title=f"Épreuve prête : {LIBELLES_METHODES[item.method.value]}",
+        message=(
+            "L’agent n’a pas produit de composition (motif : "
+            f"{motif}). L’épreuve est servie selon les règles du serveur : "
+            "barème et correction inchangés."
+        ),
+        audience=["EMPLOYEE"],
+        link=f"/app/evaluations/{item.request_id}",
+    )
+    audit.journaliser(
+        session,
+        actor="Serveur (repli explicite)",
+        action="Épreuve servie sans composition d’agent",
+        target=str(item.id),
+        detail=f"Motif : {motif}.",
+        employee_id=item.employee_id,
+    )
+    return item
+
+
+# --- Dossier de certification ------------------------------------------------
+
+
+def preuves_du_dossier(session: Session, *, certificat: Certificate) -> list[dict[str, Any]]:
+    """Preuves mesurées par le serveur, pour le dossier de certification.
+
+    Ce sont les critères **mesurés** par la correction du serveur : aucun
+    agent ne les produit, et aucun agent ne peut en inventer un seul.
+    """
+    record = session.scalar(
+        select(EvaluationRecord).where(EvaluationRecord.evaluation_id == certificat.evaluation_id)
+    )
+    if record is None:
+        return []
+
+    preuves: list[dict[str, Any]] = []
+    for index, critere in enumerate(record.criterion_results or [], start=1):
+        maximum = float(critere.get("max") or 0)
+        if maximum <= 0:
+            continue
+        if float(critere.get("earned") or 0) / maximum < 0.8:
+            continue
+        commentaires = str(critere.get("comment") or "").strip()
+        preuves.append(
+            {
+                "id": f"p{index}",
+                "intitule": str(critere.get("label") or ""),
+                "detail": (
+                    f"{critere.get('earned')} / {critere.get('max')} points"
+                    + (f" — {commentaires}" if commentaires else "")
+                ),
+            }
+        )
+    return preuves
+
+
+def valider_dossier(
+    dossier: dict[str, Any],
+    preuves: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Vérifie le dossier proposé par l'agent.
+
+    Le dossier doit citer **chaque** preuve mesurée par le serveur, une fois
+    et une seule : une preuve inventée, une preuve omise ou une preuve citée
+    deux fois fait refuser le dossier entier.
+    """
+    cites = [str(element.get("preuve") or "") for element in (dossier.get("preuves") or [])]
+    if not cites:
+        raise CompositionRefusee(
+            "Le dossier de certification ne cite aucune preuve.",
+            code="PREUVE_MANQUANTE",
+        )
+    connus = {str(preuve.get("id") or "") for preuve in preuves}
+    for identifiant in cites:
+        if identifiant not in connus:
+            raise CompositionRefusee(
+                "Le dossier cite une preuve que l’évaluation n’a pas mesurée.",
+                code="PREUVE_INCONNUE",
+            )
+    if len(cites) != len(set(cites)):
+        raise CompositionRefusee(
+            "Le dossier cite deux fois la même preuve.",
+            code="PREUVE_DOUBLONNE",
+        )
+    if set(cites) != connus:
+        raise CompositionRefusee(
+            "Le dossier ne cite pas toutes les preuves de l’évaluation.",
+            code="PREUVE_MANQUANTE",
+        )
+    return list(dossier.get("preuves") or [])
+
+
+def porter_dossier(
+    session: Session,
+    *,
+    certificat_id: uuid.UUID,
+    dossier: dict[str, Any],
+    run_id: uuid.UUID,
+) -> Certificate:
+    """Attache le dossier rédigé au certificat délivré par le serveur.
+
+    Le certificat lui-même — numéro de série, horodatage, audit — a déjà
+    été produit par le serveur, avant l'appel : l'agent ne fait que le
+    documenter, et ne le remplace jamais.
+    """
+    certificat = session.get(Certificate, certificat_id)
+    if certificat is None:
+        raise ValueError("Le certificat visé est introuvable.")
+    certificat.dossier = {
+        **dict(dossier),
+        "origin": EvaluationOrigin.AGENT.value,
+        "modele": _modele_de(session, run_id),
+        "genereLe": _now().isoformat(),
+    }
+    return certificat
 
 
 def demarrer_evaluation(
@@ -900,6 +1222,10 @@ def remettre_evaluation(
         "levelBefore": level_before,
         "levelAfter": niveau,
         "recommendations": recommendations(contenu, decision, lacunes),
+        #: Corrigés des questions ouvertes. Ils ne sont lus qu'**après** la
+        #: correction : c'est un retour pédagogique, pas une aide à la
+        #: triche. Ils ne contiennent aucun élément de barème.
+        "corriges": examination.corriges_du_document(dict(item.document or {})),
         "at": _now().isoformat(),
         "attempt": int(
             session.scalar(
@@ -1239,8 +1565,43 @@ def _creer_remediation(
     return remediation
 
 
+def _demander_dossier(
+    session: Session,
+    certificat: Certificate,
+    donnees_reelles: bool = True,
+) -> None:
+    """Dépose le travail de rédaction du dossier de certification.
+
+    Le dossier est rédigé par l'agent, **après** la délivrance : il décrit
+    ce qui est attesté, il ne délivre rien. Sans accord de transfert IA,
+    le certificat reste valable sans dossier — et l'interface le dit.
+
+    Quand les données réelles sont bloquées, on ne dépose pas un travail qui
+    ne peut aboutir : le certificat reste valable, sans dossier.
+    """
+    if not consentement_ia(session, certificat.employee_id):
+        return
+    if donnees_reelles and not transfert_ia_autorise(session, certificat.employee_id):
+        return
+    preuves = preuves_du_dossier(session, certificat=certificat)
+    if not preuves:
+        return
+    from app.agents import certifier
+
+    certifier.deposer_dossier(
+        session,
+        certificat=certificat,
+        preuves=preuves,
+        donnees_reelles=donnees_reelles,
+    )
+
+
 def finaliser_evaluation(
-    session: Session, *, evaluation_id: uuid.UUID, employee_id: str
+    session: Session,
+    *,
+    evaluation_id: uuid.UUID,
+    employee_id: str,
+    donnees_reelles: bool = True,
 ) -> dict[str, Any]:
     """Clôture le cycle après correction.
 
@@ -1360,6 +1721,11 @@ def finaliser_evaluation(
             rapport=rapport,
             serial=serial,
         )
+        #: Le certificat est **déjà délivré** par le serveur — numéro de
+        #: série, horodatage, audit. L'agent certificateur ne fait que
+        #: rédiger le dossier qui l'accompagne, et le travail est déposé
+        #: dans la file : aucun appel ne part depuis le service HTTP.
+        _demander_dossier(session, certificat, donnees_reelles=donnees_reelles)
         closes = _fermer_remediations(
             session,
             gap.id,

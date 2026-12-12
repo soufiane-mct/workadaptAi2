@@ -220,6 +220,25 @@ class EvaluationStatus(StrEnum):
     ECHEC = "ECHEC"
 
 
+class EvaluationOrigin(StrEnum):
+    """Origine d'une épreuve : les règles du serveur, ou un agent.
+
+    `DETERMINISTE` est l'épreuve construite par le serveur : c'est le filet
+    de sécurité, toujours présent, et son barème est intégralement celui
+    du serveur. `AGENT` est une épreuve dont l'agent a composé les **mises
+    en situation** et les **corrigés** des questions ouvertes ; le barème,
+    lui, reste intégralement celui du serveur.
+
+    La valeur est décidée par le serveur : elle n'est jamais recopiée
+    depuis la sortie du modèle.
+    """
+
+    #: Épreuve construite par les règles du serveur.
+    DETERMINISTE = "DETERMINISTE"
+    #: Épreuve composée par un agent, validée par le serveur.
+    AGENT = "AGENT"
+
+
 class RemediationStatus(StrEnum):
     OPEN = "OPEN"
     CLOSED = "CLOSED"

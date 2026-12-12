@@ -91,6 +91,76 @@ const CERTIFICATE_PRINT_CLASS = 'wa-certificate-printing';
           </div>
         </article>
 
+        @if (cert.dossier; as dossier) {
+          <section class="panel" style="margin-top: 18px">
+            <h2>Dossier de certification</h2>
+            <p class="panel__sub">
+              Ce dossier <strong>décrit</strong> ce qui est attesté. Il ne délivre rien : le
+              numéro de série, la date de production et l’audit sont produits par le serveur.
+            </p>
+
+            <div class="dossier">
+              <div class="dossier__block">
+                <span class="dossier__label">Résumé</span>
+                <p>{{ dossier.resume }}</p>
+              </div>
+              <div class="dossier__block">
+                <span class="dossier__label">Périmètre attesté</span>
+                <p>{{ dossier.perimetre }}</p>
+              </div>
+              <div class="dossier__block">
+                <span class="dossier__label">Niveau atteint</span>
+                <p>{{ dossier.niveau }}</p>
+              </div>
+            </div>
+
+            @if (dossier.preuves.length) {
+              <h3 class="dossier__title">Preuves mobilisées</h3>
+              <ul class="dossier__list">
+                @for (preuve of dossier.preuves; track preuve.preuve) {
+                  <li>
+                    <span class="material-symbols-outlined">fact_check</span>
+                    <div>
+                      <strong>{{ preuve.preuve }}</strong>
+                      <p>{{ preuve.portee }}</p>
+                    </div>
+                  </li>
+                }
+              </ul>
+            }
+
+            @if (dossier.limites.length) {
+              <h3 class="dossier__title">Limites de l’attestation</h3>
+              <ul class="limits">
+                @for (limite of dossier.limites; track limite) {
+                  <li>{{ limite }}</li>
+                }
+              </ul>
+            }
+
+            <p class="note" style="margin-top: 10px">
+              @if (dossier.origin === 'AGENT') {
+                Dossier rédigé par un agent
+                @if (dossier.modele) {
+                  (modèle {{ dossier.modele }})
+                }
+                , puis validé par le serveur. La délivrance reste une décision du serveur.
+              } @else {
+                Dossier rédigé par les règles du serveur.
+              }
+            </p>
+          </section>
+        } @else {
+          <section class="panel" style="margin-top: 18px">
+            <h2>Dossier de certification</h2>
+            <p class="panel__sub">
+              Aucun dossier rédigé n’accompagne ce certificat. Le certificat reste valable : il
+              est délivré par le serveur, et son dossier est une pièce complémentaire, pas une
+              condition de délivrance.
+            </p>
+          </section>
+        }
+
         <div class="split">
           <section class="panel">
             <h2>Traçabilité du certificat</h2>
@@ -304,6 +374,66 @@ const CERTIFICATE_PRINT_CLASS = 'wa-certificate-printing';
         padding-left: 18px;
         font-size: 12.5px;
         line-height: 1.7;
+        color: var(--wa-ink-soft);
+      }
+      .dossier {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 12px;
+      }
+      .dossier__block {
+        padding: 12px 14px;
+        border: 1px solid var(--wa-border);
+        border-radius: var(--wa-radius);
+        background: var(--wa-surface-soft, #fbfaf7);
+      }
+      .dossier__label {
+        display: block;
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.09em;
+        color: var(--wa-ink-faint);
+        font-weight: 700;
+        margin-bottom: 6px;
+      }
+      .dossier__block p {
+        margin: 0;
+        font-size: 12.5px;
+        line-height: 1.6;
+        color: var(--wa-ink-soft);
+      }
+      .dossier__title {
+        margin: 18px 0 8px;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--wa-ink-faint);
+        font-weight: 700;
+      }
+      .dossier__list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 8px;
+      }
+      .dossier__list li {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+      .dossier__list .material-symbols-outlined {
+        font-size: 17px;
+        color: var(--wa-primary-deep);
+      }
+      .dossier__list strong {
+        display: block;
+        font-size: 12px;
+      }
+      .dossier__list p {
+        margin: 2px 0 0;
         color: var(--wa-ink-soft);
       }
     `,

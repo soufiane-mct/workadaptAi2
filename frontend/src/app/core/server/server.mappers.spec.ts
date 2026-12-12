@@ -369,6 +369,7 @@ describe('Conversion des charges utiles serveur', () => {
       level_before: 45,
       level_after: 80,
       criteria: ['Critère vérifié'],
+      dossier: {},
       issued_at: '2026-11-03T10:00:00Z',
     };
 

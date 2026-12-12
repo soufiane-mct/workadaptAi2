@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import {
   EVALUATION_METHOD_INFO,
@@ -90,6 +98,12 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
               <span class="eval-badge">{{ FORMAT_LABELS[prog.format] }} · {{ prog.estimatedHours }} h</span>
               <span class="eval-badge">Seuil {{ prog.completion.passScore }}/100</span>
             }
+            @if (isAgentOrigin()) {
+              <span class="eval-badge eval-badge--agent">
+                <span class="material-symbols-outlined">auto_awesome</span>
+                {{ originLabel() }}
+              </span>
+            }
           </div>
         </div>
       </header>
@@ -142,6 +156,24 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
               </div>
             }
           </div>
+
+          @if (rep.corriges?.length) {
+            <h3 class="eval-sub">Corrigés des questions ouvertes</h3>
+            <p class="eval-panel__sub">
+              Ces corrigés ne sont publiés qu’après la correction. Ils ne contiennent aucun élément
+              de barème : ils disent ce qu’une bonne réponse contient, pas combien de points elle
+              vaut.
+            </p>
+            <div class="feedback-list">
+              @for (corrige of rep.corriges; track corrige.id) {
+                <div class="feedback-item">
+                  <strong>{{ corrige.label }}</strong>
+                  <p>{{ corrige.reponseAttendue }}</p>
+                  <small>{{ corrige.justification }}</small>
+                </div>
+              }
+            </div>
+          }
         </section>
 
         <div class="wa-grid wa-grid--2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px">
@@ -240,7 +272,36 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
           }
         </section>
       } @else if (record(); as rec) {
-        @if (rec.status === 'PRETE') {
+        @if (rec.status === 'GENERATION') {
+          <section class="eval-panel">
+            <span class="eval-tag">Épreuve en préparation</span>
+            <h2 style="margin-top: 8px">Composition en cours</h2>
+            <p class="eval-panel__sub">
+              Les mises en situation et les corrigés des questions ouvertes sont confiés à un
+              agent. Le barème, la correction et le seuil restent ceux du serveur, et l’épreuve
+              n’est servie qu’une fois la composition validée — ou dès que l’agent n’a rien
+              produit, avec un repli explicite.
+            </p>
+            <p class="eval-panel__sub">
+              Vous pouvez quitter cette page et y revenir : l’attente ne perd rien.
+            </p>
+            <div class="eval-actions" style="margin-top: 14px">
+              <button
+                class="eval-btn eval-btn--primary"
+                type="button"
+                [disabled]="refreshing()"
+                (click)="refresh()"
+              >
+                <span class="material-symbols-outlined">refresh</span>
+                {{ refreshing() ? 'Vérification en cours…' : 'Vérifier si l’épreuve est prête' }}
+              </button>
+              <a class="eval-btn" [routerLink]="['/app/formations', requestId()]">
+                <span class="material-symbols-outlined">school</span>
+                Revoir la formation
+              </a>
+            </div>
+          </section>
+        } @else if (rec.status === 'PRETE') {
           <section class="eval-panel">
             <span class="eval-tag">Épreuve générée depuis votre parcours</span>
             <h2 style="margin-top: 8px">{{ docTitle(rec) }}</h2>
@@ -451,6 +512,62 @@ export class EvaluationWorkspace {
 
   readonly selected = signal<EvaluationMethod | null>(null);
   readonly feedback = signal('');
+  /** Une relecture de l'épreuve est-elle en cours ? */
+  readonly refreshing = signal(false);
+
+  /**
+   * L'épreuve a-t-elle été **composée par un agent** ?
+   *
+   * La réponse vient de la donnée servie par le serveur : l'interface ne
+   * la devine pas. Une épreuve écrite par les règles du serveur
+   * n'affiche aucun badge.
+   */
+  readonly isAgentOrigin = computed(() => this.record()?.origin === 'AGENT');
+
+  /** Libellé du badge d'origine : il nomme le modèle réellement utilisé. */
+  readonly originLabel = computed(() => {
+    const rec = this.record();
+    if (!rec || rec.origin !== 'AGENT') {
+      return '';
+    }
+    const model = this.origin()?.model;
+    return model
+      ? `Composé par le modèle ${model}, barème conservé par le serveur`
+      : 'Composé par un agent, barème conservé par le serveur';
+  });
+
+  /**
+   * Origine détaillée de l'épreuve, lue sur le serveur.
+   *
+   * Elle n'est demandée qu'en mode serveur : en mode démonstration, la
+   * route n'existe pas et le service le dit franchement.
+   */
+  readonly origin = signal<{
+    origin: 'DETERMINISTE' | 'AGENT';
+    model: string | null;
+    label: string;
+    agentStatus: string;
+    agentMessage: string;
+  } | undefined>(undefined);
+
+  /** Identifiant de l'épreuve dont l'origine a déjà été lue. */
+  private readonly origineLue = signal('');
+
+  constructor() {
+    // L'origine n'est demandée qu'une fois par épreuve : la route du
+    // serveur porte le modèle réellement utilisé, et l'interface ne le
+    // recompose jamais.
+    effect(() => {
+      const rec = this.record();
+      if (!rec || this.origineLue() === rec.id) {
+        return;
+      }
+      this.origineLue.set(rec.id);
+      void Promise.resolve(this.data.evaluationOrigin(rec.id))
+        .then((origine) => this.origin.set(origine))
+        .catch(() => this.origin.set(undefined));
+    });
+  }
 
   readonly accent = computed(() => this.accentFor(this.record()?.method ?? this.selected() ?? 'KNOWLEDGE_TEST'));
 
@@ -496,6 +613,28 @@ export class EvaluationWorkspace {
     if (result.ok) {
       // Nouvelle épreuve générée : on quitte le mode reprise.
       this.retryMode.set(false);
+    }
+  }
+
+  /**
+   * Relit l'épreuve dont la composition est en cours.
+   *
+   * L'appel ne fait que **lire** : c'est le serveur qui décide si la
+   * composition est validée, et l'interface ne fait que refléter ce qu'il
+   * dit.
+   */
+  async refresh(): Promise<void> {
+    const rec = this.record();
+    if (!rec) {
+      return;
+    }
+    this.refreshing.set(true);
+    try {
+      await this.data.refreshEvaluation(rec.id);
+      const origine = await this.data.evaluationOrigin(rec.id);
+      this.origin.set(origine);
+    } finally {
+      this.refreshing.set(false);
     }
   }
 

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import EvaluationMethod, EvaluationStatus, RemediationStatus
+from app.models.enums import EvaluationMethod, EvaluationOrigin, EvaluationStatus, RemediationStatus
 
 
 class EvaluationOpenIn(BaseModel):
@@ -44,6 +44,25 @@ class EvaluationOut(BaseModel):
     draft_saved_at: datetime | None
     opened_at: datetime | None
     submitted_at: datetime | None
+    #: Origine de l'épreuve : règles du serveur, ou composition par un agent.
+    origin: EvaluationOrigin = EvaluationOrigin.DETERMINISTE
+
+
+class EvaluationOriginOut(BaseModel):
+    """Origine d'une épreuve, et modèle qui l'a composée.
+
+    L'origine est une donnée du serveur : elle n'est jamais recomposée par
+    l'interface, et le modèle nommé est celui que la base a réellement
+    enregistré.
+    """
+
+    origin: EvaluationOrigin
+    version: int = 1
+    model: str | None = None
+    label: str
+    generated_at: str | None = None
+    agent_status: str = "NON_DEMANDE"
+    agent_message: str = ""
 
 
 class EvaluationRecordOut(BaseModel):
@@ -101,6 +120,9 @@ class CertificateOut(BaseModel):
     level_before: int
     level_after: int
     criteria: list[Any] = Field(default_factory=list)
+    #: Dossier de certification rédigé après la délivrance. Vide tant que
+    #: l'agent ne l'a pas produit : le certificat reste valable.
+    dossier: dict[str, Any] = Field(default_factory=dict)
     issued_at: datetime
 
 

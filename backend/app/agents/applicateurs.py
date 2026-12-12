@@ -29,8 +29,19 @@ from sqlalchemy.orm import Session
 #: Signature d'un applicateur : session, travail, contenu validé, exécution.
 Applicateur = Callable[[Session, Any, dict[str, Any], uuid.UUID], None]
 
+#: Signature d'un gestionnaire d'incident : session, travail, code d'erreur.
+#:
+#: Un incident, c'est l'impossibilité pour l'agent de produire son contenu :
+#: appel refusé, sortie non conforme, quota atteint, accord retiré. Le
+#: domaine doit alors **répondre** : une épreuve dont l'agent n'a rien
+#: produit reste une épreuve, et elle doit être servie quand même.
+Incident = Callable[[Session, Any, str], None]
+
 #: Applicateurs enregistrés, par nom d'agent.
 _APPLICATEURS: dict[str, Applicateur] = {}
+
+#: Gestionnaires d'incident enregistrés, par nom d'agent.
+_INCIDENTS: dict[str, Incident] = {}
 
 
 class ApplicationRefusee(Exception):
@@ -69,6 +80,24 @@ def obtenir(nom_agent: str) -> Applicateur | None:
     return _APPLICATEURS.get(nom_agent)
 
 
+def enregistrer_incident(nom_agent: str, incident: Incident) -> None:
+    """Enregistre le gestionnaire d'incident d'un agent.
+
+    Il est appelé quand l'agent **n'a rien produit** : appel refusé, sortie
+    non conforme, quota atteint, accord retiré. Le domaine doit alors se
+    débrouiller sans le contenu de l'agent — et le faire **explicitement**,
+    jamais en silence.
+    """
+    if nom_agent in _INCIDENTS:
+        raise ValueError(f"L'agent « {nom_agent} » a déjà un gestionnaire d'incident.")
+    _INCIDENTS[nom_agent] = incident
+
+
+def obtenir_incident(nom_agent: str) -> Incident | None:
+    """Gestionnaire d'incident d'un agent, s'il en a un."""
+    return _INCIDENTS.get(nom_agent)
+
+
 def noms() -> list[str]:
     """Agents qui possèdent un applicateur."""
     return sorted(_APPLICATEURS)
@@ -81,5 +110,9 @@ def charger() -> None:
     dépôt des travaux, et le worker dépend de ce registre — un import au
     niveau du module créerait un cycle.
     """
-    from app.agents import trainer  # noqa: F401  (enregistre l'applicateur)
+    from app.agents import (  # noqa: F401  (enregistrent l'applicateur)
+        certifier,
+        examiner,
+        trainer,
+    )
 

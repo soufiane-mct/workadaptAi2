@@ -16,6 +16,7 @@ import {
   ServerDataSource,
   ServerDrillVerdict,
   ServerEvaluation,
+  ServerEvaluationOrigin,
   ServerEvaluationRecord,
   ServerExport,
   ServerExportContent,
@@ -434,6 +435,10 @@ export class HttpServerApi extends ServerApi {
 
   evaluationReport(evaluationId: string): Promise<ServerEvaluationRecord> {
     return this.get(`/evaluations/epreuves/${evaluationId}/rapport`);
+  }
+
+  evaluationOrigin(evaluationId: string): Promise<ServerEvaluationOrigin> {
+    return this.get(`/evaluations/epreuves/${evaluationId}/origine`);
   }
 
   finalizeEvaluation(evaluationId: string): Promise<ServerFinalization> {

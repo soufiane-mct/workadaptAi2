@@ -68,12 +68,20 @@ class Agent:
     #:   document source, et le serveur recalcule le numéro de ligne ;
     #: - `ANCRE` : chaque élément produit doit s'ancrer sur une unité du
     #:   catalogue d'ancres fourni par le serveur, et le serveur refuse
-    #:   toute ancre inconnue.
+    #:   toute ancre inconnue ;
+    #: - `ELEMENT` : chaque élément produit doit désigner un item du
+    #:   catalogue d'épreuve fourni par le serveur ;
+    #: - `PREUVE` : chaque élément produit doit citer une preuve du
+    #:   dossier fourni par le serveur.
     #:
     #: Un curriculum n'est pas extrait d'un document : il est **composé**
     #: à partir d'un catalogue d'unités déjà écrit par le serveur. Lui
     #: demander une citation de ligne serait faux ; lui demander une ancre
     #: vérifiable est exact.
+    #:
+    #: De même, une épreuve n'est pas rédigée à partir de rien : elle est
+    #: composée à partir des items que le serveur a construits, et son
+    #: dossier de certification ne cite que des preuves qui existent.
     politique_citations: str = "DOCUMENT"
     #: Vrai si l'agent doit produire **la même sortie** pour **la même
     #: entrée**.
@@ -362,6 +370,216 @@ AGENT_FORMATEUR = declarer(
         description=(
             "Plan de curriculum personnalisé : choix et ordonnancement des "
             "unités du catalogue, avec objectif et raison par unité."
+        ),
+    )
+)
+
+
+class ElementExamen(BaseModel):
+    """Un item d'épreuve composé par l'agent « évaluateur ».
+
+    L'agent ne crée pas d'item : il compose un item **que le serveur lui a
+    proposé**, et il le désigne par son chemin exact. Un item qui ne fait
+    pas partie du catalogue fait rejeter la composition entière.
+
+    L'agent ne fournit **aucun** élément de barème : ni clé de correction,
+    ni points, ni thème attendu. Le barème reste au serveur — c'est une
+    décision, et l'agent ne décide de rien.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Chemin de l'item dans le document d'épreuve, repris tel quel.
+    element: str = Field(
+        min_length=1,
+        max_length=120,
+        description=(
+            "Chemin de l'item dans le document d'épreuve, repris **exactement** "
+            "tel qu'il figure dans le catalogue reçu (par exemple "
+            "« sections.1.questions.3 »). Toute autre valeur fait rejeter "
+            "la composition entière."
+        ),
+    )
+    #: Contexte professionnel dans lequel la question se pose.
+    situation: str = Field(
+        min_length=20,
+        max_length=1_200,
+        description=(
+            "Contexte professionnel concret dans lequel la question se pose : "
+            "un poste, une situation de travail, une contrainte réelle."
+        ),
+    )
+    #: Ce qu'une bonne réponse contient.
+    reponse_attendue: str = Field(
+        min_length=20,
+        max_length=2_000,
+        description=(
+            "Ce qu'une bonne réponse contient : les notions attendues, "
+            "explicitement, sans donner la réponse toute faite."
+        ),
+    )
+    #: Pourquoi cette réponse est celle qui est attendue.
+    justification: str = Field(
+        min_length=20,
+        max_length=1_200,
+        description=(
+            "Pourquoi cette réponse est celle qui est attendue : le critère "
+            "de réussite, en une phrase."
+        ),
+    )
+
+
+class ExaminerOutput(BaseModel):
+    """Sortie de l'agent « évaluateur » : la composition de l'épreuve.
+
+    La liste porte **exactement** les items que le serveur a proposés : le
+    serveur vérifie la couverture, et une composition incomplète ou
+    redondante est refusée dans son intégralité.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Items composés, dans l'ordre du catalogue du serveur.
+    items: list[ElementExamen] = Field(
+        min_length=1,
+        max_length=40,
+        description=(
+            "Un item par item composable reçu, dans l'ordre du catalogue, "
+            "sans doublon et sans oubli."
+        ),
+    )
+
+
+#: Agent « évaluateur ». Il compose les mises en situation et les corrigés
+#: des questions ouvertes ; il ne rédige ni la clé, ni le barème, et ne
+#: corrige rien.
+AGENT_EXAMINATEUR = declarer(
+    Agent(
+        nom="examiner",
+        version=1,
+        fichier_prompt="examiner_v1.md",
+        schema_sortie=ExaminerOutput,
+        cle_modele="quotidien",
+        max_tokens=4_096,
+        politique_citations="ELEMENT",
+        rejouable=True,
+        description=(
+            "Composition des mises en situation et des corrigés des questions "
+            "ouvertes d'une épreuve. Le barème et la correction restent au "
+            "serveur."
+        ),
+    )
+)
+
+
+class PreuveDossier(BaseModel):
+    """Une preuve mobilisée dans le dossier de certification.
+
+    `preuve` désigne une preuve **fournie par le serveur** : le dossier ne
+    peut pas mentionner une preuve qui n'existe pas dans l'évaluation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Identifiant de la preuve, repris tel quel.
+    preuve: str = Field(
+        min_length=1,
+        max_length=120,
+        description=(
+            "Identifiant de la preuve, repris **exactement** tel qu'il "
+            "figure dans la liste des preuves reçues (par exemple « p1 »). "
+            "Toute autre valeur fait rejeter le dossier."
+        ),
+    )
+    #: Ce que cette preuve atteste, dans le dossier.
+    portee: str = Field(
+        min_length=10,
+        max_length=800,
+        description=(
+            "Ce que cette preuve atteste, en une phrase : la compétence "
+            "concernée et ce qui a été vérifié."
+        ),
+    )
+
+
+class CertifierOutput(BaseModel):
+    """Sortie de l'agent « certificateur » : le dossier de certification.
+
+    Le dossier **décrit** ce qui est attesté. Il ne délivre rien : le
+    numéro de série, l'horodatage et l'audit sont produits par le serveur,
+    et le certificat n'existe qu'après une réussite.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Résumé du dossier, en quelques phrases.
+    resume: str = Field(
+        min_length=20,
+        max_length=1_200,
+        description=(
+            "En quelques phrases : ce que le collaborateur a démontré, sur "
+            "quoi cela s'appuie, et par quelle évaluation."
+        ),
+    )
+    #: Périmètre attesté : compétence, méthode, niveau.
+    perimetre: str = Field(
+        min_length=20,
+        max_length=1_200,
+        description=(
+            "Le périmètre **borné** de l'attestation : la compétence, la "
+            "méthode d'évaluation, la formation concernée et le niveau "
+            "atteint. N'annonce rien qui ne soit dans les faits reçus."
+        ),
+    )
+    #: Niveau atteint, tel que le serveur l'a calculé.
+    niveau: str = Field(
+        min_length=2,
+        max_length=600,
+        description=(
+            "Le niveau atteint, tel que le serveur l'a calculé, **formulé "
+            "en une phrase complète** qui rappelle l'échelle "
+            "(par exemple : « Niveau 70 sur 100, soit une maîtrise "
+            "partielle du domaine »). N'écris pas le seul nombre : "
+            "« 70 » seul ne dit pas sur quoi il porte."
+        ),
+    )
+    #: Preuves mobilisées, chacune citant une preuve du serveur.
+    preuves: list[PreuveDossier] = Field(
+        min_length=1,
+        max_length=20,
+        description=(
+            "Une entrée par preuve reçue, **chacune citée une fois**, dans "
+            "l'ordre de la liste reçue. Ne cite aucune preuve qui n'a pas "
+            "été reçue."
+        ),
+    )
+    #: Limites de l'attestation : ce que le certificat ne dit pas.
+    limites: list[str] = Field(
+        min_length=1,
+        max_length=8,
+        description=(
+            "Ce que cette attestation **ne dit pas** : compétences non "
+            "couvertes, contextes non testés, portée du certificat. Les "
+            "limites sont obligatoires."
+        ),
+    )
+
+
+#: Agent « certificateur ». Il rédige le dossier de certification à partir
+#: des preuves de l'évaluation ; le serveur délivre le certificat.
+AGENT_CERTIFICATEUR = declarer(
+    Agent(
+        nom="certifier",
+        version=1,
+        fichier_prompt="certifier_v1.md",
+        schema_sortie=CertifierOutput,
+        cle_modele="quotidien",
+        max_tokens=2_048,
+        politique_citations="PREUVE",
+        rejouable=True,
+        description=(
+            "Dossier de certification : périmètre attesté, niveau, preuves "
+            "mobilisées et limites. La délivrance reste au serveur."
         ),
     )
 )
