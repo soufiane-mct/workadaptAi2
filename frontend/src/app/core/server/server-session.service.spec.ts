@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { ServerApi, ServerTokenPair, ServerUser } from './server.contract';
+import { ServerApi, ServerLoginResponse, ServerTokenPair, ServerUser } from './server.contract';
 import { ServerSessionService } from './server-session.service';
 import { ServerTokenStore } from './server-token.store';
 
@@ -12,6 +12,7 @@ import { ServerTokenStore } from './server-token.store';
 describe('Session serveur', () => {
   let api: {
     login: ReturnType<typeof vi.fn>;
+    verifyMfa: ReturnType<typeof vi.fn>;
     register: ReturnType<typeof vi.fn>;
     refresh: ReturnType<typeof vi.fn>;
     logout: ReturnType<typeof vi.fn>;
@@ -22,6 +23,7 @@ describe('Session serveur', () => {
     localStorage.clear();
     api = {
       login: vi.fn(),
+      verifyMfa: vi.fn(),
       register: vi.fn(),
       refresh: vi.fn(),
       logout: vi.fn().mockResolvedValue(undefined),
@@ -47,19 +49,57 @@ describe('Session serveur', () => {
   }
 
   it('ouvre une session avec le rôle renvoyé par le serveur', async () => {
-    api.login.mockResolvedValue(coupleDeJetons());
+    api.login.mockResolvedValue(reponseDeConnexion());
     api.me.mockResolvedValue(compteDeBase());
 
-    const user = await session().login('nora.martin@exemple.fr', 'motdepasse1');
+    const issue = await session().login('nora.martin@exemple.fr', 'motdepasse1');
 
+    expect(issue.kind).toBe('session');
+    if (issue.kind !== 'session') {
+      return;
+    }
+    expect(issue.user.role).toBe('MANAGER');
+    expect(issue.user.name).toBe('Nora Martin');
+    expect(jetons().accessToken()).toBe('access-1');
+    expect(session().isAuthenticated()).toBe(true);
+  });
+
+  it('n’ouvre aucune session tant que le second facteur n’est pas vérifié', async () => {
+    api.login.mockResolvedValue({
+      ...reponseDeConnexion(),
+      mfa_required: true,
+      challenge: 'defi-1',
+      access_token: '',
+      refresh_token: '',
+    });
+
+    const issue = await session().login('nora.martin@exemple.fr', 'motdepasse1');
+
+    expect(issue.kind).toBe('mfa');
+    if (issue.kind !== 'mfa') {
+      return;
+    }
+    expect(issue.challenge).toBe('defi-1');
+    // Aucun jeton n'est conservé tant que la session n'est pas ouverte.
+    expect(jetons().hasSession()).toBe(false);
+    expect(session().isAuthenticated()).toBe(false);
+    expect(api.me).not.toHaveBeenCalled();
+  });
+
+  it('ouvre la session après un code de second facteur accepté', async () => {
+    api.verifyMfa.mockResolvedValue(reponseDeConnexion());
+    api.me.mockResolvedValue(compteDeBase());
+
+    const user = await session().verifyMfa('defi-1', '123456');
+
+    expect(api.verifyMfa).toHaveBeenCalledWith({ challenge: 'defi-1', code: '123456' });
     expect(user.role).toBe('MANAGER');
-    expect(user.name).toBe('Nora Martin');
     expect(jetons().accessToken()).toBe('access-1');
     expect(session().isAuthenticated()).toBe(true);
   });
 
   it('n’envoie jamais le mot de passe du serveur dans un registre local', async () => {
-    api.login.mockResolvedValue(coupleDeJetons());
+    api.login.mockResolvedValue(reponseDeConnexion());
     api.me.mockResolvedValue(compteDeBase());
 
     await session().login('nora.martin@exemple.fr', 'motdepasse1');
@@ -139,7 +179,7 @@ describe('Session serveur', () => {
   });
 
   it('révoque le jeton de rafraîchissement à la déconnexion', async () => {
-    api.login.mockResolvedValue(coupleDeJetons());
+    api.login.mockResolvedValue(reponseDeConnexion());
     api.me.mockResolvedValue(compteDeBase());
     await session().login('nora.martin@exemple.fr', 'motdepasse1');
 
@@ -161,7 +201,7 @@ describe('Session serveur', () => {
   });
 
   it('ferme une session par cookie sans jeton à transmettre', async () => {
-    api.login.mockResolvedValue(coupleDeJetonCookie());
+    api.login.mockResolvedValue({ ...reponseDeConnexion(), ...coupleDeJetonCookie() });
     api.me.mockResolvedValue(compteDeBase());
     await session().login('nora.martin@exemple.fr', 'motdepasse1');
 
@@ -182,14 +222,25 @@ function coupleDeJetons(): ServerTokenPair {
   };
 }
 
+/** Réponse de connexion classique : aucun second facteur demandé. */
+function reponseDeConnexion(): ServerLoginResponse {
+  return {
+    ...coupleDeJetons(),
+    mfa_required: false,
+    challenge: null,
+  };
+}
+
 /** Session par cookie httpOnly : le navigateur ne détient aucun jeton. */
-function coupleDeJetonCookie(): ServerTokenPair {
+function coupleDeJetonCookie(): ServerLoginResponse {
   return {
     access_token: '',
     refresh_token: '',
     token_type: 'bearer',
     expires_in: 900,
     mode: 'cookie',
+    mfa_required: false,
+    challenge: null,
   };
 }
 

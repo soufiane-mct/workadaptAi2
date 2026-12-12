@@ -241,18 +241,43 @@ def _rafraichir_catalogue(session: Session) -> None:
         return
 
 
+def exiger_second_facteur(utilisateur: User) -> None:
+    """Refuse l'accès aux espaces métier quand le second facteur manque.
+
+    Un rôle qui décide — administrateur, ressources humaines — ne décide
+    pas derrière un seul mot de passe. Tant que le second facteur n'est
+    pas activé, la seule chose que ce compte peut faire, c'est
+    l'activer : c'est pourquoi `/auth/me` et `/auth/mfa/*` restent
+    accessibles — ils ne passent pas par cette garde.
+    """
+    from app.services import mfa
+
+    if mfa.second_facteur_manquant(utilisateur.role, bool(utilisateur.mfa_enabled)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "La double authentification est exigée pour votre rôle. "
+                "Activez-la depuis l'écran « Sécurité » pour accéder aux espaces métier."
+            ),
+        )
+
+
 def require_validated_account(current_user: User = Depends(get_current_user)) -> User:
     """Garde : n'autorise que les comptes dont le rôle a été validé.
 
     Un compte inscrit attend une décision administrative : il peut lire son
     propre profil, mais pas les espaces métier. Le serveur est l'autorité :
     c'est lui qui refuse l'accès, pas l'écran qui le fait.
+
+    La garde applique aussi l'exigence de **double authentification** :
+    un rôle qui décide doit avoir activé son second facteur.
     """
     if current_user.role_validated_at is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Votre compte attend la validation d'un administrateur.",
         )
+    exiger_second_facteur(current_user)
     return current_user
 
 

@@ -16,6 +16,17 @@ export interface ServerRegistrationInput {
 }
 
 /**
+ * Issue d'une connexion.
+ *
+ * Elle a deux formes : la session est ouverte, ou un second facteur est
+ * demandé. Tant que le code n'est pas présenté, **aucune session
+ * n'existe** — c'est le serveur qui le décide, jamais l'écran.
+ */
+export type ServerLoginOutcome =
+  | { kind: 'session'; user: User }
+  | { kind: 'mfa'; challenge: string };
+
+/**
  * Session serveur : compte connecté, jetons et restauration.
  *
  * Le serveur est l'autorité : le rôle affiché vient de la réponse du
@@ -43,10 +54,36 @@ export class ServerSessionService {
   /** Vrai une fois la restauration tentée, quoi qu'elle ait produit. */
   readonly restored = this._restored.asReadonly();
 
-  /** Ouvre une session à partir d'une adresse e-mail et d'un mot de passe. */
-  async login(email: string, password: string): Promise<User> {
-    const pair = await this.api.login({ email: email.trim(), password });
-    this.tokens.save(pair);
+  /**
+   * Ouvre une session à partir d'une adresse e-mail et d'un mot de passe.
+   *
+   * Quand le serveur demande un second facteur, la session **n'est pas
+   * ouverte** : le résultat porte le défi à vérifier, et aucun jeton
+   * n'a été conservé.
+   */
+  async login(email: string, password: string): Promise<ServerLoginOutcome> {
+    const reponse = await this.api.login({ email: email.trim(), password });
+    if (reponse.mfa_required) {
+      if (!reponse.challenge) {
+        throw new Error('Le serveur a demandé un code de vérification sans fournir de défi.');
+      }
+      return { kind: 'mfa', challenge: reponse.challenge };
+    }
+    this.tokens.save(reponse);
+    const user = toUser(await this.api.me());
+    this._user.set(user);
+    return { kind: 'session', user };
+  }
+
+  /**
+   * Vérifie le code de second facteur et ouvre enfin la session.
+   *
+   * Le code est présenté avec le défi reçu à la connexion. Un code déjà
+   * utilisé est refusé par le serveur.
+   */
+  async verifyMfa(challenge: string, code: string): Promise<User> {
+    const reponse = await this.api.verifyMfa({ challenge, code });
+    this.tokens.save(reponse);
     const user = toUser(await this.api.me());
     this._user.set(user);
     return user;

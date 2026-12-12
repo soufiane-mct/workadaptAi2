@@ -31,6 +31,47 @@ export interface ServerTokenPair {
   mode?: 'bearer' | 'cookie';
 }
 
+/**
+ * Réponse de connexion.
+ *
+ * Elle a **deux formes**, et le champ `mfa_required` les distingue :
+ *
+ * - sans second facteur, les jetons sont présents, comme toujours ;
+ * - avec second facteur, **aucun jeton** n'est renvoyé : seul un défi est
+ *   fourni. Il ne porte aucun secret, et la session n'existe pas encore.
+ */
+export interface ServerLoginResponse extends ServerTokenPair {
+  /** Un second facteur est-il demandé ? */
+  mfa_required: boolean;
+  /** Défi de vérification, quand un second facteur est demandé. */
+  challenge: string | null;
+}
+
+/** État du second facteur d'un compte, tel que l'interface le montre. */
+export interface ServerMfaState {
+  /** Le second facteur est-il actif ? */
+  active: boolean;
+  /** Le second facteur est-il exigé pour ce rôle ? */
+  exigee: boolean;
+  /** Dernière vérification réussie, au format ISO. */
+  derniere_verification: string | null;
+}
+
+/**
+ * Enrôlement du second facteur.
+ *
+ * Le secret est renvoyé **une seule fois** : il doit être flasché dans
+ * l'application d'authentification, et le serveur ne le renvoie plus.
+ */
+export interface ServerMfaEnrollement {
+  /** Secret TOTP, en base32, à saisir dans l'application. */
+  secret: string;
+  /** Adresse `otpauth://` complète, pour les applications qui l'acceptent. */
+  uri: string;
+  /** Le second facteur est-il déjà actif ? */
+  active: boolean;
+}
+
 export interface ServerUser {
   id: string;
   email: string;
@@ -799,7 +840,27 @@ export abstract class ServerApi {
     job_title?: string | null;
   }): Promise<ServerTokenPair>;
 
-  abstract login(input: { email: string; password: string }): Promise<ServerTokenPair>;
+  abstract login(input: { email: string; password: string }): Promise<ServerLoginResponse>;
+
+  /**
+   * Vérifie le code de second facteur et ouvre enfin la session.
+   *
+   * Le défi est celui reçu à la connexion. Un code déjà utilisé est
+   * refusé par le serveur : le rejeu n'est pas possible.
+   */
+  abstract verifyMfa(input: { challenge: string; code: string }): Promise<ServerLoginResponse>;
+
+  /** État du second facteur du compte connecté. */
+  abstract mfaState(): Promise<ServerMfaState>;
+
+  /** Prépare l'enrôlement : renvoie le secret, une seule fois. */
+  abstract mfaEnroll(): Promise<ServerMfaEnrollement>;
+
+  /** Active le second facteur, après présentation d'un code correct. */
+  abstract mfaActivate(input: { secret: string; code: string }): Promise<ServerMfaState>;
+
+  /** Désactive le second facteur, après présentation d'un code correct. */
+  abstract mfaDisable(input: { code: string }): Promise<ServerMfaState>;
 
   abstract refresh(refreshToken: string): Promise<ServerTokenPair>;
 

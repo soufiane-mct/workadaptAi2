@@ -34,39 +34,76 @@
 
     @if (serverMode) {
       <form (submit)="submit($event)">
-        <label class="wa-field">
-          <span class="wa-field__label">Adresse professionnelle</span>
-          <input
-            class="wa-input"
-            type="email"
-            name="email"
-            autocomplete="username"
-            [value]="email()"
-            (input)="setEmail($any($event.target).value)"
-            placeholder="prenom.nom@exemple.fr"
-          />
-        </label>
+        @if (mfaStep()) {
+          <p class="mfa-notice">
+            <span class="material-symbols-outlined">phonelink_lock</span>
+            Un code de vérification est demandé. Saisissez le code affiché par votre
+            application d'authentification.
+          </p>
 
-        <label class="wa-field">
-          <span class="wa-field__label">Mot de passe</span>
-          <input
-            class="wa-input"
-            type="password"
-            name="password"
-            autocomplete="current-password"
-            [value]="password()"
-            (input)="setPassword($any($event.target).value)"
-          />
-        </label>
+          <label class="wa-field">
+            <span class="wa-field__label">Code de sécurité</span>
+            <input
+              class="wa-input"
+              type="text"
+              name="code"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              pattern="[0-9]*"
+              maxlength="8"
+              [value]="code()"
+              (input)="setCode($any($event.target).value)"
+              placeholder="123456"
+            />
+          </label>
 
-        @if (error()) {
-          <p class="server-error" role="alert">{{ error() }}</p>
+          @if (error()) {
+            <p class="server-error" role="alert">{{ error() }}</p>
+          }
+
+          <button class="submit" type="submit" [disabled]="busy()">
+            <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'verified_user' }}</span>
+            {{ busy() ? 'Vérification…' : 'Vérifier le code' }}
+          </button>
+
+          <button class="secondary" type="button" (click)="cancelMfa()">
+            Revenir à la connexion
+          </button>
+        } @else {
+          <label class="wa-field">
+            <span class="wa-field__label">Adresse professionnelle</span>
+            <input
+              class="wa-input"
+              type="email"
+              name="email"
+              autocomplete="username"
+              [value]="email()"
+              (input)="setEmail($any($event.target).value)"
+              placeholder="prenom.nom@exemple.fr"
+            />
+          </label>
+
+          <label class="wa-field">
+            <span class="wa-field__label">Mot de passe</span>
+            <input
+              class="wa-input"
+              type="password"
+              name="password"
+              autocomplete="current-password"
+              [value]="password()"
+              (input)="setPassword($any($event.target).value)"
+            />
+          </label>
+
+          @if (error()) {
+            <p class="server-error" role="alert">{{ error() }}</p>
+          }
+
+          <button class="submit" type="submit" [disabled]="busy()">
+            <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'login' }}</span>
+            {{ busy() ? 'Connexion…' : 'Se connecter' }}
+          </button>
         }
-
-        <button class="submit" type="submit" [disabled]="busy()">
-          <span class="material-symbols-outlined">{{ busy() ? 'hourglass_top' : 'login' }}</span>
-          {{ busy() ? 'Connexion…' : 'Se connecter' }}
-        </button>
       </form>
     } @else {
       <form (submit)="submit($event)">

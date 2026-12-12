@@ -1,0 +1,177 @@
+<div class="page">
+  <header class="page-head">
+    <div>
+      <h1>Sécurité du compte</h1>
+      <p>
+        Votre mot de passe protège votre compte. La double authentification y ajoute un code
+        à six chiffres, renouvelé toutes les trente secondes par votre application
+        d’authentification. Même si votre mot de passe est deviné, la session reste fermée
+        sans ce code.
+      </p>
+    </div>
+    <div class="page-head__actions">
+      @if (serverMode) {
+        @if (active()) {
+          <span class="wa-chip wa-chip--success">Double authentification active</span>
+        } @else {
+          <span class="wa-chip wa-chip--neutral">Double authentification inactive</span>
+        }
+        @if (required() && !active()) {
+          <span class="wa-chip wa-chip--warning">Exigée pour votre rôle</span>
+        }
+      }
+    </div>
+  </header>
+
+  @if (!serverMode) {
+    <section class="panel">
+      <h2>Double authentification</h2>
+      <p class="panel__sub">
+        Cette démonstration fonctionne entièrement dans le navigateur : aucun serveur n’est
+        connecté, et aucun second facteur réel ne peut être mis en place. La fonction
+        existe dans le produit déployé, où le serveur la vérifie à chaque connexion.
+      </p>
+    </section>
+  } @else {
+    <div class="split split--even">
+      <section class="panel">
+        <h2>Double authentification</h2>
+        <p class="panel__sub">
+          Le code est calculé par votre application d’authentification, sur votre téléphone.
+          Le serveur n’en connaît que la valeur attendue : il ne peut donc pas rejouer un
+          code déjà accepté.
+        </p>
+
+        @if (active()) {
+          <p class="note note--ok">
+            La double authentification est active. Un code vous sera demandé à chaque
+            connexion.
+          </p>
+          @if (state()?.derniere_verification; as derniere) {
+            <p class="wa-small wa-muted">
+              Dernière vérification réussie : {{ derniere | date: 'dd/MM/yyyy HH:mm' }}
+            </p>
+          }
+        } @else {
+          <p class="note note--info">
+            @if (required()) {
+              Votre rôle exige un second facteur. Tant qu’il n’est pas activé, les espaces
+              métier restent fermés : votre profil et cette page restent accessibles.
+            } @else {
+              La double authentification est facultative pour votre rôle, mais recommandée :
+              elle protège les espaces qui enregistrent des décisions.
+            }
+          </p>
+        }
+
+        @if (error()) {
+          <p class="note note--danger" role="alert">{{ error() }}</p>
+        }
+        @if (notice()) {
+          <p class="note note--ok" role="status">{{ notice() }}</p>
+        }
+
+        @if (!enrolment()) {
+          <div class="actions">
+            @if (active()) {
+              <button class="btn btn--danger" type="button" [disabled]="busy()" (click)="disable()">
+                <span class="material-symbols-outlined">phonelink_off</span>
+                Désactiver
+              </button>
+            } @else {
+              <button
+                class="btn btn--primary"
+                type="button"
+                [disabled]="busy()"
+                (click)="startEnrolment()"
+              >
+                <span class="material-symbols-outlined">phonelink_lock</span>
+                Activer la double authentification
+              </button>
+            }
+          </div>
+
+          @if (active()) {
+            <label class="wa-field">
+              <span class="wa-field__label">Code de sécurité</span>
+              <input
+                class="wa-input"
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="8"
+                [value]="code()"
+                (input)="setCode($any($event.target).value)"
+                placeholder="123456"
+              />
+            </label>
+            <p class="wa-small wa-muted">
+              Un code est exigé pour désactiver : un compte volé ne doit pas pouvoir supprimer
+              sa propre protection.
+            </p>
+          }
+        } @else {
+          <div class="enrolment">
+            <h3>Étape 1 — flasher le secret</h3>
+            <p class="wa-small wa-muted">
+              Ce secret n’est affiché qu’une fois. Copiez-le dans votre application
+              d’authentification, ou importez l’adresse ci-dessous. Le serveur ne pourra plus
+              vous le redonner.
+            </p>
+            <p class="secret">{{ enrolment()?.secret }}</p>
+            <p class="wa-small wa-muted">Adresse d’import :</p>
+            <p class="uri">{{ enrolment()?.uri }}</p>
+
+            <h3>Étape 2 — confirmer par un code</h3>
+            <label class="wa-field">
+              <span class="wa-field__label">Code affiché par l’application</span>
+              <input
+                class="wa-input"
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="8"
+                [value]="code()"
+                (input)="setCode($any($event.target).value)"
+                placeholder="123456"
+              />
+            </label>
+            <div class="actions">
+              <button class="btn btn--primary" type="button" [disabled]="busy()" (click)="activate()">
+                <span class="material-symbols-outlined">verified_user</span>
+                Activer
+              </button>
+              <button class="btn btn--ghost" type="button" (click)="cancelEnrolment()">
+                Annuler
+              </button>
+            </div>
+          </div>
+        }
+      </section>
+
+      <section class="panel">
+        <h2>Ce que cela change</h2>
+        <ul class="rules">
+          <li>Un mot de passe deviné ne suffit plus : le code fait défaut à la connexion.</li>
+          <li>Le code est renouvelé toutes les trente secondes et n’est valable qu’une fois.</li>
+          <li>Le secret est chiffré au repos dans la base : une fuite de la base ne donne pas les codes.</li>
+          <li>Le secret n’est jamais journalisé, et il n’est renvoyé qu’au moment de l’enrôlement.</li>
+          <li>Chaque enrôlement, activation, désactivation et code refusé est journalisé.</li>
+        </ul>
+
+        <h2>En cas de perte du téléphone</h2>
+        <p class="panel__sub">
+          Un administrateur peut réinitialiser le second facteur d’un compte. Cette demande
+          est tracée dans le journal d’audit, comme toute intervention sur un accès.
+        </p>
+
+        <h2>Ce que le serveur ne sait pas</h2>
+        <p class="panel__sub" style="margin-bottom: 0">
+          Il ne connaît pas votre code, seulement la clé qui permet de le recalculer et de
+          le comparer. Il ne voit pas votre application, et ne sait pas qui tient votre
+          téléphone.
+        </p>
+      </section>
+    </div>
+  }
+</div>

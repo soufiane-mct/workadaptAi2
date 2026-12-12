@@ -116,6 +116,7 @@ export class Shell implements OnInit, OnDestroy {
           title: 'Transversal',
           items: [
             { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
+            { label: 'Sécurité', icon: 'phonelink_lock', path: '/app/securite' },
             { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
           ],
         },
@@ -140,6 +141,7 @@ export class Shell implements OnInit, OnDestroy {
           title: 'Transversal',
           items: [
             { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
+            { label: 'Sécurité', icon: 'phonelink_lock', path: '/app/securite' },
             { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
           ],
         },
@@ -170,6 +172,7 @@ export class Shell implements OnInit, OnDestroy {
           title: 'Transversal',
           items: [
             { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
+            { label: 'Sécurité', icon: 'phonelink_lock', path: '/app/securite' },
             { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
           ],
         },
@@ -193,6 +196,7 @@ export class Shell implements OnInit, OnDestroy {
           { label: 'Profil professionnel', icon: 'person', path: '/app/profil' },
           { label: 'Entretien', icon: 'record_voice_over', path: '/app/entretien' },
           { label: 'Notifications', icon: 'notifications', path: '/app/notifications', badge: this.unread() },
+          { label: 'Sécurité', icon: 'phonelink_lock', path: '/app/securite' },
           { label: 'Confidentialité', icon: 'shield', path: '/app/confidentialite' },
         ],
       },

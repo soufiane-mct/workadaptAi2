@@ -228,9 +228,38 @@ class Settings(BaseSettings):
     #: ligne ne sert plus à rien : elle est purgée.
     rate_limit_counter_retention_days: int = 7
 
+    # ------------------------------------------------------------------ *
+    # Double authentification (TOTP)
+    # ------------------------------------------------------------------ *
+    #
+    # Les rôles dont le second facteur est **exigé**. La liste est vide
+    # par défaut : la double authentification est une décision
+    # d'exploitation, pas une surprise. Mais un déploiement en production
+    # **refuse de démarrer** si elle ne couvre pas l'administrateur et les
+    # ressources humaines : ces rôles décident, et une décision ne se
+    # prend pas derrière un seul mot de passe.
+    mfa_required_roles: str = ""
+
+    #: Clé de chiffrement du secret TOTP (clé Fernet).
+    #:
+    #: Vide : la clé est dérivée du secret de signature. C'est acceptable
+    #: en développement ; en production, une clé dédiée est recommandée,
+    #: parce qu'elle survit à une rotation du secret JWT.
+    mfa_encryption_key: str = ""
+
+    #: Durée de validité du défi de double authentification, en minutes.
+    #: Le défi ne porte aucun secret : il ne fait qu'identifier le compte
+    #: à vérifier, et expire vite.
+    mfa_challenge_minutes: int = 5
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def mfa_required_role_list(self) -> list[str]:
+        """Rôles dont le second facteur est exigé."""
+        return [role.strip().upper() for role in self.mfa_required_roles.split(",") if role.strip()]
 
     @property
     def llm_synthetic_organization_list(self) -> list[str]:

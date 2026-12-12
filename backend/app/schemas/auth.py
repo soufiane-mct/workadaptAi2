@@ -1,6 +1,7 @@
 """Contrats d'authentification."""
 
 import re
+from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -68,6 +69,91 @@ class LogoutInput(BaseModel):
     """
 
     refresh_token: str = Field(default="", max_length=200)
+
+
+class LoginOut(BaseModel):
+    """Réponse de connexion.
+
+    Elle porte **deux formes**, et le champ `mfa_required` les distingue :
+
+    - sans second facteur, les jetons sont ici, comme toujours ;
+    - avec second facteur, **aucun jeton** n'est renvoyé : seul un défi
+      est fourni. Il ne porte aucun secret, et expire en quelques
+      minutes. La session n'est ouverte qu'après la présentation d'un
+      code correct.
+    """
+
+    #: Un second facteur est-il demandé ?
+    mfa_required: bool = False
+    #: Défi de vérification, quand un second facteur est demandé.
+    challenge: str | None = None
+    #: Jeton d'accès. Vide quand un second facteur est demandé.
+    access_token: str = ""
+    #: Jeton de rafraîchissement. Vide quand un second facteur est demandé.
+    refresh_token: str = ""
+    token_type: str = "bearer"
+    expires_in: int = 0
+    #: Mode de session : `bearer` (jetons dans le corps) ou `cookie`.
+    mode: str = "bearer"
+
+
+class MfaEnrollementOut(BaseModel):
+    """Enrollement du second facteur.
+
+    Le secret est renvoyé **une seule fois**, au moment de l'enrollement :
+    c'est à la personne de le flasher dans son application, et le serveur
+    ne le journalise jamais.
+    """
+
+    #: Secret TOTP, en base32, à saisir dans l'application.
+    secret: str
+    #: Adresse `otpauth://` complète, pour les applications qui acceptent
+    #: une adresse plutôt qu'une saisie manuelle.
+    uri: str
+    #: Le second facteur est-il déjà actif ?
+    active: bool = False
+
+
+class MfaCodeIn(BaseModel):
+    """Code à six chiffres présenté par la personne."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    code: str = Field(min_length=6, max_length=12)
+
+    @field_validator("code")
+    @classmethod
+    def code_bien_forme(cls, value: str) -> str:
+        """Le code ne peut contenir que des chiffres, éventuellement séparés."""
+        nettoye = value.replace(" ", "").replace("-", "")
+        if not nettoye.isdigit():
+            raise ValueError("Le code de vérification ne contient que des chiffres.")
+        return nettoye
+
+
+class MfaActivationIn(MfaCodeIn):
+    """Activation du second facteur : le code flasché est présenté."""
+
+    #: Secret présenté par la personne, pour confirmer l'enrollement.
+    secret: str = Field(min_length=16, max_length=128)
+
+
+class MfaVerificationIn(MfaCodeIn):
+    """Vérification du second facteur : le défi et le code sont présentés."""
+
+    #: Défi reçu à la connexion.
+    challenge: str = Field(min_length=20, max_length=4000)
+
+
+class MfaEtatOut(BaseModel):
+    """État du second facteur d'un compte, tel que l'interface le montre."""
+
+    #: Le second facteur est-il actif ?
+    active: bool
+    #: Le second facteur est-il exigé pour ce rôle ?
+    exigee: bool
+    #: Date de la dernière vérification réussie, si elle existe.
+    derniere_verification: datetime | None = None
 
 
 class RefuseRoleIn(BaseModel):

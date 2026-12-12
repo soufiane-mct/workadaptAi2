@@ -32,6 +32,9 @@ import {
   ServerPendingAccounts,
   ServerPlatformDataSource,
   ServerProfile,
+  ServerLoginResponse,
+  ServerMfaEnrollement,
+  ServerMfaState,
   ServerProgram,
   ServerProgramOrigin,
   ServerPurgeReport,
@@ -96,8 +99,34 @@ export class HttpServerApi extends ServerApi {
     return this.post('/auth/register', input, false);
   }
 
-  login(input: { email: string; password: string }): Promise<ServerTokenPair> {
+  login(input: { email: string; password: string }): Promise<ServerLoginResponse> {
     return this.post('/auth/login', input, false);
+  }
+
+  /**
+   * Vérifie le code de second facteur et ouvre enfin la session.
+   *
+   * L'appel est **public** : à ce moment-là, aucune session n'existe
+   * encore — le défi n'est pas un jeton d'accès.
+   */
+  verifyMfa(input: { challenge: string; code: string }): Promise<ServerLoginResponse> {
+    return this.post('/auth/mfa/verify', input, false);
+  }
+
+  mfaState(): Promise<ServerMfaState> {
+    return this.get('/auth/mfa');
+  }
+
+  mfaEnroll(): Promise<ServerMfaEnrollement> {
+    return this.post('/auth/mfa/enroll', {});
+  }
+
+  mfaActivate(input: { secret: string; code: string }): Promise<ServerMfaState> {
+    return this.post('/auth/mfa/activate', input);
+  }
+
+  mfaDisable(input: { code: string }): Promise<ServerMfaState> {
+    return this.post('/auth/mfa/disable', input);
   }
 
   /**

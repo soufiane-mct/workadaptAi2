@@ -28,6 +28,16 @@ export interface RegistrationInput {
 }
 
 /**
+ * Issue d'une connexion par mot de passe.
+ *
+ * Deux formes : la session est ouverte, ou le serveur demande un second
+ * facteur. Tant que le code n'est pas présenté, aucune session n'existe.
+ */
+export type AuthLoginOutcome =
+  | { kind: 'session'; user: User }
+  | { kind: 'mfa'; challenge: string };
+
+/**
  * Session de l'application.
  *
  * Deux modes, une seule façade :
@@ -235,10 +245,26 @@ export class AuthService {
     }
   }
 
-  /** Connexion serveur : l'adresse et le mot de passe sont vérifiés par l'API. */
-  async loginWithPassword(email: string, password: string): Promise<User> {
+  /**
+   * Connexion serveur : l'adresse et le mot de passe sont vérifiés par l'API.
+   *
+   * Le serveur peut exiger un second facteur : dans ce cas, la session
+   * n'est **pas** ouverte, et le résultat porte le défi à vérifier.
+   */
+  async loginWithPassword(email: string, password: string): Promise<AuthLoginOutcome> {
     const session = this.requireServerSession();
     return session.login(email, password);
+  }
+
+  /**
+   * Vérifie le code de second facteur et ouvre enfin la session.
+   *
+   * Le code est présenté avec le défi reçu à la connexion. Un code déjà
+   * utilisé est refusé par le serveur.
+   */
+  async verifyMfaCode(challenge: string, code: string): Promise<User> {
+    const session = this.requireServerSession();
+    return session.verifyMfa(challenge, code);
   }
 
   /** Inscription serveur : le compte est créé par l'API, pas dans le navigateur. */

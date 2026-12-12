@@ -52,6 +52,36 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # ------------------------------------------------------------------ *
+    # Double authentification (TOTP)
+    # ------------------------------------------------------------------ #
+    #
+    # Le secret TOTP est **chiffré** au repos : une fuite de la base ne
+    # donne pas immédiatement les codes. Il n'est jamais journalisé, et il
+    # n'est renvoyé qu'au moment de l'enrollement.
+
+    #: Secret TOTP, chiffré. Absent tant que l'enrollement n'a pas commencé.
+    mfa_secret: Mapped[str | None] = mapped_column(
+        String(512), nullable=True, comment="Secret TOTP chiffre au repos"
+    )
+    #: Le second facteur est-il actif ?
+    mfa_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false", comment="Second facteur actif"
+    )
+    #: Date de l'activation du second facteur.
+    mfa_enrolled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, comment="Activation du second facteur"
+    )
+    #: Date de la dernière vérification réussie d'un code.
+    mfa_last_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, comment="Derniere verification reussie"
+    )
+    #: Empreinte du dernier code utilisé : elle empêche le rejeu d'un code
+    #: déjà accepté, y compris dans la fenêtre de tolérance.
+    mfa_last_code_hash: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, comment="Empreinte du dernier code utilise"
+    )
+
 
 class RefreshToken(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """Jeton de rafraîchissement opaque : seul son hachage est conservé."""

@@ -7,6 +7,8 @@ ne refuse pas ne protège rien.
 
 from __future__ import annotations
 
+import base64
+
 import pytest
 
 from app.core.config import Settings
@@ -15,6 +17,11 @@ from app.core.production_guard import (
     analyser,
     verifier,
 )
+
+#: Clé de chiffrement valide au sens de Fernet (32 octets en base64
+#: URL-safe). Elle est **fixe** : c'est une clé de test, jamais une clé de
+#: production, et elle ne chiffre rien de réel.
+CLE_FERNET_DE_TEST = base64.urlsafe_b64encode(b"0" * 32).decode("ascii")
 
 
 def configuration_production(**surcharges: object) -> Settings:
@@ -26,6 +33,8 @@ def configuration_production(**surcharges: object) -> Settings:
         "groq_api_key": "gsk_exemple_de_cle",
         "cors_origins": "https://workadapt.exemple.fr",
         "seed_password": "MotDePasseInitial2026!",
+        "mfa_required_roles": "ADMIN,RH",
+        "mfa_encryption_key": CLE_FERNET_DE_TEST,
     }
     valeurs.update(surcharges)
     return Settings(**valeurs)
@@ -105,6 +114,34 @@ def test_zdr_non_prouvee_est_un_avertissement_pas_un_blocage() -> None:
 
     assert verdict.anomalies == []
     assert any("rétention zéro" in avertissement for avertissement in verdict.avertissements)
+
+
+def test_double_authentification_non_exigee_pour_les_roles_qui_decident_refusee() -> None:
+    """L'administrateur et les ressources humaines décident : ils doivent
+    avoir un second facteur.
+    """
+    verdict = analyser(configuration_production(mfa_required_roles="MANAGER"))
+
+    assert any("MFA_REQUIRED_ROLES" in anomalie for anomalie in verdict.anomalies)
+
+
+def test_cle_de_chiffrement_invalide_refusee() -> None:
+    """Une clé mal formée ne se remarque qu'au premier enrôlement.
+
+    C'est le pire moment : elle doit être refusée au démarrage.
+    """
+    verdict = analyser(configuration_production(mfa_encryption_key="pas-une-cle-fernet"))
+
+    assert any("MFA_ENCRYPTION_KEY" in anomalie for anomalie in verdict.anomalies)
+
+
+def test_absence_de_cle_de_chiffrement_est_acceptee_en_production() -> None:
+    """Une clé dédiée est recommandée, pas obligatoire : la dérivation du
+    secret de signature reste possible, et c'est l'exploitant qui décide.
+    """
+    verdict = analyser(configuration_production(mfa_encryption_key=""))
+
+    assert verdict.anomalies == []
 
 
 def test_verifier_leve_une_exception_qui_renseigne_toutes_les_anomalies() -> None:

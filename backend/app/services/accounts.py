@@ -5,8 +5,10 @@ validité de sa session sont décidés ici, jamais dans le navigateur.
 """
 
 import uuid
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
+import jwt
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -214,6 +216,69 @@ def issue_token_pair(session: Session, user: User) -> TokenPair:
         refresh_token=refresh_token,
         expires_in=settings.access_token_minutes * 60,
     )
+
+
+# --------------------------------------------------------------------------
+# Double authentification
+# --------------------------------------------------------------------------
+
+
+def creer_defi_mfa(user: User) -> str:
+    """Crée le défi qui identifie le compte à vérifier.
+
+    Le défi ne porte **aucun secret** : il indique seulement *quel* compte
+    doit fournir un code, et il expire en quelques minutes. Il est signé
+    par le serveur, donc il ne peut pas être fabriqué.
+    """
+    maintenant = datetime.now(UTC)
+    payload = {
+        "sub": str(user.id),
+        "organization_id": str(user.organization_id),
+        "type": "mfa",
+        "iat": int(maintenant.timestamp()),
+        "exp": int((maintenant + timedelta(minutes=settings.mfa_challenge_minutes)).timestamp()),
+        "jti": uuid.uuid4().hex,
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+@dataclass(frozen=True)
+class DefiMfa:
+    """Ce que porte le défi de double authentification.
+
+    Il porte deux identifiants : le compte à vérifier et son
+    organisation. Les deux sont utiles : le compte est relu **dans** son
+    organisation, et le journal d'audit — qui est une donnée
+    cloisonnée — est écrit dans cette même organisation.
+    """
+
+    #: Compte à vérifier.
+    user_id: uuid.UUID
+    #: Organisation à laquelle ce compte appartient.
+    organization_id: uuid.UUID
+
+
+def lire_defi_mfa(defi: str) -> DefiMfa:
+    """Relit le défi et renvoie le compte à vérifier, et son organisation."""
+    try:
+        payload = jwt.decode(
+            defi,
+            settings.jwt_secret,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except jwt.PyJWTError as error:
+        raise InvalidRefreshToken(
+            "La demande de vérification a expiré. Reconnectez-vous."
+        ) from error
+    if payload.get("type") != "mfa":
+        raise InvalidRefreshToken("La demande de vérification n'est pas valide.")
+    try:
+        return DefiMfa(
+            user_id=uuid.UUID(str(payload["sub"])),
+            organization_id=uuid.UUID(str(payload["organization_id"])),
+        )
+    except (KeyError, ValueError, TypeError) as error:
+        raise InvalidRefreshToken("La demande de vérification n'est pas valide.") from error
 
 
 def rotate_token_pair(session: Session, refresh_token: str) -> TokenPair:

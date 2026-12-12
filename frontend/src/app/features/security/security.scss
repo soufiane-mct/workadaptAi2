@@ -1,0 +1,45 @@
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.enrolment {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--wa-border);
+}
+
+.enrolment h3 {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+}
+
+.enrolment h3:not(:first-child) {
+  margin-top: 16px;
+}
+
+.secret,
+.uri {
+  margin: 6px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--wa-border);
+  border-radius: 10px;
+  background: var(--wa-surface-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.uri {
+  font-size: 11px;
+}
+
+.rules {
+  margin: 0 0 16px;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--wa-ink-soft);
+}

@@ -146,6 +146,15 @@ export const routes: Routes = [
           import('./features/legal/confidentiality').then((m) => m.ConfidentialityPage),
       },
       {
+        // Sécurité du compte : double authentification. L'écran est ouvert à
+        // tous les rôles : c'est le serveur qui décide si le second facteur
+        // est exigé, et qui refuse l'accès aux espaces métier quand il
+        // manque.
+        path: 'securite',
+        title: 'Sécurité du compte — WorkAdapt AI',
+        loadComponent: () => import('./features/security/security').then((m) => m.SecurityPage),
+      },
+      {
         // La décision d'approuver un curriculum est réservée au superviseur :
         // aucun rôle technique ne peut le faire.
         path: 'validations',

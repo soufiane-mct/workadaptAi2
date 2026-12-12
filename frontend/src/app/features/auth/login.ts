@@ -39,6 +39,19 @@ export class Login {
   readonly error = signal('');
   readonly busy = signal(false);
 
+  /**
+   * Défi de second facteur, quand le serveur en demande un.
+   *
+   * Tant qu'il est vide, l'écran demande le mot de passe. Dès qu'il est
+   * rempli, il demande le code : les deux ne sont jamais demandés ensemble.
+   */
+  readonly challenge = signal<string | null>(null);
+  /** Code à six chiffres présenté par la personne. */
+  readonly code = signal('');
+
+  /** Vrai quand le code de second facteur est attendu. */
+  readonly mfaStep = computed(() => this.challenge() !== null);
+
   select(role: Role): void {
     this.selected.set(role);
   }
@@ -53,6 +66,13 @@ export class Login {
     this.error.set('');
   }
 
+  setCode(value: string): void {
+    // Seuls les chiffres sont conservés : le code est une suite de six
+    // chiffres, et le clavier du téléphone n'en propose pas d'autre.
+    this.code.set(value.replace(/\D/g, '').slice(0, 8));
+    this.error.set('');
+  }
+
   /**
    * Ouvre la session.
    *
@@ -63,6 +83,10 @@ export class Login {
   async submit(event: Event): Promise<void> {
     event.preventDefault();
     if (this.serverMode) {
+      if (this.mfaStep()) {
+        await this.submitMfa();
+        return;
+      }
       await this.submitServer();
       return;
     }
@@ -83,8 +107,15 @@ export class Login {
     this.busy.set(true);
     this.error.set('');
     try {
-      await this.auth.loginWithPassword(email, this.password());
+      const issue = await this.auth.loginWithPassword(email, this.password());
       this.password.set('');
+      if (issue.kind === 'mfa') {
+        // Le mot de passe est correct, mais la session n'est pas encore
+        // ouverte : un code de vérification est demandé.
+        this.challenge.set(issue.challenge);
+        this.code.set('');
+        return;
+      }
       this.navigate();
     } catch (error) {
       // Un rôle refusé est présenté par le serveur : son motif est affiché
@@ -93,6 +124,42 @@ export class Login {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /**
+   * Vérifie le code de second facteur.
+   *
+   * Le code est présenté au serveur avec le défi reçu : c'est lui qui
+   * décide si le code est valable, et s'il a déjà servi.
+   */
+  private async submitMfa(): Promise<void> {
+    const challenge = this.challenge();
+    if (!challenge) {
+      return;
+    }
+    if (this.code().length < 6) {
+      this.error.set('Saisissez le code à six chiffres affiché par votre application.');
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await this.auth.verifyMfaCode(challenge, this.code());
+      this.code.set('');
+      this.challenge.set(null);
+      this.navigate();
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Renonce au second facteur et revient à la demande du mot de passe. */
+  cancelMfa(): void {
+    this.challenge.set(null);
+    this.code.set('');
+    this.error.set('');
   }
 
   openRegisteredAccount(id: string): void {

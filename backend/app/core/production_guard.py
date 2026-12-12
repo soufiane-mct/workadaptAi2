@@ -20,6 +20,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from cryptography.fernet import Fernet
+
 from app.core.config import Settings, settings
 
 journal = logging.getLogger("workadapt.config")
@@ -29,6 +31,20 @@ SECRET_DEVELOPPEMENT = "dev-only-secret-workadapt-local-2026-change-me"
 
 #: Mot de passe du seed de démonstration.
 MOT_DE_PASSE_DEMO = "Demo2026!"
+
+
+def _cle_fernet_valide(cle: str) -> bool:
+    """Vrai si la clé fournie est une clé de chiffrement exploitable.
+
+    Une clé de chiffrement mal formée ne se remarque qu'au **premier
+    enrôlement**, ce qui est le pire moment : elle doit être refusée au
+    démarrage.
+    """
+    try:
+        Fernet(cle)
+    except (ValueError, TypeError):
+        return False
+    return True
 
 
 class ConfigurationInvalide(Exception):
@@ -115,6 +131,24 @@ def analyser(configuration: Settings | None = None) -> Verdict:
         anomalies.append(
             "Le mot de passe des comptes de démonstration est encore celui de "
             "la documentation (SEED_PASSWORD) : il est public."
+        )
+
+    roles_exiges = config.mfa_required_role_list
+    roles_manquants = [role for role in ("ADMIN", "RH") if role not in roles_exiges]
+    if roles_manquants:
+        anomalies.append(
+            "La double authentification n'est pas exigée pour le(s) rôle(s) "
+            f"{', '.join(roles_manquants)} (MFA_REQUIRED_ROLES) : ces rôles "
+            "décident, et une décision ne se prend pas derrière un seul mot "
+            "de passe."
+        )
+
+    cle_mfa = config.mfa_encryption_key.strip()
+    if cle_mfa and not _cle_fernet_valide(cle_mfa):
+        anomalies.append(
+            "La clé de chiffrement des secrets de double authentification "
+            "(MFA_ENCRYPTION_KEY) n'est pas une clé valide : elle doit "
+            "faire 32 octets encodés en base64 URL-safe."
         )
 
     if not config.llm_allow_real_data:
