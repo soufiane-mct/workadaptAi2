@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import Domain, TrainingFormat, TrainingRequestStatus
+from app.models.enums import Domain, ProgramOrigin, TrainingFormat, TrainingRequestStatus
 
 
 class TrainingRequestIn(BaseModel):
@@ -150,6 +150,53 @@ class ProgramOut(BaseModel):
     content: dict[str, Any]
     completion: dict[str, Any]
     version: int
+    # Origine du parcours : les règles du serveur, ou une composition
+    # proposée par un agent puis validée par le serveur. Cette valeur est
+    # décidée par le serveur.
+    origin: ProgramOrigin = ProgramOrigin.DETERMINISTE
+    generator_run_id: UUID | None = None
+
+
+class ProgramOriginOut(BaseModel):
+    """Origine d'un parcours, et traçabilité de sa production.
+
+    Le collaborateur et l'encadrant doivent pouvoir savoir, **par la
+    donnée**, si le parcours qu'ils lisent a été écrit par les règles du
+    serveur ou composé par un agent — et, dans ce cas, par quel modèle.
+    """
+
+    #: Origine du parcours, décidée par le serveur.
+    origin: ProgramOrigin
+    #: Version du parcours : elle est incrémentée à chaque modification.
+    version: int
+    #: Exécution d'agent à l'origine du parcours, si elle existe.
+    generator_run_id: UUID | None = None
+    #: Modèle **réellement** utilisé par l'agent, si le parcours est composé.
+    model: str | None = None
+    #: Libellé lisible, destiné à l'interface.
+    libelle: str
+
+
+class CurriculumAgentOut(BaseModel):
+    """État de l'agent formateur pour une demande de formation.
+
+    Un travail en attente est dit « en attente » : il n'est jamais présenté
+    comme un curriculum. Un curriculum indisponible laisse le parcours
+    déterministe en place, et le collaborateur voit pourquoi.
+    """
+
+    #: État de l'agent (`NON_DEMANDE`, `EN_ATTENTE`, `EN_COURS`, `PRET`, …).
+    statut: str
+    #: Message lisible, en français.
+    message: str
+    #: Code d'erreur, sans contenu ni donnée personnelle.
+    code_erreur: str | None = None
+    #: Identifiant du travail, pour la traçabilité.
+    job_id: str | None = None
+    #: Date de fin du travail, si le travail est terminé.
+    termine_le: str | None = None
+    #: Plan produit par l'agent, s'il a été validé par le serveur.
+    plan: dict[str, Any] | None = None
 
 
 class TrainingProgressOut(BaseModel):

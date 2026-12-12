@@ -51,6 +51,13 @@ import { WorkspaceBase } from './workspace-base';
             <h2 style="margin-top: 8px">{{ current.title }}</h2>
             <p class="ws-panel__sub">{{ current.brief }}</p>
 
+            @if (activeUnit()?.reason; as raison) {
+              <p class="ws-unit__reason">
+                <span class="material-symbols-outlined">lightbulb</span>
+                <span><strong>Pourquoi ce jalon :</strong> {{ raison }}</span>
+              </p>
+            }
+
             <h3 class="sub">Tâches du jalon</h3>
             <div class="tasks">
               @for (task of current.tasks; track task; let index = $index) {

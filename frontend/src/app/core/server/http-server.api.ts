@@ -12,6 +12,7 @@ import {
   ServerCollectionEvent,
   ServerCollectionRun,
   ServerConsent,
+  ServerCurriculumAgent,
   ServerDataSource,
   ServerDrillVerdict,
   ServerEvaluation,
@@ -30,6 +31,7 @@ import {
   ServerPlatformDataSource,
   ServerProfile,
   ServerProgram,
+  ServerProgramOrigin,
   ServerPurgeReport,
   ServerRemediation,
   ServerRhBoucle,
@@ -298,6 +300,26 @@ export class HttpServerApi extends ServerApi {
 
   trainingProgram(requestId: string): Promise<ServerProgram> {
     return this.get(`/formations/demandes/${requestId}/programme`);
+  }
+
+  /**
+   * Origine du parcours : règles du serveur, ou composition par un agent.
+   *
+   * Le modèle ayant composé le curriculum vient du serveur : le
+   * navigateur ne l'invente jamais.
+   */
+  trainingProgramOrigin(requestId: string): Promise<ServerProgramOrigin> {
+    return this.get(`/formations/demandes/${requestId}/programme/origine`);
+  }
+
+  /**
+   * Demande une recomposition du curriculum par l'agent formateur.
+   *
+   * L'appel au modèle se fait dans le worker : cette route ne fait
+   * qu'échanger la demande et renvoyer un statut.
+   */
+  regenerateTrainingProgram(requestId: string): Promise<ServerCurriculumAgent> {
+    return this.post(`/formations/demandes/${requestId}/programme/regenerer`, {});
   }
 
   trainingProgress(requestId: string): Promise<ServerTrainingProgress> {

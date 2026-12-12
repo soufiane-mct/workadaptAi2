@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import employee_id_de, require_role, require_validated_account
 from app.core.db import get_db
 from app.models import (
+    AgentRun,
     EmployeeProfile,
     EvaluationRecord,
     Program,
@@ -24,12 +25,14 @@ from app.models import (
     TrainingRequest,
     User,
 )
-from app.models.enums import Domain, Role
+from app.models.enums import Domain, ProgramOrigin, Role
 from app.schemas.training import (
     CapstoneIn,
+    CurriculumAgentOut,
     DrillAnswersIn,
     DrillQuestionVerdictOut,
     DrillVerdictOut,
+    ProgramOriginOut,
     ProgramOut,
     StepEvidenceIn,
     StepEvidenceOut,
@@ -44,6 +47,7 @@ from app.services import equipe as equipe_service
 from app.services.drill_scoring import DeckIntrouvable
 from app.services.training import (
     ConsentSuspended,
+    CurriculumNonRegenerable,
     DuplicateRequest,
     InvalidTransition,
     MasteryNotReached,
@@ -51,6 +55,7 @@ from app.services.training import (
     NotInTeam,
     NotRequestOwner,
     StepNotValidated,
+    TransfertIABloque,
     UnknownGap,
     UnknownRequest,
 )
@@ -338,6 +343,110 @@ def lire_programme(
         content=drill_scoring.sans_bareme(dict(program.content)),
         completion=dict(program.completion),
         version=program.version,
+        origin=program.origin,
+        generator_run_id=program.generator_run_id,
+    )
+
+
+def _origine_programme(session: Session, program: Program) -> ProgramOriginOut:
+    """Origine d'un parcours, et modèle qui l'a composé.
+
+    L'origine est une donnée du parcours, pas une promesse d'interface :
+    elle vient de la base, et elle est décidée par le serveur.
+    """
+    model: str | None = None
+    if program.generator_run_id is not None:
+        run = session.get(AgentRun, program.generator_run_id)
+        if run is not None:
+            model = run.model
+    if program.origin == ProgramOrigin.AGENT:
+        libelle = (
+            f"Curriculum composé par le modèle {model}"
+            if model
+            else "Curriculum composé par un agent, validé par le serveur"
+        )
+    else:
+        libelle = "Curriculum écrit par les règles du serveur"
+    return ProgramOriginOut(
+        origin=program.origin,
+        version=program.version,
+        generator_run_id=program.generator_run_id,
+        model=model,
+        libelle=libelle,
+    )
+
+
+@router.get("/demandes/{request_id}/programme/origine", response_model=ProgramOriginOut)
+def lire_origine_programme(
+    request_id: uuid.UUID,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(require_validated_account),
+) -> ProgramOriginOut:
+    """Origine du parcours : règles du serveur, ou composition par un agent."""
+    request = _lire_demande(session, request_id, current_user)
+    program = training.programme(session, request.id)
+    return _origine_programme(session, program)
+
+
+@router.post(
+    "/demandes/{request_id}/programme/regenerer",
+    response_model=CurriculumAgentOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def regenerer_programme(
+    request_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> CurriculumAgentOut:
+    """Demande à l'agent formateur de recomposer le curriculum.
+
+    Le service HTTP ne fait qu'échanger la demande et renvoyer un statut :
+    l'appel au modèle se fait dans le **worker**, dans un processus dédié.
+
+    Le parcours déterministe reste appliqué tant que l'agent n'a rien
+    produit : une régénération demandée ne retire jamais le filet de
+    sécurité.
+    """
+    from app.agents import trainer
+
+    try:
+        request = training.regenerer_programme(
+            session,
+            request_id=request_id,
+            employee_id=employee_id,
+        )
+    except UnknownRequest as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+    except NotRequestOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette demande de formation ne vous appartient pas.",
+        ) from error
+    except CurriculumNonRegenerable as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Le parcours de cette demande n'est plus recomposable : "
+                "il est déjà commencé ou terminé."
+            ),
+        ) from error
+    except TransfertIABloque as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+    etat = trainer.etat(session, request.id)
+    return CurriculumAgentOut(
+        statut=str(etat.get("statut")),
+        message=str(etat.get("message")),
+        code_erreur=etat.get("code_erreur"),
+        job_id=etat.get("job_id"),
+        termine_le=etat.get("termine_le"),
+        plan=etat.get("plan"),
     )
 
 

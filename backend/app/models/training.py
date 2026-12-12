@@ -28,7 +28,7 @@ from app.db.base import (
     UUIDPrimaryKeyMixin,
     enum_type,
 )
-from app.models.enums import TrainingFormat, TrainingRequestStatus
+from app.models.enums import ProgramOrigin, TrainingFormat, TrainingRequestStatus
 
 
 class TrainingRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
@@ -121,6 +121,25 @@ class Program(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     completion: Mapped[dict[str, Any]] = mapped_column(JSONType, nullable=False, default=dict)
     version: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    # Origine du parcours : les règles du serveur, ou une composition
+    # proposée par un agent puis validée par le serveur. Cette valeur est
+    # **décidée par le serveur** : elle n'est jamais recopiée depuis la
+    # sortie du modèle.
+    origin: Mapped[ProgramOrigin] = mapped_column(
+        enum_type(ProgramOrigin, "program_origin"),
+        nullable=False,
+        default=ProgramOrigin.DETERMINISTE,
+        server_default=ProgramOrigin.DETERMINISTE.value,
+        comment="Origine du parcours : règles du serveur ou composition par un agent",
+    )
+    # Exécution d'agent qui a produit ce parcours. Elle est **effacée** si
+    # la trace d'exécution disparaît : le parcours, lui, reste valide.
+    generator_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Exécution d'agent ayant composé le parcours",
+    )
 
 
 class TrainingProgress(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):

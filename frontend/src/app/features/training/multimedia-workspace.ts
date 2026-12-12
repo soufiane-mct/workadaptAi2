@@ -62,6 +62,13 @@ interface MultimediaUnitState {
             </div>
           </section>
 
+          @if (activeUnit()?.reason; as raison) {
+            <p class="ws-unit__reason">
+              <span class="material-symbols-outlined">lightbulb</span>
+              <span><strong>Pourquoi cet épisode :</strong> {{ raison }}</span>
+            </p>
+          }
+
           <section class="ws-panel">
             <span class="ws-tag">Objectif de l’épisode</span>
             <p class="wa-small" style="margin: 8px 0 0">{{ ep.objective }}</p>

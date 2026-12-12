@@ -36,7 +36,7 @@ import {
   TrainingRequest,
   User,
 } from '../models';
-import { ServerApi, ServerStepEvidence } from './server.contract';
+import { ServerApi, ServerCurriculumAgent, ServerStepEvidence } from './server.contract';
 import {
   toAgentCvStatus,
   toAuditEntry,
@@ -348,7 +348,19 @@ export class ServerDataService {
         this.api.trainingProgram(demande.id),
       );
       if (programme) {
-        programmes.push(toProgram(programme));
+        const parcours = toProgram(programme);
+        // Le modèle ayant composé le curriculum vient du serveur : il n'est
+        // jamais déduit du contenu, et il n'est demandé que lorsqu'un
+        // agent a réellement produit le parcours.
+        if (programme.origin === 'AGENT') {
+          const origine = await this.tryOrUndefined(() =>
+            this.api.trainingProgramOrigin(demande.id),
+          );
+          if (origine?.model) {
+            parcours.generatorModel = origine.model;
+          }
+        }
+        programmes.push(parcours);
       }
       const progression = await this.tryOrUndefined(() =>
         this.api.trainingProgress(demande.id),
@@ -590,6 +602,16 @@ export class ServerDataService {
     await this.loadTrainingDetails([demande]);
     await this.refreshGaps();
     return demande;
+  }
+
+  /**
+   * Demande à l'agent formateur de recomposer le curriculum.
+   *
+   * L'appel au modèle se fait dans le worker : cette méthode ne fait
+   * qu'échanger la demande et renvoyer le statut du travail déposé.
+   */
+  async regenerateTrainingProgram(requestId: string): Promise<ServerCurriculumAgent> {
+    return this.api.regenerateTrainingProgram(requestId);
   }
 
   /** Démarre un parcours approuvé. */

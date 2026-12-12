@@ -52,6 +52,13 @@ interface CollaborativeUnitState {
                 </div>
               </div>
 
+              @if (activeUnit()?.reason; as raison) {
+                <p class="ws-unit__reason">
+                  <span class="material-symbols-outlined">lightbulb</span>
+                  <span><strong>Pourquoi ce sprint :</strong> {{ raison }}</span>
+                </p>
+              }
+
               <h3 class="sub">Rôles et responsabilités</h3>
               <div class="roles">
                 @for (role of current.roles; track role.name) {

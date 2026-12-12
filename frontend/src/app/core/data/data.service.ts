@@ -947,6 +947,34 @@ export class DataService {
     this.trainingService.requestChanges(input);
   }
 
+  /**
+   * Demande une recomposition du curriculum par l'agent formateur.
+   *
+   * L'appel au modèle se fait **côté serveur**, dans le worker : le
+   * navigateur ne joint aucun modèle, et n'appelle aucun fournisseur.
+   * La méthode renvoie un état lisible : un travail en attente n'est
+   * jamais présenté comme un curriculum.
+   */
+  regenerateTrainingProgram(requestId: string): MaybePromise<{ ok: boolean; message: string }> {
+    if (this.server) {
+      return this.server
+        .regenerateTrainingProgram(requestId)
+        .then((etat) => ({ ok: etat.statut !== 'INDISPONIBLE', message: etat.message }))
+        .catch((error: unknown) => ({
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : 'La recomposition du curriculum n’a pas pu être demandée.',
+        }));
+    }
+    return {
+      ok: false,
+      message:
+        'La recomposition par un agent n’est disponible qu’en mode serveur : le parcours écrit par les règles du serveur reste appliqué.',
+    };
+  }
+
   startTraining(requestId: string): MaybePromise<void> {
     if (this.server) {
       return this.server.startTraining(requestId);

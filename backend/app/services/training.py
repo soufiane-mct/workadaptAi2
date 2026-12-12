@@ -44,15 +44,17 @@ from app.models.enums import (
     Domain,
     GapBasis,
     GapLifecycle,
+    ProgramOrigin,
     SkillChangeCause,
     SkillSource,
     TrainingFormat,
     TrainingRequestStatus,
 )
-from app.services import analysis, audit, drill_scoring, notifications
+from app.services import analysis, audit, curriculum, drill_scoring, notifications
 from app.services import equipe as equipe_service
 from app.services.drill_scoring import VerdictDeck
 from app.services.knowledge import knowledge_for
+from app.services.profile import consentement_ia, transfert_ia_autorise
 from app.services.training_content import (
     BuildContext,
     apply_modification,
@@ -116,6 +118,32 @@ class InvalidTransition(Exception):
 
 class StepNotValidated(Exception):
     """La preuve de l'étape n'a pas été validée par l'agent."""
+
+
+class CurriculumNonRegenerable(Exception):
+    """La demande n'est pas dans un état où le curriculum peut être recomposé.
+
+    Un parcours **en cours** ou **terminé** n'est jamais remplacé : la
+    progression déjà créditée, et les preuves déjà déposées, resteraient
+    sans objet.
+    """
+
+
+class TransfertIABloque(Exception):
+    """Le transfert vers le fournisseur IA n'est pas autorisé.
+
+    Deux causes, distinctes et également bloquantes : le collaborateur
+    n'a pas consenti au transfert vers Groq (hors Union européenne), ou la
+    rétention zéro du compte n'est pas prouvée. Dans les deux cas, aucune
+    donnée ne part, et le parcours déterministe reste appliqué.
+    """
+
+    #: Cause du blocage, exposée à l'interface.
+    code: str = "TRANSFERT_IA_BLOQUE"
+
+    def __init__(self, message: str, *, code: str = "TRANSFERT_IA_BLOQUE") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class MasteryNotReached(Exception):
@@ -473,6 +501,178 @@ def demander_formation(
         session.commit()
         session.refresh(request)
     return request
+
+
+# --- Composition du curriculum par un agent --------------------------------
+
+#: États dans lesquels un curriculum peut être recomposé par un agent.
+#: Un parcours **en cours** ou **terminé** n'est jamais remplacé : la
+#: progression créditée et les preuves déposées resteraient sans objet.
+ETATS_REGENERABLES = (
+    TrainingRequestStatus.PENDING,
+    TrainingRequestStatus.CHANGES_REQUESTED,
+    TrainingRequestStatus.APPROVED,
+)
+
+
+def _contexte_de(session: Session, request: TrainingRequest) -> BuildContext:
+    """Contexte de construction du parcours d'une demande.
+
+    Il est reconstruit à partir de l'écart et de la compétence : c'est la
+    même source que celle qui a servi à écrire le parcours d'origine.
+    """
+    gap = session.get(SkillGap, request.gap_id)
+    skill = session.get(Skill, gap.skill_id) if gap is not None else None
+    if gap is None or skill is None:
+        raise UnknownRequest()
+    return BuildContext(
+        request_id=str(request.id),
+        format=request.format,
+        skill_code=skill.code,
+        skill_label=skill.label,
+        subject=_sujet(skill.code, skill.label),
+        domain=_domaine_du_collaborateur(session, request.employee_id),
+        level_from=gap.current_level,
+        level_to=gap.target_level,
+        weekly_hours=HEURES_HEBDOMADAIRES,
+    )
+
+
+def regenerer_programme(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    employee_id: str,
+    donnees_reelles: bool = True,
+    commit: bool = True,
+) -> TrainingRequest:
+    """Dépose le travail de composition du curriculum dans la file.
+
+    Le service HTTP ne fait qu'échanger une demande et renvoyer un statut :
+    l'appel au modèle se fait dans le **worker**, dans un processus dédié.
+
+    Le parcours déterministe reste en place tant que l'agent n'a rien
+    produit : une régénération demandée ne retire jamais le filet de
+    sécurité.
+    """
+    request = demande_du_collaborateur(session, request_id, employee_id)
+    if request.status not in ETATS_REGENERABLES:
+        raise CurriculumNonRegenerable()
+
+    # Le transfert vers Groq est un accord **distinct** : son absence
+    # bloque la régénération avant même le dépôt du travail.
+    if not consentement_ia(session, employee_id):
+        raise TransfertIABloque(
+            "Le transfert de données vers le fournisseur IA (Groq, hors UE) "
+            "n'est pas autorisé pour ce collaborateur.",
+            code="CONSENTEMENT_IA_RETIRE",
+        )
+    if donnees_reelles and not transfert_ia_autorise(session, employee_id):
+        raise TransfertIABloque(
+            "Le transfert de données réelles vers le fournisseur IA (Groq, "
+            "hors UE) reste bloqué tant que la rétention zéro du compte n'est "
+            "pas prouvée.",
+            code="DONNEES_REELLES_BLOQUEES",
+        )
+
+    program = programme(session, request.id)
+    from app.agents import trainer
+
+    trainer.deposer_regeneration(
+        session,
+        demande=request,
+        programme=dict(program.content),
+        donnees_reelles=donnees_reelles,
+    )
+
+    if commit:
+        session.commit()
+        session.refresh(request)
+    return request
+
+
+def appliquer_plan(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    plan: dict[str, Any],
+    run_id: uuid.UUID,
+) -> Program:
+    """Applique un plan d'agent au parcours d'une demande.
+
+    Le plan a déjà passé le **schéma strict**. Il est ici soumis aux
+    **invariants du domaine** : ancres connues, durée suffisante, unités
+    suffisantes, raison par unité, cohérence avec l'écart.
+
+    Un plan invalide lève `CurriculumInvalide` : le parcours déterministe
+    reste alors en place, et le collaborateur voit pourquoi l'agent n'a
+    rien produit.
+    """
+    request = demande(session, request_id)
+    program = programme(session, request.id)
+    ctx = _contexte_de(session, request)
+    contenu = dict(program.content)
+
+    ancres = curriculum.ancres_du_programme(contenu)
+    minutes_cible = curriculum.minutes_cible_du_programme(contenu)
+    #: Les niveaux du produit sont des **pourcentages** : l'écart à couvrir
+    #: est donc une différence de points, pas une différence de rangs.
+    ecart_niveau = max(0, ctx.level_to - ctx.level_from)
+
+    curriculum.valider_plan(
+        plan,
+        ancres,
+        minutes_cible=minutes_cible,
+        unites_minimales=curriculum.UNITES_MINIMALES,
+        ecart_niveau=ecart_niveau,
+    )
+    nouveau = curriculum.assembler_programme(contenu, plan, ancres, ctx=ctx)
+    unites = program_units(nouveau)
+
+    program.content = nouveau
+    program.title = nouveau["title"]
+    program.duration_minutes = sum(unit["minutes"] for unit in unites)
+    program.completion = nouveau["completion"]
+    program.version += 1
+    program.origin = ProgramOrigin.AGENT
+    program.generator_run_id = run_id
+
+    request.estimated_hours = float(nouveau["estimatedHours"])
+
+    # La progression repart à zéro : les unités ont changé, les preuves
+    # déjà déposées ne portaient plus sur les mêmes contenus.
+    progress = progression(session, request.id)
+    progress.units = _unites_vierges(nouveau)
+    progress.percent = 0
+    progress.current_unit_id = None
+    progress.notes = {"capstoneSubmitted": False, "capstoneValidated": False}
+    progress.completed_at = None
+
+    notifications.notifier(
+        session,
+        employee_id=request.employee_id,
+        type=AppNotificationType.TRAINING_SUBMITTED,
+        title=f"Curriculum recomposé : {nouveau['title']}",
+        message=(
+            f"{request.format.value} · {nouveau['estimatedHours']} h · "
+            f"{len(unites)} unités, composées par l'agent et validées par le "
+            "serveur. En attente de validation du superviseur."
+        ),
+        audience=["MANAGER", "EMPLOYEE"],
+        link=f"/app/validations/{request.id}",
+    )
+    audit.journaliser(
+        session,
+        actor="Agent formateur (composition du curriculum)",
+        action="Recomposition du parcours",
+        target=str(request.id),
+        detail=(
+            f"{nouveau['title']} — {len(unites)} unités, "
+            f"{nouveau['estimatedHours']} h, version {program.version}."
+        ),
+        employee_id=request.employee_id,
+    )
+    return program
 
 
 # --- Décision du superviseur ------------------------------------------------

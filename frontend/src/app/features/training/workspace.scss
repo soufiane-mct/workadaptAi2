@@ -53,6 +53,45 @@ a.ws-badge:hover {
   background: rgba(255, 255, 255, 0.28);
 }
 
+/**
+ * Badge d'origine : le parcours a été composé par un agent, et le serveur
+ * l'a validé. Le style le distingue du parcours écrit par ses propres
+ * règles — il ne s'affiche que dans ce cas.
+ */
+.ws-badge--agent {
+  background: rgba(255, 255, 255, 0.3);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.ws-badge--agent .material-symbols-outlined {
+  font-size: 15px;
+}
+
+/**
+ * Raison de présence d'une unité.
+ *
+ * Elle n'est affichée que si le serveur l'a validée : l'interface ne
+ * fabrique jamais de justification.
+ */
+.ws-unit__reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--ws-accent-soft, var(--wa-primary-soft));
+  border: 1px solid var(--wa-border);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--wa-ink);
+}
+
+.ws-unit__reason .material-symbols-outlined {
+  font-size: 17px;
+  color: var(--ws-accent, var(--wa-primary));
+}
+
 .ws-progress {
   margin-top: 14px;
   height: 8px;

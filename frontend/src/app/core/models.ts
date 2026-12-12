@@ -610,6 +610,15 @@ export interface ComplementaryActivity {
   minutes: number;
 }
 
+/**
+ * Origine d'un parcours : les règles du serveur, ou une composition
+ * proposée par un agent puis validée par le serveur.
+ *
+ * Cette valeur vient de la **donnée** : elle n'est jamais déduite par
+ * l'interface, et elle est décidée par le serveur.
+ */
+export type ProgramOrigin = 'DETERMINISTE' | 'AGENT';
+
 interface ProgramBase {
   id: string;
   requestId: string;
@@ -630,6 +639,48 @@ interface ProgramBase {
   recommendedEvaluation: EvaluationMethod[];
   status: ProgramStatus;
   generatedAt: string;
+  /**
+   * Origine du parcours. Un parcours écrit par les règles du serveur ne
+   * porte pas de badge : l'interface ne montre l'agent que lorsqu'il a
+   * réellement produit quelque chose.
+   */
+  origin: ProgramOrigin;
+  /** Version du parcours : elle est incrémentée à chaque modification. */
+  version: number;
+  /** Exécution d'agent à l'origine du parcours, si elle existe. */
+  generatorRunId?: string;
+  /** Modèle **réellement** utilisé par l'agent, si le parcours est composé. */
+  generatorModel?: string;
+}
+
+/**
+ * Origine d'un parcours, lue par l'interface.
+ *
+ * Elle porte le modèle qui a composé le parcours : c'est cette donnée
+ * qui permet d'afficher « généré par le modèle X », sans le recomposer
+ * côté navigateur.
+ */
+export interface TrainingProgramOrigin {
+  origin: ProgramOrigin;
+  version: number;
+  generatorRunId: string | null;
+  model: string | null;
+  /** Libellé lisible, destiné à l'interface. */
+  libelle: string;
+}
+
+/**
+ * État de l'agent formateur pour une demande de formation.
+ *
+ * Un travail en attente est dit « en attente » : il n'est jamais présenté
+ * comme un curriculum.
+ */
+export interface CurriculumAgentState {
+  statut: 'NON_DEMANDE' | 'EN_ATTENTE' | 'EN_COURS' | 'PRET' | 'INDISPONIBLE';
+  message: string;
+  codeErreur: string | null;
+  jobId: string | null;
+  termineLe: string | null;
 }
 
 /** Un épisode multimédias : vidéo + article + podcast + notes + restitution. */
@@ -645,6 +696,12 @@ export interface MultimediaEpisode {
   notesPrompt: string;
   restitutionQuestion: string;
   estimatedMinutes: number;
+  /**
+   * Raison de présence de l'unité, proposée par l'agent formateur et
+   * validée par le serveur. Absente d'un parcours écrit par les règles
+   * du serveur : l'interface ne fabrique jamais de justification.
+   */
+  reason?: string;
 }
 
 export interface MultimediaProgram extends ProgramBase {
@@ -664,6 +721,8 @@ export interface DrillSet {
   masteryThreshold: number;
   spacedReview: string[];
   estimatedMinutes: number;
+  /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
+  reason?: string;
 }
 
 export interface InteractiveProgram extends ProgramBase {
@@ -685,6 +744,8 @@ export interface Lab {
   successCriteria: string[];
   validationMode: 'AUTO' | 'CRITERIA' | 'HUMAN';
   estimatedMinutes: number;
+  /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
+  reason?: string;
 }
 
 export interface PracticalProgram extends ProgramBase {
@@ -703,6 +764,8 @@ export interface Milestone {
   tasks: string[];
   criteria: string[];
   estimatedMinutes: number;
+  /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
+  reason?: string;
 }
 
 export interface ProjectProgram extends ProgramBase {
@@ -728,6 +791,8 @@ export interface SimulationScenario {
   decisions: SimulationDecision[];
   debriefQuestions: string[];
   estimatedMinutes: number;
+  /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
+  reason?: string;
 }
 
 export interface SimulationProgram extends ProgramBase {
@@ -748,6 +813,8 @@ export interface TutorSession {
   exercise: { prompt: string; expected: string[]; hints: string[] };
   teachBack: { prompt: string; keywords: string[] };
   estimatedMinutes: number;
+  /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
+  reason?: string;
 }
 
 export interface AiTutoredProgram extends ProgramBase {
@@ -768,6 +835,8 @@ export interface TeamSprint {
   peerReviewCriteria: string[];
   syncCheckpoints: string[];
   estimatedMinutes: number;
+  /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
+  reason?: string;
 }
 
 export interface CollaborativeProgram extends ProgramBase {

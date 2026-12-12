@@ -132,6 +132,7 @@ def dernier_travail(
     employee_id: str | None = None,
     kind: str | None = None,
     theme: str | None = None,
+    cle_theme: str = "theme",
 ) -> AgentJob | None:
     """Dernier travail d'un agent, pour un collaborateur.
 
@@ -142,6 +143,11 @@ def dernier_travail(
     Le filtre par thème porte sur la charge utile : un travail en attente
     n'a pas encore de contenu, et c'est la charge utile qui dit de quel
     thème il s'agit.
+
+    `cle_theme` permet de désigner une autre clé de la charge utile. Les
+    agents dont le discriminant est une donnée de **gouvernance** — un
+    identifiant de demande, par exemple — le rangent dans une clé privée,
+    qui ne part jamais vers le fournisseur.
     """
     requete = select(AgentJob).where(AgentJob.agent_name == agent)
     if employee_id is not None:
@@ -149,7 +155,7 @@ def dernier_travail(
     if kind is not None:
         requete = requete.where(AgentJob.payload["kind"].as_string() == kind)
     if theme is not None:
-        requete = requete.where(AgentJob.payload["theme"].as_string() == theme)
+        requete = requete.where(AgentJob.payload[cle_theme].as_string() == theme)
     return session.scalar(requete.order_by(AgentJob.created_at.desc()).limit(1))
 
 

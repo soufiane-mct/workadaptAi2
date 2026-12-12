@@ -66,6 +66,46 @@ export class TrainingWorkspace {
   );
   readonly isPending = computed(() => this.request()?.status === 'PENDING');
   readonly isCompleted = computed(() => this.request()?.status === 'COMPLETED');
+
+  /**
+   * Le parcours a-t-il été **composé par un agent** ?
+   *
+   * La réponse vient de la donnée servie par le serveur : l'interface ne
+   * la devine pas, et elle ne l'invente pas. Un parcours écrit par les
+   * règles du serveur n'affiche aucun badge.
+   */
+  readonly isAgentOrigin = computed(() => this.program()?.origin === 'AGENT');
+
+  /** Libellé du badge d'origine : il nomme le modèle réellement utilisé. */
+  readonly originLabel = computed(() => {
+    const prog = this.program();
+    if (!prog || prog.origin !== 'AGENT') {
+      return '';
+    }
+    const model = prog.generatorModel;
+    return model
+      ? `Composé par le modèle ${model}, validé par le serveur`
+      : 'Composé par un agent, validé par le serveur';
+  });
+
+  /**
+   * Un curriculum peut être recomposé tant qu'il n'est pas commencé.
+   *
+   * Un parcours en cours ou terminé n'est jamais remplacé : la progression
+   * créditée et les preuves déposées resteraient sans objet.
+   */
+  readonly canRecompose = computed(() => {
+    const status = this.request()?.status;
+    return (
+      status === 'PENDING' || status === 'CHANGES_REQUESTED' || status === 'APPROVED'
+    );
+  });
+
+  /** Message affiché après une demande de recomposition. */
+  readonly recomposeMessage = signal('');
+  /** Une recomposition est-elle en cours de demande ? */
+  readonly recomposing = signal(false);
+
   readonly canSubmitCapstone = computed(
     () =>
       this.completion().missingUnits.length === 0 &&
@@ -86,6 +126,21 @@ export class TrainingWorkspace {
 
   async start(): Promise<void> {
     await this.data.startTraining(this.requestId());
+  }
+
+  /**
+   * Demande une recomposition du curriculum par l'agent formateur.
+   *
+   * L'appel au modèle se fait **côté serveur**, dans le worker : le
+   * navigateur ne joint aucun modèle et n'appelle aucun fournisseur.
+   * Tant que l'agent n'a rien produit, le parcours écrit par les règles
+   * du serveur reste appliqué.
+   */
+  async recompose(): Promise<void> {
+    this.recomposing.set(true);
+    const result = await this.data.regenerateTrainingProgram(this.requestId());
+    this.recomposeMessage.set(result.message);
+    this.recomposing.set(false);
   }
 
   async submitCapstone(): Promise<void> {

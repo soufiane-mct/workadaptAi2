@@ -122,6 +122,10 @@ export function buildMultimediaProgram(ctx: BuildContext, pack: KnowledgePack): 
     recommendedEvaluation: recommendedEvaluations('MULTIMEDIA'),
     status: 'READY',
     generatedAt: isoTimestamp(),
+    // Un parcours écrit par les règles du serveur : c'est le filet de
+    // sécurité, et il est dit comme tel.
+    origin: 'DETERMINISTE',
+    version: 1,
     episodes,
     synthesisDossier: {
       title: `Dossier de synthèse — ${ctx.subject}`,
@@ -199,6 +203,10 @@ export function buildInteractiveProgram(ctx: BuildContext, pack: KnowledgePack):
     recommendedEvaluation: recommendedEvaluations('INTERACTIVE'),
     status: 'READY',
     generatedAt: isoTimestamp(),
+    // Un parcours écrit par les règles du serveur : c'est le filet de
+    // sécurité, et il est dit comme tel.
+    origin: 'DETERMINISTE',
+    version: 1,
     drillSets,
     finalChallenge: {
       title: `Défi final — série mélangée sur ${ctx.subject}`,
@@ -271,6 +279,10 @@ export function buildPracticalProgram(ctx: BuildContext, pack: KnowledgePack): P
     recommendedEvaluation: recommendedEvaluations('PRACTICAL'),
     status: 'READY',
     generatedAt: isoTimestamp(),
+    // Un parcours écrit par les règles du serveur : c'est le filet de
+    // sécurité, et il est dit comme tel.
+    origin: 'DETERMINISTE',
+    version: 1,
     labs: units,
     finalTask: {
       title: `Tâche pratique finale — ${ctx.subject}`,
@@ -349,6 +361,10 @@ export function buildProjectProgram(ctx: BuildContext, pack: KnowledgePack): Pro
     recommendedEvaluation: recommendedEvaluations('PROJECT'),
     status: 'READY',
     generatedAt: isoTimestamp(),
+    // Un parcours écrit par les règles du serveur : c'est le filet de
+    // sécurité, et il est dit comme tel.
+    origin: 'DETERMINISTE',
+    version: 1,
     milestones,
     finalReview: {
       rubric: [
@@ -437,6 +453,10 @@ export function buildSimulationProgram(ctx: BuildContext, pack: KnowledgePack): 
     recommendedEvaluation: recommendedEvaluations('SIMULATION'),
     status: 'READY',
     generatedAt: isoTimestamp(),
+    // Un parcours écrit par les règles du serveur : c'est le filet de
+    // sécurité, et il est dit comme tel.
+    origin: 'DETERMINISTE',
+    version: 1,
     scenarios: units,
     incidentReport: {
       title: `Journal de décisions — ${ctx.subject}`,
@@ -523,6 +543,10 @@ export function buildAiTutoredProgram(ctx: BuildContext, pack: KnowledgePack): A
     recommendedEvaluation: recommendedEvaluations('AI_TUTORED'),
     status: 'READY',
     generatedAt: isoTimestamp(),
+    // Un parcours écrit par les règles du serveur : c'est le filet de
+    // sécurité, et il est dit comme tel.
+    origin: 'DETERMINISTE',
+    version: 1,
     tutorSessions: sessions,
     masteryDialogue: {
       prompt: `Dernière étape : le tuteur vous propose un cas inédit sur « ${ctx.subject} ». Vous devez le résoudre en expliquant chaque choix.`,
@@ -600,6 +624,10 @@ export function buildCollaborativeProgram(ctx: BuildContext, pack: KnowledgePack
     recommendedEvaluation: recommendedEvaluations('COLLABORATIVE'),
     status: 'READY',
     generatedAt: isoTimestamp(),
+    // Un parcours écrit par les règles du serveur : c'est le filet de
+    // sécurité, et il est dit comme tel.
+    origin: 'DETERMINISTE',
+    version: 1,
     sprints,
     teamDeliverable: {
       title: pack.teamMission,

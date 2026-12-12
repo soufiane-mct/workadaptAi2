@@ -59,6 +59,13 @@ import { WorkspaceBase } from './workspace-base';
             </div>
           </section>
 
+          @if (activeUnit()?.reason; as raison) {
+            <p class="ws-unit__reason">
+              <span class="material-symbols-outlined">lightbulb</span>
+              <span><strong>Pourquoi ce deck :</strong> {{ raison }}</span>
+            </p>
+          }
+
           <section class="ws-panel">
             <h2>Notes du deck</h2>
             <p class="ws-panel__sub">

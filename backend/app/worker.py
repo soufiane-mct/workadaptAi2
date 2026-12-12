@@ -32,6 +32,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents import applicateurs
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.core.tenant import contexte_organization, exiger_organization, portee_plateforme
@@ -268,6 +269,42 @@ def _controler_citations(charge: dict[str, Any]) -> None:
                 )
 
 
+def _controler_ancrages(charge: dict[str, Any], payload: dict[str, Any]) -> None:
+    """Refuse une sortie dont un élément n'est pas ancré sur le catalogue.
+
+    Un curriculum n'est pas extrait d'un document : il est **composé** à
+    partir d'un catalogue d'unités déjà écrites par le serveur. L'agent
+    cite donc une ancre, et le serveur vérifie que cette ancre existe.
+
+    Le catalogue est celui de la charge utile déposée : il est donc
+    impossible à l'agent de s'ancrer sur une unité qui n'a pas été
+    proposée.
+    """
+    ancres = payload.get("ancres")
+    connus = {
+        str(ancre.get("id"))
+        for ancre in (ancres if isinstance(ancres, list) else [])
+        if isinstance(ancre, dict) and ancre.get("id")
+    }
+    if not connus:
+        raise SortieInvalide(
+            "Le travail ne porte aucun catalogue d'ancres : impossible de "
+            "vérifier l'ancrage de la sortie."
+        )
+    for nom, elements in charge.items():
+        if not isinstance(elements, list):
+            continue
+        for element in elements:
+            if not isinstance(element, dict):
+                continue
+            ancre = str(element.get("ancre") or "").strip()
+            if ancre not in connus:
+                raise SortieInvalide(
+                    f"Un élément de « {nom} » ne s'ancre sur aucune unité "
+                    "proposée par le serveur."
+                )
+
+
 #: Clés de la charge utile qui ne sont **jamais** transmises au modèle.
 #:
 #: Le collaborateur visé et la nature du travail sont des informations de
@@ -275,6 +312,18 @@ def _controler_citations(charge: dict[str, Any]) -> None:
 #: côté serveur. Les transmettre au fournisseur n'ajouterait rien à la
 #: production, et retirerait une donnée personnelle du périmètre minimisé.
 CLES_PRIVEES = ("employee_id", "kind")
+
+
+def _applicateur_de(nom_agent: str) -> applicateurs.Applicateur | None:
+    """Applicateur d'un agent, s'il en a un.
+
+    Les applicateurs sont enregistrés par les modules d'agents eux-mêmes :
+    le registre est donc la source de vérité, et le worker ne connaît que
+    le contrat. Le chargement est **local** : les modules d'agents
+    dépendent du worker pour le dépôt des travaux.
+    """
+    applicateurs.charger()
+    return applicateurs.obtenir(nom_agent)
 
 
 def _construire_requete(
@@ -310,6 +359,18 @@ def _construire_requete(
         and not cle.startswith("_")
     }
     utilisateur = json.dumps(charge, ensure_ascii=False, sort_keys=True)
+    #: Un agent **rejouable** doit produire la même sortie pour la même
+    #: entrée : l'appel est effectué avec une graine dérivée de l'empreinte
+    #: de ce qui part réellement, et une température nulle. La graine est
+    #: calculée sur le contenu **transmis** : deux charges utiles identiques
+    #: donnent la même graine, et deux charges différentes donnent deux
+    #: graines différentes.
+    graine: int | None = None
+    temperature = 0.1
+    if agent.rejouable:
+        empreinte = hashlib.sha256(utilisateur.encode("utf-8")).hexdigest()
+        graine = int(empreinte[:8], 16) % (2**31 - 1)
+        temperature = 0.0
     return RequeteLLM(
         modele=modele.identifiant,
         messages=[
@@ -318,9 +379,10 @@ def _construire_requete(
         ],
         schema=agent.schema_strict(),
         nom_schema=f"{agent.nom}_v{agent.version}",
-        temperature=0.1,
-        max_tokens=2_048,
+        temperature=temperature,
+        max_tokens=agent.max_tokens,
         agent=agent.nom,
+        seed=graine,
         donnees_reelles=donnees_reelles,
     )
 
@@ -446,12 +508,19 @@ def traiter_job(
 
     try:
         charge = _valider(reponse.contenu, agent)
-        # Les citations sont **retrouvées dans le document source**, et le
-        # numéro de ligne est **recalculé par le serveur**. Le numéro
-        # annoncé par le modèle n'est jamais recopié : un agent qui cite
-        # une source absente voit sa sortie entière rejetée.
-        charge = verifier_et_corriger(charge, job.payload)
-        _controler_citations(charge)
+        # Le contrôle de sourcing dépend de la **nature** de la production :
+        # un agent de lecture cite des **lignes de document**, un agent de
+        # composition cite des **ancres du catalogue** que le serveur lui a
+        # proposé. Dans les deux cas, le serveur est l'autorité.
+        if agent.politique_citations == "ANCRE":
+            _controler_ancrages(charge, job.payload)
+        else:
+            # Les citations sont **retrouvées dans le document source**, et le
+            # numéro de ligne est **recalculé par le serveur**. Le numéro
+            # annoncé par le modèle n'est jamais recopié : un agent qui cite
+            # une source absente voit sa sortie entière rejetée.
+            charge = verifier_et_corriger(charge, job.payload)
+            _controler_citations(charge)
     except SortieInvalide as erreur:
         run.status = AgentRunStatus.REJECTED
         run.error_code = erreur.code
@@ -478,6 +547,27 @@ def traiter_job(
         sha256=reponse.empreinte_sortie(),
     )
     session.add(artefact)
+    session.flush()
+
+    # L'applicateur fait le lien entre l'artefact et le **domaine**. Il
+    # s'exécute dans la **même** transaction que le traitement : si le
+    # domaine refuse le contenu, le travail est en échec et le parcours
+    # déterministe reste en place. Rien n'est jamais appliqué à moitié.
+    applicateur = _applicateur_de(agent.nom)
+    if applicateur is not None:
+        try:
+            applicateur(session, job, charge, run.id)
+        except applicateurs.ApplicationRefusee as erreur:
+            run.status = AgentRunStatus.FAILED
+            run.error_code = erreur.code
+            run.finished_at = datetime.now(UTC)
+            job.status = AgentJobStatus.FAILED
+            job.error_code = erreur.code
+            job.locked_by = None
+            job.locked_at = None
+            session.flush()
+            journal.warning("job %s refuse par le domaine : %s", job.id, erreur.code)
+            return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
 
     job.status = AgentJobStatus.SUCCEEDED
     job.run_id = run.id

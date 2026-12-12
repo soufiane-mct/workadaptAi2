@@ -185,6 +185,22 @@ class TrainingRequestStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class ProgramOrigin(StrEnum):
+    """Origine d'un parcours : les règles du serveur, ou un agent.
+
+    `DETERMINISTE` est le parcours écrit par le serveur : c'est le filet de
+    sécurité, toujours présent. `AGENT` est un parcours **composé** par un
+    agent à partir du catalogue d'unités du serveur : les questions, les
+    critères et le seuil y restent ceux du serveur, seule la composition
+    change.
+    """
+
+    #: Parcours écrit par les règles du serveur.
+    DETERMINISTE = "DETERMINISTE"
+    #: Parcours composé par un agent, validé par le serveur.
+    AGENT = "AGENT"
+
+
 class EvaluationMethod(StrEnum):
     KNOWLEDGE_TEST = "KNOWLEDGE_TEST"
     TECHNICAL_CHALLENGE = "TECHNICAL_CHALLENGE"

@@ -313,6 +313,38 @@ export interface ServerProgram {
   content: Record<string, unknown>;
   completion: Record<string, unknown>;
   version: number;
+  /**
+   * Origine du parcours : les règles du serveur, ou une composition
+   * proposée par un agent puis validée par le serveur. Cette valeur est
+   * décidée par le serveur.
+   */
+  origin: 'DETERMINISTE' | 'AGENT';
+  /** Exécution d'agent à l'origine du parcours, si elle existe. */
+  generator_run_id: string | null;
+}
+
+/** Origine d'un parcours, et modèle qui l'a composé. */
+export interface ServerProgramOrigin {
+  origin: 'DETERMINISTE' | 'AGENT';
+  version: number;
+  generator_run_id: string | null;
+  model: string | null;
+  libelle: string;
+}
+
+/**
+ * État de l'agent formateur pour une demande de formation.
+ *
+ * Un travail en attente est dit « en attente » : il n'est jamais présenté
+ * comme un curriculum.
+ */
+export interface ServerCurriculumAgent {
+  statut: 'NON_DEMANDE' | 'EN_ATTENTE' | 'EN_COURS' | 'PRET' | 'INDISPONIBLE';
+  message: string;
+  code_erreur: string | null;
+  job_id: string | null;
+  termine_le: string | null;
+  plan: Record<string, unknown> | null;
 }
 
 export interface ServerTrainingProgress {
@@ -750,6 +782,17 @@ export abstract class ServerApi {
   abstract trainingRequest(requestId: string): Promise<ServerTrainingRequest>;
 
   abstract trainingProgram(requestId: string): Promise<ServerProgram>;
+
+  /** Origine du parcours : règles du serveur, ou composition par un agent. */
+  abstract trainingProgramOrigin(requestId: string): Promise<ServerProgramOrigin>;
+
+  /**
+   * Demande à l'agent formateur de recomposer le curriculum.
+   *
+   * L'appel au modèle se fait dans le worker : le service HTTP ne fait
+   * qu'échanger la demande et renvoyer un statut.
+   */
+  abstract regenerateTrainingProgram(requestId: string): Promise<ServerCurriculumAgent>;
 
   abstract trainingProgress(requestId: string): Promise<ServerTrainingProgress>;
 

@@ -58,6 +58,31 @@ class Agent:
     cle_modele: str = "quotidien"
     #: Ce que l'agent produit, en une phrase. Sert de rappel au lecteur.
     description: str = ""
+    #: Plafond de tokens de sortie. Il est **propre à l'agent** : un
+    #: curriculum est plus long qu'une question de relance, et la limite
+    #: globale ne conviendrait ni à l'un ni à l'autre.
+    max_tokens: int = 2_048
+    #: Politique de sourcing de la sortie.
+    #:
+    #: - `DOCUMENT` : chaque élément produit doit citer une ligne du
+    #:   document source, et le serveur recalcule le numéro de ligne ;
+    #: - `ANCRE` : chaque élément produit doit s'ancrer sur une unité du
+    #:   catalogue d'ancres fourni par le serveur, et le serveur refuse
+    #:   toute ancre inconnue.
+    #:
+    #: Un curriculum n'est pas extrait d'un document : il est **composé**
+    #: à partir d'un catalogue d'unités déjà écrit par le serveur. Lui
+    #: demander une citation de ligne serait faux ; lui demander une ancre
+    #: vérifiable est exact.
+    politique_citations: str = "DOCUMENT"
+    #: Vrai si l'agent doit produire **la même sortie** pour **la même
+    #: entrée**.
+    #:
+    #: L'appel est alors effectué avec une graine dérivée de l'empreinte de
+    #: l'entrée et une température nulle. C'est ce qui rend un curriculum
+    #: rejouable : on peut le refaire, et il est le même. Cela ne dit rien
+    #: du contenu produit — le serveur reste seul juge de sa validité.
+    rejouable: bool = False
 
     # -- Prompt ----------------------------------------------------------
 
@@ -269,6 +294,74 @@ AGENT_ENTRETIEN = declarer(
         description=(
             "Question de relance, contextualisée sur la réponse donnée et le "
             "thème du questionnaire. Une question, jamais une décision."
+        ),
+    )
+)
+
+
+class UniteGeneree(BaseModel):
+    """Une unité de curriculum proposée par l'agent « formateur ».
+
+    L'agent ne crée pas une unité : il **choisit** une unité du catalogue
+    d'ancres que le serveur lui a proposé, et il dit comment elle doit être
+    cadrée. `ancre` est donc une **référence** à vérifier, jamais un contenu.
+
+    `raison` est obligatoire : une unité sans raison n'est pas acceptée.
+    C'est ce qui distingue un curriculum personnalisé d'un curriculum
+    simplement réordonné — et c'est ce que le collaborateur lit à l'écran.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Identifiant de l'ancre choisie dans le catalogue du serveur.
+    ancre: str = Field(min_length=1, max_length=64)
+    #: Intitulé de l'unité, pour ce collaborateur et ce parcours.
+    titre: str = Field(min_length=3, max_length=160)
+    #: Objectif visé par cette unité, formulé pour ce collaborateur.
+    objectif: str = Field(min_length=3, max_length=400)
+    #: Durée estimée, en minutes. Le serveur en vérifie le total.
+    minutes: int = Field(ge=10, le=240)
+    #: Pourquoi cette unité, pour ce profil et cet écart.
+    raison: str = Field(min_length=10, max_length=600)
+
+
+class TrainerOutput(BaseModel):
+    """Sortie de l'agent « formateur » : un plan de curriculum.
+
+    Le plan ne contient **aucun** contenu d'évaluation : ni question, ni
+    barème, ni critère de validation, ni seuil. Ces éléments restent
+    l'affaire du serveur. Le plan dit **quelles** unités, dans **quel
+    ordre**, avec **quel objectif** et **quelle raison**.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Intitulé du parcours proposé.
+    titre: str = Field(min_length=3, max_length=200)
+    #: Résumé du parcours, en deux ou trois phrases.
+    resume: str = Field(min_length=10, max_length=800)
+    #: Objectifs du parcours, formulés pour ce collaborateur.
+    objectifs: list[str] = Field(min_length=1, max_length=8)
+    #: Unités retenues, ordonnées.
+    unites: list[UniteGeneree] = Field(min_length=1, max_length=20)
+
+
+#: Agent « formateur ». Il compose un curriculum à partir du catalogue
+#: d'unités que le serveur lui propose ; il ne décide ni du volume, ni du
+#: seuil, ni de la validité du parcours.
+AGENT_FORMATEUR = declarer(
+    Agent(
+        nom="trainer",
+        version=1,
+        fichier_prompt="trainer_v1.md",
+        schema_sortie=TrainerOutput,
+        cle_modele="quotidien",
+        max_tokens=4_096,
+        politique_citations="ANCRE",
+        rejouable=True,
+        description=(
+            "Plan de curriculum personnalisé : choix et ordonnancement des "
+            "unités du catalogue, avec objectif et raison par unité."
         ),
     )
 )

@@ -51,6 +51,7 @@ import {
   TrainingNeed,
   TrainingProgress,
   TrainingProgram,
+  TrainingProgramOrigin,
   TrainingRequest,
   TrainingRequestStatus,
   UnitProgress,
@@ -666,13 +667,54 @@ export function toTrainingRequest(dto: ServerTrainingRequest): TrainingRequest {
   };
 }
 
-export function toProgram(dto: { id: string; request_id: string; content: Record<string, unknown> }): TrainingProgram {
-  // Le curriculum serveur conserve les clés `camelCase` du contrat frontend :
-  // aucune conversion n'est nécessaire, seulement l'identifiant du parcours.
+/**
+ * Convertit le curriculum du serveur en parcours de l'interface.
+ *
+ * Le curriculum serveur conserve les clés `camelCase` du contrat frontend :
+ * aucune conversion n'est nécessaire, seulement l'identifiant du parcours
+ * et les **données d'origine** — l'origine elle-même et la version.
+ *
+ * L'origine est une donnée du parcours : elle est décidée par le serveur
+ * et recopiée telle quelle. L'interface ne la déduit jamais.
+ */
+export function toProgram(dto: {
+  id: string;
+  request_id: string;
+  content: Record<string, unknown>;
+  version?: number;
+  origin?: 'DETERMINISTE' | 'AGENT';
+  generator_run_id?: string | null;
+}): TrainingProgram {
+  const origin = dto.origin ?? 'DETERMINISTE';
   return {
     ...(dto.content as unknown as TrainingProgram),
     id: dto.id,
     requestId: dto.request_id,
+    origin,
+    version: dto.version ?? 1,
+    generatorRunId: dto.generator_run_id ?? undefined,
+  };
+}
+
+/**
+ * Convertit l'origine d'un parcours.
+ *
+ * Le libellé vient du serveur : il est la seule source de vérité pour la
+ * formulation affichée, et il nomme le modèle réellement utilisé.
+ */
+export function toProgramOrigin(dto: {
+  origin: 'DETERMINISTE' | 'AGENT';
+  version: number;
+  generator_run_id: string | null;
+  model: string | null;
+  libelle: string;
+}): TrainingProgramOrigin {
+  return {
+    origin: dto.origin,
+    version: dto.version,
+    generatorRunId: dto.generator_run_id,
+    model: dto.model,
+    libelle: dto.libelle,
   };
 }
 

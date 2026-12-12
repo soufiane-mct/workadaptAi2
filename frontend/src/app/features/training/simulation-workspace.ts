@@ -69,6 +69,13 @@ interface SimulationUnitState {
             </div>
           </section>
 
+          @if (activeUnit()?.reason; as raison) {
+            <p class="ws-unit__reason">
+              <span class="material-symbols-outlined">lightbulb</span>
+              <span><strong>Pourquoi ce scénario :</strong> {{ raison }}</span>
+            </p>
+          }
+
           <section class="ws-panel">
             <h2>Console de production</h2>
             <p class="ws-panel__sub">Ce que le système affiche au moment où vous décidez.</p>

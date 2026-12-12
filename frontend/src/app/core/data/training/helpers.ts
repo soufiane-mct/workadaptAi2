@@ -225,6 +225,14 @@ export interface ProgramUnit {
   minutes: number;
   /** Libellé de l’unité selon le format (épisode, lab, jalon…). */
   kind: string;
+  /**
+   * Raison de présence de l'unité.
+   *
+   * Elle n'existe que sur un parcours **composé** par un agent, et le
+   * serveur l'a validée. Sur un parcours écrit par les règles du serveur,
+   * elle est absente : l'interface ne fabrique jamais de justification.
+   */
+  reason?: string;
 }
 
 /** Extrait la liste d’unités réelle du programme, quel que soit son format. */
@@ -236,6 +244,7 @@ export function programUnits(program: TrainingProgram): ProgramUnit[] {
         title: episode.title,
         minutes: episode.estimatedMinutes,
         kind: 'Épisode',
+        reason: episode.reason,
       }));
     case 'INTERACTIVE':
       return program.drillSets.map((set) => ({
@@ -243,6 +252,7 @@ export function programUnits(program: TrainingProgram): ProgramUnit[] {
         title: set.title,
         minutes: set.estimatedMinutes,
         kind: 'Cartes mémoire',
+        reason: set.reason,
       }));
     case 'PRACTICAL':
       return program.labs.map((lab) => ({
@@ -250,6 +260,7 @@ export function programUnits(program: TrainingProgram): ProgramUnit[] {
         title: lab.title,
         minutes: lab.estimatedMinutes,
         kind: 'Atelier',
+        reason: lab.reason,
       }));
     case 'PROJECT':
       return program.milestones.map((milestone) => ({
@@ -257,6 +268,7 @@ export function programUnits(program: TrainingProgram): ProgramUnit[] {
         title: milestone.title,
         minutes: milestone.estimatedMinutes,
         kind: 'Jalon',
+        reason: milestone.reason,
       }));
     case 'SIMULATION':
       return program.scenarios.map((scenario) => ({
@@ -264,6 +276,7 @@ export function programUnits(program: TrainingProgram): ProgramUnit[] {
         title: scenario.title,
         minutes: scenario.estimatedMinutes,
         kind: 'Scénario',
+        reason: scenario.reason,
       }));
     case 'AI_TUTORED':
       return program.tutorSessions.map((session) => ({
@@ -271,6 +284,7 @@ export function programUnits(program: TrainingProgram): ProgramUnit[] {
         title: session.topic,
         minutes: session.estimatedMinutes,
         kind: 'Session',
+        reason: session.reason,
       }));
     case 'COLLABORATIVE':
       return program.sprints.map((sprint) => ({
@@ -278,6 +292,7 @@ export function programUnits(program: TrainingProgram): ProgramUnit[] {
         title: sprint.title,
         minutes: sprint.estimatedMinutes,
         kind: 'Itération',
+        reason: sprint.reason,
       }));
     default:
       return [];

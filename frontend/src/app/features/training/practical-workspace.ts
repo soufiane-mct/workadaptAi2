@@ -58,6 +58,13 @@ interface PracticalUnitState {
             </div>
           </section>
 
+          @if (activeUnit()?.reason; as raison) {
+            <p class="ws-unit__reason">
+              <span class="material-symbols-outlined">lightbulb</span>
+              <span><strong>Pourquoi cet atelier :</strong> {{ raison }}</span>
+            </p>
+          }
+
           <section class="ws-panel">
             <h2>Console de l’atelier</h2>
             <p class="ws-panel__sub">Commandes guidées — exécution simulée, sortie réelle du scénario.</p>

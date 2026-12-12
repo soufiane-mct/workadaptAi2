@@ -7,7 +7,7 @@ formation.
 """
 
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -899,3 +899,209 @@ def test_les_demandes_sont_horodatees(session) -> None:
     horodatage = datetime.fromisoformat(demande["requested_at"].replace("Z", "+00:00"))
     assert horodatage.tzinfo is not None
     assert (horodatage - datetime.now(UTC)).total_seconds() < 300
+
+
+# --- Curriculum composé par un agent ----------------------------------------
+
+
+def _composer(session, request_id: UUID) -> None:
+    """Compose le parcours de la demande avec un plan d'agent valide.
+
+    Le plan est produit par le **service de domaine** : c'est exactement le
+    chemin qu'emprunte l'agent après le passage du worker.
+    """
+    from app.models import AgentJob, AgentRun
+    from app.models.enums import AgentJobStatus, AgentRunStatus
+    from app.services import curriculum, training
+
+    programme_lu = session.scalar(
+        select(Program).where(Program.request_id == request_id)
+    )
+    assert programme_lu is not None
+    ancres = curriculum.ancres_du_programme(dict(programme_lu.content))
+    plan = {
+        "titre": "Parcours composé pour ce poste",
+        "resume": "Un parcours composé pour ce collaborateur et cet écart de niveau.",
+        "objectifs": [
+            "Maîtriser les gestes du quotidien",
+            "Savoir expliquer ses choix",
+        ],
+        "unites": [
+            {
+                "ancre": ancre.id,
+                "titre": f"{ancre.titre} — appliqué au poste",
+                "objectif": f"Être capable de réaliser {ancre.titre} sans aide.",
+                "minutes": ancre.minutes,
+                "raison": (
+                    "Cette unité correspond directement à l'écart de niveau "
+                    "observé sur ce poste."
+                ),
+            }
+            for ancre in ancres
+        ],
+    }
+    job = AgentJob(
+        agent_name="trainer",
+        employee_id=EMPLOYEE_ID,
+        dedup_key=uuid4().hex,
+        payload={"kind": "programme"},
+        status=AgentJobStatus.SUCCEEDED,
+    )
+    session.add(job)
+    session.flush()
+    run = AgentRun(
+        job_id=job.id,
+        agent_name="trainer",
+        model="openai/gpt-oss-120b",
+        prompt_version=1,
+        prompt_sha256="0" * 64,
+        input_sha256="1" * 64,
+        tokens_in=1200,
+        tokens_out=640,
+        cost_usd=0.0012,
+        latency_ms=1850,
+        status=AgentRunStatus.SUCCEEDED,
+    )
+    session.add(run)
+    session.flush()
+    training.appliquer_plan(
+        session, request_id=request_id, plan=plan, run_id=run.id
+    )
+    session.commit()
+
+
+def test_origine_du_parcours_est_deterministe_par_defaut(session) -> None:
+    """Un parcours écrit par les règles du serveur le dit."""
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    demande = demander(entetes)
+
+    reponse = client.get(
+        f"/api/v1/formations/demandes/{demande['id']}/programme/origine",
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    origine = reponse.json()
+    assert origine["origin"] == "DETERMINISTE"
+    assert origine["generator_run_id"] is None
+    assert "règles du serveur" in origine["libelle"]
+
+
+def test_regeneration_refusee_sans_consentement_ia(session) -> None:
+    """Le transfert IA est un accord distinct : son absence bloque la route."""
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    demande = demander(entetes)
+
+    reponse = client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/programme/regenerer",
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    detail = reponse.json()["detail"]
+    assert "Groq" in detail
+    assert "hors UE" in detail
+
+
+def test_regeneration_refusee_si_le_parcours_est_engage(session) -> None:
+    """Un parcours commencé n'est jamais remplacé : la progression resterait fausse."""
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    manager = entetes_manager()
+    demande = demander(entetes)
+    client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/decision",
+        json={"decision": "APPROVE", "note": "Parcours approuvé."},
+        headers=manager,
+    )
+    client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/demarrer",
+        headers=entetes,
+    )
+
+    reponse = client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/programme/regenerer",
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert "recomposable" in reponse.json()["detail"]
+
+
+def test_le_parcours_compose_par_agent_est_servi_avec_son_origine(session) -> None:
+    """Un curriculum composé porte son origine et le modèle qui l'a produit."""
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    demande = demander(entetes)
+
+    _composer(session, UUID(demande["id"]))
+
+    programme_lu = client.get(
+        f"/api/v1/formations/demandes/{demande['id']}/programme",
+        headers=entetes,
+    )
+    assert programme_lu.status_code == 200, programme_lu.text
+    assert programme_lu.json()["origin"] == "AGENT"
+    assert programme_lu.json()["generator_run_id"] is not None
+
+    origine = client.get(
+        f"/api/v1/formations/demandes/{demande['id']}/programme/origine",
+        headers=entetes,
+    )
+    assert origine.status_code == 200, origine.text
+    assert origine.json()["origin"] == "AGENT"
+    assert origine.json()["model"] == "openai/gpt-oss-120b"
+    assert "gpt-oss-120b" in origine.json()["libelle"]
+
+
+def test_le_parcours_compose_par_agent_reste_jouable(session) -> None:
+    """Le parcours généré se termine comme un parcours écrit par le serveur."""
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    demande = demander(entetes)
+
+    _composer(session, UUID(demande["id"]))
+
+    # Les unités portent toutes une raison, et restent celles du serveur.
+    contenu = programme(demande, entetes)["content"]
+    for unite in unites(demande, entetes):
+        assert unite["reason"]
+        assert unite["steps"]
+
+    # Le parcours peut être approuvé, démarré et terminé.
+    client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/decision",
+        json={"decision": "APPROVE", "note": "Curriculum composé, parcours approuvé."},
+        headers=entetes_manager(),
+    )
+    demarrage = client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/demarrer",
+        headers=entetes,
+    )
+    assert demarrage.status_code == 200, demarrage.text
+    toutes = valider_unites(demande, entetes)
+    for unite in toutes:
+        reponse = client.post(
+            f"/api/v1/formations/demandes/{demande['id']}/unites/{unite['id']}/terminer",
+            headers=entetes,
+        )
+        assert reponse.status_code == 200, reponse.text
+    preuve_fin = client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/preuve-fin",
+        json={
+            "proof": (
+                "Le dossier de synthèse est rédigé, la carte conceptuelle est "
+                "jointe et la restitution orale a été réalisée."
+            )
+        },
+        headers=entetes,
+    )
+    assert preuve_fin.status_code == 200, preuve_fin.text
+    cloture = client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/cloturer", headers=entetes
+    )
+    assert cloture.status_code == 200, cloture.text
+    assert cloture.json()["status"] == "COMPLETED"
+    assert contenu["completion"]["passScore"] == 75

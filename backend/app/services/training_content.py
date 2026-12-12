@@ -397,8 +397,25 @@ def program_id(prefix: str, request_id: str) -> str:
     return f"{prefix}-{request_id}"
 
 
+def _raison(unite: dict[str, Any]) -> dict[str, Any]:
+    """Raison de présence d'une unité, si elle existe.
+
+    La clé est **absente** quand l'unité n'en porte pas : le serveur ne
+    fabrique jamais de justification, et une raison vide ne doit pas être
+    confondue avec une raison absente.
+    """
+    raison = str(unite.get("reason") or "").strip()
+    return {"reason": raison} if raison else {}
+
+
 def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
-    """Liste des unités réelles d'un programme, quel que soit son format."""
+    """Liste des unités réelles d'un programme, quel que soit son format.
+
+    Chaque unité porte, lorsqu'elle existe, la **raison** de sa présence :
+    elle n'est présente que sur un parcours composé par un agent, et le
+    serveur l'a validée. Sur un parcours écrit par les règles du serveur,
+    la clé est absente — le serveur ne fabrique jamais de justification.
+    """
     format = program.get("format")
     if format == TrainingFormat.MULTIMEDIA.value:
         return [
@@ -407,6 +424,7 @@ def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
                 "title": item["title"],
                 "minutes": item["estimatedMinutes"],
                 "kind": "Épisode",
+                **_raison(item),
             }
             for item in program.get("episodes", [])
         ]
@@ -417,6 +435,7 @@ def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
                 "title": item["title"],
                 "minutes": item["estimatedMinutes"],
                 "kind": "Cartes mémoire",
+                **_raison(item),
             }
             for item in program.get("drillSets", [])
         ]
@@ -427,6 +446,7 @@ def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
                 "title": item["title"],
                 "minutes": item["estimatedMinutes"],
                 "kind": "Atelier",
+                **_raison(item),
             }
             for item in program.get("labs", [])
         ]
@@ -437,6 +457,7 @@ def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
                 "title": item["title"],
                 "minutes": item["estimatedMinutes"],
                 "kind": "Jalon",
+                **_raison(item),
             }
             for item in program.get("milestones", [])
         ]
@@ -447,6 +468,7 @@ def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
                 "title": item["title"],
                 "minutes": item["estimatedMinutes"],
                 "kind": "Scénario",
+                **_raison(item),
             }
             for item in program.get("scenarios", [])
         ]
@@ -457,6 +479,7 @@ def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
                 "title": item["topic"],
                 "minutes": item["estimatedMinutes"],
                 "kind": "Session",
+                **_raison(item),
             }
             for item in program.get("tutorSessions", [])
         ]
@@ -467,6 +490,7 @@ def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
                 "title": item["title"],
                 "minutes": item["estimatedMinutes"],
                 "kind": "Itération",
+                **_raison(item),
             }
             for item in program.get("sprints", [])
         ]

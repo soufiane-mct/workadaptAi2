@@ -19,6 +19,12 @@
             <span class="ws-badge">{{ prog.estimatedHours }} h · {{ prog.estimatedDays }} jours</span>
             <span class="ws-badge">{{ doneCount() }} / {{ unitCount() }} unités</span>
             <span class="ws-badge">{{ statusLabels[req.status] }}</span>
+            @if (isAgentOrigin()) {
+              <span class="ws-badge ws-badge--agent">
+                <span class="material-symbols-outlined">auto_awesome</span>
+                {{ originLabel() }}
+              </span>
+            }
           </div>
           <div class="ws-progress">
             <span [style.width.%]="req.progressPercent"></span>
@@ -44,6 +50,32 @@
           Le curriculum complet est généré et visible. Il est en attente de validation du
           superviseur : il peut approuver, retirer des unités ou rejeter avec un motif.
         </p>
+      }
+
+      @if (canRecompose()) {
+        <section class="ws-panel">
+          <h2>Recomposer le curriculum</h2>
+          <p class="ws-panel__sub">
+            Un agent formateur peut proposer une autre composition de ce parcours : il choisit
+            et ordonne les unités du catalogue, et dit pourquoi chacune est là. Le serveur
+            vérifie le plan, et le parcours écrit par ses propres règles reste appliqué tant
+            que l’agent n’a rien produit de valide.
+          </p>
+          <div class="ws-actions">
+            <button
+              class="btn"
+              type="button"
+              [disabled]="recomposing()"
+              (click)="recompose()"
+            >
+              <span class="material-symbols-outlined">auto_awesome</span>
+              {{ recomposing() ? 'Demande envoyée…' : 'Demander une recomposition' }}
+            </button>
+          </div>
+          @if (recomposeMessage()) {
+            <p class="wa-small" style="margin: 10px 0 0">{{ recomposeMessage() }}</p>
+          }
+        </section>
       }
 
       @if (canStart()) {

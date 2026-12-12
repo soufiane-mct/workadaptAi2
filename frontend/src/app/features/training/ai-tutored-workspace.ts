@@ -72,6 +72,13 @@ function normalise(value: string): string {
             </button>
           </section>
 
+          @if (activeUnit()?.reason; as raison) {
+            <p class="ws-unit__reason">
+              <span class="material-symbols-outlined">lightbulb</span>
+              <span><strong>Pourquoi cette session :</strong> {{ raison }}</span>
+            </p>
+          }
+
           @if (showLevels()) {
             <section class="ws-panel levels">
               <h2>Trois niveaux d’explication</h2>
