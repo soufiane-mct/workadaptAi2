@@ -197,6 +197,15 @@ export const routes: Routes = [
           import('./features/admin/admin').then((m) => m.AdminPage),
       },
       {
+        // Veille technologique : l'agent propose, l'administrateur décide.
+        // La publication du catalogue est réservée à l'administrateur.
+        path: 'admin/veille',
+        canActivate: [roleGuard(['ADMIN'])],
+        title: 'Veille technologique — WorkAdapt AI',
+        loadComponent: () =>
+          import('./features/admin/veille').then((m) => m.VeillePage),
+      },
+      {
         path: 'rh',
         canActivate: [roleGuard(['RH', 'ADMIN'])],
         title: 'Pilotage RH — WorkAdapt AI',

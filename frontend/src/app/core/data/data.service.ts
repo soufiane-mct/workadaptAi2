@@ -5,6 +5,7 @@ import {
   AgentStatus,
   AppNotification,
   AuditEntry,
+  CatalogueProposal,
   Certificate,
   CollectionEvent,
   CollectionRun,
@@ -49,6 +50,7 @@ import {
   TrainingProgram,
   TrainingProgress,
   TrainingRequest,
+  VeilleEtat,
   WorkflowRun,
 } from '../models';
 import { AuthService } from '../auth/auth.service';
@@ -171,6 +173,17 @@ export class DataService {
   /** File des comptes en attente de validation : l'effectif vient du serveur. */
   readonly pendingAccounts = computed(() =>
     this.server ? this.server.pendingAccounts() : this.auth.pendingAccounts(),
+  );
+  /**
+   * Veille technologique : catalogue versionné et propositions à revoir.
+   *
+   * En mode serveur, l'état vient du serveur. En mode démonstration, il
+   * n'existe **aucune** veille : le produit ne fabrique pas de
+   * propositions dans le navigateur, et l'écran le dit plutôt que de
+   * montrer un jeu de données inventé.
+   */
+  readonly veille: Signal<VeilleEtat | undefined> = computed(() =>
+    this.server ? this.server.veille() : undefined,
   );
   readonly needs: Signal<TrainingNeed[]> = computed(() =>
     this.server ? this.server.needs() : TRAINING_NEEDS,
@@ -1742,6 +1755,49 @@ export class DataService {
       return;
     }
     this.auth.assignManager(accountId, managerId);
+  }
+
+  /**
+   * Charge l'état de la veille technologique.
+   *
+   * En mode serveur, l'état vient du serveur : catalogue versionné,
+   * propositions et budget de recherche. En mode démonstration, il
+   * n'existe **aucune** veille : le produit ne fabrique pas de
+   * propositions dans le navigateur.
+   */
+  async loadVeille(): Promise<void> {
+    await this.server?.loadVeille();
+  }
+
+  /**
+   * Décide d'une proposition de catalogue.
+   *
+   * L'approbation est le **seul** chemin de publication : c'est le
+   * serveur qui produit la nouvelle version du catalogue, et l'interface
+   * relit son état après la décision. En mode démonstration, l'action
+   * n'est pas possible : la veille n'y existe pas.
+   */
+  async decideVeilleProposal(
+    propositionId: string,
+    decision: 'APPROVE' | 'REJECT' | 'CHANGES',
+    input: { motif: string; competence_code?: string | null },
+  ): Promise<CatalogueProposal | undefined> {
+    return this.server?.decideVeilleProposal(propositionId, decision, input);
+  }
+
+  /**
+   * Dépose une veille.
+   *
+   * Le service HTTP ne contacte aucun fournisseur : c'est le worker qui
+   * fait la recherche web, puis l'appel au modèle. En mode démonstration,
+   * rien n'est déposé : l'interface ne simule ni fournisseur, ni agent.
+   */
+  async launchVeille(requetesWeb: string[]): Promise<boolean> {
+    if (!this.server) {
+      return false;
+    }
+    await this.server.launchVeille(requetesWeb);
+    return true;
   }
 
   /**

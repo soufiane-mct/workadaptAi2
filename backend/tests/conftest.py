@@ -118,6 +118,14 @@ def clean_tables() -> Iterator[None]:
     # Le périmètre est établi avant tout accès aux données : une donnée
     # cloisonnée ne peut pas être lue sans organisation déclarée.
     poser_organization(ORGANISATION_DEFAUT)
+
+    # Le catalogue des outils est **versionné en base**, mais le processus
+    # en garde une copie en mémoire : elle doit repartir de la version
+    # embarquée, comme la base qui vient d'être vidée.
+    from app.services import catalogue
+
+    catalogue.reinitialiser()
+
     yield
 
 

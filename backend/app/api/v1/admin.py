@@ -5,6 +5,7 @@ serveur, indépendamment de ce qu'affiche le frontend.
 """
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -13,9 +14,20 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_role
 from app.core.db import get_db
 from app.models import DataSource, User
-from app.models.enums import DataSourceStatus, Role
+from app.models.enums import DataSourceStatus, ProposalStatus, Role
 from app.schemas.auth import ManagerAssignmentIn, PendingAccountsOut, RefuseRoleIn, UserOut
 from app.schemas.collection import PlatformDataSourceOut
+from app.schemas.veille import (
+    CompetenceSuivieOut,
+    PropositionCatalogueOut,
+    PropositionDecisionIn,
+    RechercheWebEtatOut,
+    SourcePropositionOut,
+    VeilleDepotOut,
+    VeilleEtatOut,
+    VeilleLancementIn,
+)
+from app.services import catalogue_proposals, websearch
 from app.services import equipe as equipe_service
 from app.services.accounts import (
     AccountAlreadyDecided,
@@ -213,3 +225,216 @@ def affecter_l_encadrant(
     session.commit()
     session.refresh(collaborateur)
     return user_payload(collaborateur)
+
+
+# --------------------------------------------------------------------------
+# Veille technologique : propositions, revue humaine, catalogue versionné
+# --------------------------------------------------------------------------
+
+
+def _proposition_out(proposition: Any) -> PropositionCatalogueOut:
+    """Convertit une proposition en contrat d'interface."""
+    sources: list[SourcePropositionOut] = []
+    for source in proposition.sources or []:
+        if not isinstance(source, dict):
+            continue
+        url = source.get("url")
+        sources.append(
+            SourcePropositionOut(
+                url=url if isinstance(url, str) and url.startswith("http") else None,
+                reference=url if isinstance(url, str) and not url.startswith("http") else None,
+                date=str(source.get("date") or ""),
+                date_publication=source.get("date_publication"),
+                titre=str(source.get("titre") or ""),
+                type=str(source.get("type") or "OBSERVATION"),
+            )
+        )
+    return PropositionCatalogueOut(
+        id=proposition.id,
+        outil=proposition.outil,
+        libelle=proposition.libelle,
+        famille=proposition.famille,
+        justification=proposition.justification,
+        sources=sources,
+        competence_code=proposition.competence_code,
+        statut=proposition.statut,
+        origine=proposition.origine,
+        catalogue_version=proposition.catalogue_version,
+        version_appliquee=proposition.version_appliquee,
+        motif=proposition.motif,
+        created_at=proposition.created_at,
+        decide_le=proposition.decide_le,
+    )
+
+
+def _proposition_ou_404(session: Session, identifiant: str) -> Any:
+    """Proposition par identifiant, ou erreur 404."""
+    proposition = catalogue_proposals.obtenir(session, identifiant)
+    if proposition is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Proposition introuvable.",
+        )
+    return proposition
+
+
+@router.get("/veille", response_model=VeilleEtatOut)
+def etat_de_la_veille(
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> VeilleEtatOut:
+    """État de la veille : catalogue, propositions et budget de recherche.
+
+    L'agent de veille ne publie rien : son état est montré pour que
+    l'administrateur sache ce qui a été produit, et rien de plus.
+    """
+    del current_user
+    from app.agents import watch
+
+    etat = catalogue_proposals.etat(session)
+    recherche = websearch.etat(session)
+    propositions = catalogue_proposals.lister(session, maximum=100)
+    return VeilleEtatOut(
+        catalogue=etat["catalogue"],
+        propositions=etat["propositions"],
+        recherche_web=RechercheWebEtatOut(**recherche),
+        agent=watch.etat(session),
+        propositions_liste=[_proposition_out(p) for p in propositions],
+        competences=[CompetenceSuivieOut(**competence) for competence in etat["competences"]],
+    )
+
+
+@router.get("/veille/propositions", response_model=list[PropositionCatalogueOut])
+def lister_les_propositions(
+    statut: ProposalStatus | None = None,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> list[PropositionCatalogueOut]:
+    """Liste des propositions de catalogue, filtrables par état."""
+    del current_user
+    propositions = catalogue_proposals.lister(session, statut=statut, maximum=200)
+    return [_proposition_out(proposition) for proposition in propositions]
+
+
+@router.post(
+    "/veille/propositions/{proposition_id}/approuver",
+    response_model=PropositionCatalogueOut,
+)
+def approuver_une_proposition(
+    proposition_id: str,
+    donnees: PropositionDecisionIn,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> PropositionCatalogueOut:
+    """Approuve une proposition : le catalogue gagne une **version**.
+
+    C'est le **seul** chemin de publication. Le serveur refuse une
+    compétence visée qui n'existe pas, et il refuse d'approuver un outil
+    déjà connu. La décision est journalisée.
+    """
+    proposition = _proposition_ou_404(session, proposition_id)
+    try:
+        catalogue_proposals.approuver(
+            session,
+            proposition,
+            decide_par=current_user,
+            code_competence=donnees.competence_code,
+            motif=donnees.motif,
+        )
+    except catalogue_proposals.PropositionRefusee as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    session.commit()
+    session.refresh(proposition)
+    return _proposition_out(proposition)
+
+
+@router.post(
+    "/veille/propositions/{proposition_id}/refuser",
+    response_model=PropositionCatalogueOut,
+)
+def refuser_une_proposition(
+    proposition_id: str,
+    donnees: PropositionDecisionIn,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> PropositionCatalogueOut:
+    """Refuse une proposition : le motif est conservé et sera présenté."""
+    proposition = _proposition_ou_404(session, proposition_id)
+    try:
+        catalogue_proposals.refuser(
+            session,
+            proposition,
+            decide_par=current_user,
+            motif=donnees.motif,
+        )
+    except catalogue_proposals.PropositionRefusee as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    session.commit()
+    session.refresh(proposition)
+    return _proposition_out(proposition)
+
+
+@router.post(
+    "/veille/propositions/{proposition_id}/demander-modification",
+    response_model=PropositionCatalogueOut,
+)
+def demander_modification_une_proposition(
+    proposition_id: str,
+    donnees: PropositionDecisionIn,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> PropositionCatalogueOut:
+    """Demande une modification : la proposition revient au producteur."""
+    proposition = _proposition_ou_404(session, proposition_id)
+    try:
+        catalogue_proposals.demander_modification(
+            session,
+            proposition,
+            decide_par=current_user,
+            motif=donnees.motif,
+        )
+    except catalogue_proposals.PropositionRefusee as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+    session.commit()
+    session.refresh(proposition)
+    return _proposition_out(proposition)
+
+
+@router.post("/veille/lancer", response_model=VeilleDepotOut)
+def lancer_une_veille(
+    donnees: VeilleLancementIn,
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> VeilleDepotOut:
+    """Dépose une veille : le service HTTP n'appelle **aucun** fournisseur.
+
+    Le service dépose un travail ; c'est le worker qui fait la recherche
+    web, puis l'appel au modèle. Le compte rendu dit ce qui a été déposé,
+    et ce qui a été bloqué.
+    """
+    del current_user
+    from app.agents import watch
+
+    resultat = watch.deposer_veille(
+        session,
+        requetes_web=donnees.requetes_web,
+    )
+    session.commit()
+    return VeilleDepotOut(
+        candidats=resultat.candidats,
+        sources=resultat.sources,
+        requetes_web=resultat.requetes_web,
+        lots=resultat.lots,
+        jobs=resultat.jobs,
+        bloque=resultat.bloque,
+        message=resultat.message,
+    )

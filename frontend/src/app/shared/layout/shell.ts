@@ -157,6 +157,11 @@ export class Shell implements OnInit, OnDestroy {
               badge: this.data.pendingAccounts().total,
             },
             { label: 'Agents IA', icon: 'smart_toy', path: '/app/agents' },
+            {
+              label: 'Veille technologique',
+              icon: 'travel_explore',
+              path: '/app/admin/veille',
+            },
             { label: 'Journal d’audit', icon: 'history', path: '/app/rh/audit' },
             { label: 'Utilisateurs', icon: 'manage_accounts', path: '/app/rh/utilisateurs' },
           ],

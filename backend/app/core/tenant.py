@@ -155,6 +155,22 @@ def slug_organisation_courante(session: Session) -> str | None:
     return str(slug) if slug else None
 
 
+def organisation_synthetique(session: Session) -> bool:
+    """Vrai si l'organisation courante est explicitement synthétique.
+
+    La liste vient de la **configuration** (`LLM_SYNTHETIC_ORGANIZATION_SLUGS`) :
+    elle est donc lisible, et auditable. Sans elle, le chemin « charge utile
+    synthétique » est fermé — c'est le fail-closed du garde-fou de
+    confidentialité, et il vaut pour **tous** les agents, pas pour un seul.
+    """
+    from app.core.config import settings
+
+    slug = slug_organisation_courante(session)
+    if not slug:
+        return False
+    return slug.strip().lower() in settings.llm_synthetic_organization_list
+
+
 @contextmanager
 def _exception_cloisonnement() -> Iterator[None]:
     """Suspend temporairement le cloisonnement."""

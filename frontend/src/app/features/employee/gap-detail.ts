@@ -143,6 +143,14 @@ import { DataService } from '../../core/data/data.service';
                 </p>
               }
 
+              @if (g.catalogueVersion) {
+                <p class="wa-small wa-muted" style="margin-top: 8px">
+                  Analyse produite avec le catalogue des outils version
+                  {{ g.catalogueVersion }} : c’est la version du catalogue en vigueur quand
+                  cette inférence a été rédigée.
+                </p>
+              }
+
               @if ((g.inferenceSources ?? []).length > 0) {
                 <h4 class="sub">Faits cités par l’inférence</h4>
                 <div class="list">

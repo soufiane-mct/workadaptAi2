@@ -222,6 +222,17 @@ class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
         nullable=True,
         comment="Divergence détectée par le serveur entre déclaration et observation",
     )
+    #: Version du catalogue des outils **en vigueur** quand l'écart a été
+    #: analysé.
+    #:
+    #: C'est elle qui permet de relire une analyse : le catalogue est
+    #: versionné, et une analyse cite la version qu'elle a utilisée.
+    catalogue_version: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        index=True,
+        comment="Version du catalogue des outils utilisée par l'analyse",
+    )
 
 
 class Evidence(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):

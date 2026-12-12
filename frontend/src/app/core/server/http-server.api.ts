@@ -8,6 +8,7 @@ import {
   ServerAgentCvStatus,
   ServerApi,
   ServerAuditEntry,
+  ServerCatalogueProposal,
   ServerCertificate,
   ServerCollectionEvent,
   ServerCollectionRun,
@@ -50,6 +51,8 @@ import {
   ServerTrainingProgress,
   ServerTrainingRequest,
   ServerUser,
+  ServerVeilleDepot,
+  ServerVeilleEtat,
 } from './server.contract';
 import { ServerTokenStore } from './server-token.store';
 
@@ -146,6 +149,52 @@ export class HttpServerApi extends ServerApi {
    */
   assignManager(userId: string, managerId: string | null): Promise<ServerUser> {
     return this.put(`/admin/comptes/${userId}/encadrant`, { manager_id: managerId });
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Veille technologique
+   * ------------------------------------------------------------------ */
+
+  adminVeille(): Promise<ServerVeilleEtat> {
+    return this.get('/admin/veille');
+  }
+
+  adminVeillePropositions(statut?: string): Promise<ServerCatalogueProposal[]> {
+    return this.get(
+      statut ? `/admin/veille/propositions?statut=${encodeURIComponent(statut)}` : '/admin/veille/propositions',
+    );
+  }
+
+  approveVeilleProposal(
+    propositionId: string,
+    input: { motif: string; competence_code?: string | null },
+  ): Promise<ServerCatalogueProposal> {
+    return this.post(`/admin/veille/propositions/${propositionId}/approuver`, {
+      motif: input.motif,
+      competence_code: input.competence_code ?? null,
+    });
+  }
+
+  refuseVeilleProposal(
+    propositionId: string,
+    input: { motif: string },
+  ): Promise<ServerCatalogueProposal> {
+    return this.post(`/admin/veille/propositions/${propositionId}/refuser`, {
+      motif: input.motif,
+    });
+  }
+
+  requestVeilleProposalChanges(
+    propositionId: string,
+    input: { motif: string },
+  ): Promise<ServerCatalogueProposal> {
+    return this.post(`/admin/veille/propositions/${propositionId}/demander-modification`, {
+      motif: input.motif,
+    });
+  }
+
+  launchVeille(input: { requetes_web: string[] }): Promise<ServerVeilleDepot> {
+    return this.post('/admin/veille/lancer', { requetes_web: input.requetes_web });
   }
 
   /* ------------------------------------------------------------------ *

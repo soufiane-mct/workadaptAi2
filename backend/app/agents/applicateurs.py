@@ -115,5 +115,6 @@ def charger() -> None:
         certifier,
         examiner,
         trainer,
+        watch,
     )
 

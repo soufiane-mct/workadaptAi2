@@ -91,7 +91,10 @@ CONFIANCE_EXPOSITION = 0.0
 # (« VS Code », « PostgreSQL »…) sont tracés comme **propositions de
 # catalogue** : ils ne sont jamais rattachés à une compétence, et ils ne
 # sont plus ignorés en silence.
-OUTILS_VERSES: Mapping[str, str] = catalogue.correspondances()
+# La vue est **dynamique** : le catalogue est versionné et une approbation
+# peut le modifier en cours de service. Une copie figée au chargement du
+# module deviendrait fausse dès la première version approuvée.
+OUTILS_VERSES: Mapping[str, str] = catalogue.correspondances_vivantes()
 
 # Formats de formation recommandés par compétence.
 #

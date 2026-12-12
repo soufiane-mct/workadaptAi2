@@ -111,6 +111,10 @@ class GapOut(BaseModel):
     inference_sources: list[Any] = Field(default_factory=list)
     #: Divergence détectée par le serveur entre déclaration et observation.
     inference_divergence: dict[str, Any] | None = None
+    #: Version du catalogue des outils utilisée par l'analyse, quand elle a
+    #: été produite. Elle permet de relire l'analyse dans le contexte de sa
+    #: version du catalogue.
+    catalogue_version: str | None = None
     sources: list[Any] = Field(default_factory=list)
     recommended_formats: list[Any] = Field(default_factory=list)
     observed_facts: list[ObservedFactOut] = Field(default_factory=list)

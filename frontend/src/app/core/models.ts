@@ -488,6 +488,13 @@ export interface SkillGap {
   inferenceSources?: InferenceSource[];
   /** Divergence détectée par le serveur, quand il y en a une. */
   inferenceDivergence?: InferenceDivergence | null;
+  /**
+   * Version du catalogue des outils utilisée par l'analyse.
+   *
+   * Le catalogue est versionné : cette version permet de relire
+   * l'inférence dans le contexte de ce que le serveur savait à l'époque.
+   */
+  catalogueVersion?: string | null;
   sources: SkillSource[];
   recommendedFormats: TrainingFormat[];
   status: GapLifecycle;
@@ -1841,6 +1848,172 @@ export interface ReportExport {
    * permet de retrouver le volume réel d'un export, sans l'estimer.
    */
   type?: string;
+}
+
+/* ------------------------------------------------------------------ *
+ * Veille technologique : catalogue versionné et revue humaine
+ * ------------------------------------------------------------------ */
+
+/**
+ * État d'une proposition d'outil à revoir.
+ *
+ * Les valeurs sont décidées par le **serveur** : l'interface ne les
+ * devine pas. `PENDING` est le seul état qui autorise une publication —
+ * c'est l'administrateur qui décide, jamais l'agent.
+ */
+export type ProposalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CHANGES_REQUESTED';
+
+/**
+ * Origine d'une proposition.
+ *
+ * - `SIGNAL_LOCAL` : un outil **réellement observé** sur un poste, absent
+ *   du catalogue ;
+ * - `WEB` : une recherche web, avec ses URL et ses dates.
+ */
+export type ProposalOrigin = 'SIGNAL_LOCAL' | 'WEB';
+
+export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
+  PENDING: 'En attente',
+  APPROVED: 'Publiée',
+  REJECTED: 'Refusée',
+  CHANGES_REQUESTED: 'À modifier',
+};
+
+export const PROPOSAL_ORIGIN_LABELS: Record<ProposalOrigin, string> = {
+  SIGNAL_LOCAL: 'Signal local',
+  WEB: 'Recherche web',
+};
+
+/**
+ * Source citée par une proposition.
+ *
+ * Une source web porte une **URL** ; une source d'observation porte une
+ * **référence pseudonyme** (`observation:…`), jamais l'identifiant de
+ * l'événement ni le matricule du collaborateur.
+ */
+export interface VeilleSource {
+  /** URL de la source, pour une source web. */
+  url: string | null;
+  /** Référence pseudonyme de la source, pour une observation locale. */
+  reference: string | null;
+  /** Date de la source : publication si elle est connue, consultation sinon. */
+  date: string;
+  /** Date de publication, quand elle est connue. */
+  datePublication: string | null;
+  /** Titre de la source. */
+  titre: string;
+  /** Nature de la source : `WEB` ou `OBSERVATION`. */
+  type: 'WEB' | 'OBSERVATION';
+}
+
+/**
+ * Proposition d'outil à revoir, en attente ou décidée.
+ *
+ * Une proposition ne modifie **aucun** niveau de compétence : elle ne
+ * demande qu'une entrée au catalogue, et c'est l'approbation humaine
+ * qui la publie.
+ */
+export interface CatalogueProposal {
+  id: string;
+  /** Nom normalisé de l'outil proposé. */
+  outil: string;
+  /** Libellé lisible proposé. */
+  libelle: string;
+  /** Famille de l'outil. */
+  famille: string;
+  /** Justification rédigée par l'agent. */
+  justification: string;
+  /** Sources citées, datées. */
+  sources: VeilleSource[];
+  /** Compétence suivie visée, si l'administrateur en a choisi une. */
+  competenceCode: string | null;
+  statut: ProposalStatus;
+  origine: ProposalOrigin;
+  /** Version du catalogue en vigueur quand la proposition a été faite. */
+  catalogueVersion: string;
+  /** Version du catalogue produite par l'approbation, si elle a été approuvée. */
+  versionAppliquee: string | null;
+  /** Motif de la décision : obligatoire pour un refus. */
+  motif: string | null;
+  createdAt: string;
+  decideLe: string | null;
+}
+
+/** Version du catalogue des outils, en vigueur. */
+export interface CatalogueEtat {
+  version: string;
+  /** Empreinte SHA-256 du contenu canonique du catalogue. */
+  empreinte: string;
+  misAJourLe: string;
+  /** Nombre d'outils rattachés à une compétence suivie. */
+  suivies: number;
+  /** Nombre d'outils connus du produit, sans compétence suivie. */
+  catalogue: number;
+  /** Message d'incident, si une version n'a pas pu être lue. */
+  erreur: string | null;
+}
+
+/** État de la recherche web et de son budget de requêtes. */
+export interface RechercheWebEtat {
+  /** Fournisseur qui serait utilisé : `BRAVE`, `TAVILY`, ou aucun. */
+  fournisseur: 'BRAVE' | 'TAVILY' | null;
+  /** Vrai si une recherche web peut réellement être émise. */
+  disponible: boolean;
+  requetesJour: number;
+  requetesMois: number;
+  plafondJour: number;
+  plafondMois: number;
+}
+
+/**
+ * Compétence **réellement suivie**, que l'administrateur peut viser.
+ *
+ * Le référentiel des compétences est global : c'est une référence du
+ * produit. La liste vient du serveur — le navigateur n'invente pas de
+ * code de compétence.
+ */
+export interface CompetenceSuivie {
+  code: string;
+  label: string;
+  category: string;
+}
+
+/** État complet de la veille, pour l'espace d'administration. */
+export interface VeilleEtat {
+  catalogue: CatalogueEtat;
+  /** Effectif des propositions, par état. */
+  propositions: Record<string, number>;
+  rechercheWeb: RechercheWebEtat;
+  /** État de l'agent de veille : statut, message, code d'erreur. */
+  agent: Record<string, unknown>;
+  /** Propositions connues du serveur, de la plus récente à la plus ancienne. */
+  propositionsListe: CatalogueProposal[];
+  /** Compétences suivies réellement présentes au référentiel. */
+  competences: CompetenceSuivie[];
+}
+
+/**
+ * Compte rendu du dépôt d'une veille.
+ *
+ * Le service HTTP ne contacte aucun fournisseur : il dépose un travail,
+ * et c'est le worker qui fait la recherche puis l'appel au modèle. Le
+ * `bloque` dit alors **pourquoi** rien n'a été déposé.
+ */
+export interface VeilleDepot {
+  /** Nombre d'outils observés, absents du catalogue. */
+  candidats: number;
+  /** Nombre de sources locales transmises. */
+  sources: number;
+  /** Nombre de requêtes web demandées. */
+  requetesWeb: number;
+  /** Nombre de lots déposés dans la file. */
+  lots: number;
+  /** Identifiants des travaux déposés. */
+  jobs: string[];
+  /** Code stable du blocage, quand la veille n'a pas pu être engagée. */
+  bloque: string | null;
+  /** Message lisible du dépôt. */
+  message: string | null;
 }
 
 /* ------------------------------------------------------------------ *

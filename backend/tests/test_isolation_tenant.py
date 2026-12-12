@@ -246,6 +246,61 @@ def test_le_cache_d_identite_ne_fuit_pas_d_une_entreprise_a_l_autre(
         assert session.get(User, identifiant) is None
 
 
+def test_les_propositions_de_catalogue_sont_cloisonnees(
+    session, deux_entreprises
+) -> None:
+    """Les propositions d'outils appartiennent à une entreprise, pas au produit.
+
+    Une proposition est une **décision** d'entreprise : elle ne traverse
+    pas la frontière. Le catalogue, en revanche, reste global — c'est une
+    référence du produit.
+    """
+    installation, autre = deux_entreprises
+    from app.models import CatalogueProposal, WebSearchRun
+    from app.services import catalogue_proposals
+
+    with contexte_organization(autre.id):
+        creee = catalogue_proposals.deposer(
+            session,
+            outil="terraform",
+            libelle="Terraform",
+            famille="Infrastructure",
+            justification=(
+                "Douze observations de cet outil ont été relevées sur les postes, "
+                "et il ne figure pas encore au catalogue."
+            ),
+            sources=[
+                {
+                    "url": "observation:9f2c1a4b7d0e5c38",
+                    "date": "2026-12-08",
+                    "titre": "Usage observé de terraform",
+                    "type": "OBSERVATION",
+                }
+            ],
+        )
+        assert creee is not None
+        session.add(
+            WebSearchRun(
+                provider="BRAVE",
+                requete="terraform",
+                statut="SUCCESS",
+                resultats=3,
+                at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+        identifiant = creee.id
+
+    with contexte_organization(installation.id):
+        assert session.scalar(select(func.count()).select_from(CatalogueProposal)) == 0
+        assert session.scalar(select(func.count()).select_from(WebSearchRun)) == 0
+        assert session.get(CatalogueProposal, identifiant) is None
+
+    with contexte_organization(autre.id):
+        assert session.scalar(select(func.count()).select_from(CatalogueProposal)) == 1
+        assert session.scalar(select(func.count()).select_from(WebSearchRun)) == 1
+
+
 def test_les_ecarts_sont_cloisonnes_par_entreprise(session, deux_entreprises) -> None:
     """Les données métier d'un collaborateur ne traversent pas la frontière."""
     installation, autre = deux_entreprises
@@ -435,15 +490,10 @@ def test_un_jeton_sans_organisation_est_refuse(session, deux_entreprises) -> Non
 # ---------------------------------------------------------------------------
 
 
-def _module_migration():
-    """Charge le module de migration T3 depuis son fichier."""
-    chemin = (
-        RACINE_BACKEND
-        / "migrations"
-        / "versions"
-        / "b8c9d0e1f203_organization_id.py"
-    )
-    specification = importlib.util.spec_from_file_location("migration_t3", chemin)
+def _module_migration(nom_fichier: str, alias: str):
+    """Charge un module de migration depuis son fichier."""
+    chemin = RACINE_BACKEND / "migrations" / "versions" / nom_fichier
+    specification = importlib.util.spec_from_file_location(alias, chemin)
     assert specification is not None and specification.loader is not None
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
@@ -453,19 +503,50 @@ def _module_migration():
 def test_la_migration_couvre_toutes_les_tables_cloisonnees() -> None:
     """Aucune table ne peut oublier la colonne d'organisation.
 
-    Le test compare le modèle SQLAlchemy et la liste de la migration :
-    ajouter une table cloisonnée sans la migrer fait échouer la suite.
-    """
-    module = _module_migration()
+    Le test compare le modèle SQLAlchemy et l'ensemble des tables
+    cloisonnées créées par les migrations : ajouter une table cloisonnée
+    sans la migrer fait échouer la suite.
 
+    Les migrations sont **cumulées** : le lot T3 a cloisonné les tables
+    existantes, et le lot T8 a créé deux tables nouvelles — les
+    propositions de catalogue et le journal des recherches web. Une table
+    ajoutée après coup doit donc être déclarée par la migration qui la
+    crée, et le garde-fou le vérifie.
+    """
     tables_modele = {
         table.name
         for table in Base.metadata.tables.values()
         if "organization_id" in table.c
     }
-    tables_migration = set(module.TABLES_CLOISONNEES)
+    tables_migration: set[str] = set()
+    for nom_fichier, alias in (
+        ("b8c9d0e1f203_organization_id.py", "migration_t3"),
+        ("a8b9c0d1e234_veille_catalogue.py", "migration_t8"),
+    ):
+        module = _module_migration(nom_fichier, alias)
+        tables_migration |= set(module.TABLES_CLOISONNEES)
 
     assert tables_modele == tables_migration
+
+
+def test_les_tables_globales_du_produit_sont_connues() -> None:
+    """Les tables globales sont celles que le produit Assume.
+
+    Le catalogue des outils est une **référence du produit** : il est
+    global, comme le référentiel des compétences. Les propositions et les
+    recherches web, en revanche, appartiennent à une entreprise.
+    """
+    module = _module_migration("a8b9c0d1e234_veille_catalogue.py", "migration_t8")
+
+    tables_globales = {
+        table.name
+        for table in Base.metadata.tables.values()
+        if "organization_id" not in table.c
+    }
+
+    assert "catalogue_versions" in tables_globales
+    assert set(module.TABLES_GLOBALES) <= tables_globales
+    assert set(module.TABLES_CLOISONNEES).isdisjoint(module.TABLES_GLOBALES)
 
 
 def test_le_backfill_de_la_migration_ne_perd_aucune_ligne(

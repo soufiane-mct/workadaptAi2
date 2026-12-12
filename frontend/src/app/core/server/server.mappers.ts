@@ -5,6 +5,8 @@ import {
   AgentTaskStatus,
   AppNotification,
   AuditEntry,
+  CatalogueEtat,
+  CatalogueProposal,
   Certificate,
   CertificateDossier,
   CollectionEvent,
@@ -37,7 +39,10 @@ import {
   OnboardingProfile,
   PastTraining,
   PendingAccounts,
+  ProposalOrigin,
+  ProposalStatus,
   PurgeReport,
+  RechercheWebEtat,
   ReportExport,
   RhBoucle,
   RhCertifications,
@@ -59,10 +64,15 @@ import {
   TrainingRequestStatus,
   UnitProgress,
   User,
+  VeilleDepot,
+  VeilleEtat,
+  VeilleSource,
 } from '../models';
 import {
   ServerAgentCvStatus,
   ServerAuditEntry,
+  ServerCatalogueEtat,
+  ServerCatalogueProposal,
   ServerCertificate,
   ServerCollectionEvent,
   ServerCollectionRun,
@@ -80,6 +90,7 @@ import {
   ServerPlatformDataSource,
   ServerProfile,
   ServerPurgeReport,
+  ServerRechercheWebEtat,
   ServerRhBoucle,
   ServerRhCertifications,
   ServerSkill,
@@ -92,6 +103,9 @@ import {
   ServerTrainingProgress,
   ServerTrainingRequest,
   ServerUser,
+  ServerVeilleDepot,
+  ServerVeilleEtat,
+  ServerVeilleSource,
 } from './server.contract';
 
 /**
@@ -143,6 +157,17 @@ const GAP_BASES: GapBasis[] = ['VERIFIED', 'EXPOSITION'];
 
 /** Origines d'inférence connues : une valeur inattendue retombe sur le serveur. */
 const INFERENCE_ORIGINS: InferenceOrigin[] = ['DETERMINISTE', 'AGENT'];
+
+/** États de proposition connus : une valeur inattendue retombe sur « en attente ». */
+const PROPOSAL_STATUSES: ProposalStatus[] = [
+  'PENDING',
+  'APPROVED',
+  'REJECTED',
+  'CHANGES_REQUESTED',
+];
+
+/** Origines de proposition connues : une valeur inattendue retombe sur le signal local. */
+const PROPOSAL_ORIGINS: ProposalOrigin[] = ['SIGNAL_LOCAL', 'WEB'];
 
 const PRIORITIES: GapPriority[] = ['HIGH', 'MEDIUM', 'LOW'];
 
@@ -554,6 +579,9 @@ export function toGap(dto: ServerGap, employeeId: string): SkillGap {
     inferenceDivergence: dto.inference_divergence
       ? { nature: dto.inference_divergence.nature, texte: dto.inference_divergence.texte }
       : null,
+    // La version du catalogue est celle du serveur : elle permet de relire
+    // l'analyse dans le contexte de sa version du catalogue.
+    catalogueVersion: dto.catalogue_version ?? null,
     sources: dto.sources.filter((source): source is SkillSource =>
       SKILL_SOURCES.includes(source as SkillSource),
     ),
@@ -1102,6 +1130,104 @@ export function toReportExport(dto: ServerExport): ReportExport {
     generatedAt: new Date().toISOString(),
     records: dto.records,
     type: dto.type,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Veille technologique                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Source citée par une proposition.
+ *
+ * Une source web porte une URL ; une observation porte sa **référence
+ * pseudonyme**. Les deux cas sont distingués ici : l'interface ne
+ * transformera jamais une observation en lien web, ni l'inverse.
+ */
+export function toVeilleSource(dto: ServerVeilleSource): VeilleSource {
+  return {
+    url: dto.url ?? null,
+    reference: dto.reference ?? null,
+    date: dto.date,
+    datePublication: dto.date_publication ?? null,
+    titre: dto.titre,
+    type: dto.type === 'WEB' ? 'WEB' : 'OBSERVATION',
+  };
+}
+
+/** Proposition de catalogue, telle que le serveur la sert. */
+export function toCatalogueProposal(dto: ServerCatalogueProposal): CatalogueProposal {
+  return {
+    id: dto.id,
+    outil: dto.outil,
+    libelle: dto.libelle,
+    famille: dto.famille,
+    justification: dto.justification,
+    sources: (dto.sources ?? []).map(toVeilleSource),
+    competenceCode: dto.competence_code ?? null,
+    statut: oneOf(dto.statut, PROPOSAL_STATUSES, 'PENDING'),
+    origine: oneOf(dto.origine, PROPOSAL_ORIGINS, 'SIGNAL_LOCAL'),
+    catalogueVersion: dto.catalogue_version,
+    versionAppliquee: dto.version_appliquee ?? null,
+    motif: dto.motif ?? null,
+    createdAt: dto.created_at,
+    decideLe: dto.decide_le ?? null,
+  };
+}
+
+/** Version du catalogue en vigueur. */
+export function toCatalogueEtat(dto: ServerCatalogueEtat): CatalogueEtat {
+  return {
+    version: dto.version,
+    empreinte: dto.empreinte,
+    misAJourLe: dto.mis_a_jour_le,
+    suivies: dto.suivies,
+    catalogue: dto.catalogue,
+    erreur: dto.erreur ?? null,
+  };
+}
+
+/** État de la recherche web et de son budget. */
+export function toRechercheWebEtat(dto: ServerRechercheWebEtat): RechercheWebEtat {
+  return {
+    fournisseur:
+      dto.fournisseur === 'BRAVE' || dto.fournisseur === 'TAVILY' ? dto.fournisseur : null,
+    disponible: dto.disponible,
+    requetesJour: dto.requetes_jour,
+    requetesMois: dto.requetes_mois,
+    plafondJour: dto.plafond_jour,
+    plafondMois: dto.plafond_mois,
+  };
+}
+
+/** État complet de la veille. */
+export function toVeilleEtat(dto: ServerVeilleEtat): VeilleEtat {
+  return {
+    catalogue: toCatalogueEtat(dto.catalogue),
+    propositions: dto.propositions ?? {},
+    rechercheWeb: toRechercheWebEtat(dto.recherche_web),
+    agent: dto.agent ?? {},
+    propositionsListe: (dto.propositions_liste ?? []).map(toCatalogueProposal),
+    // Les compétences viennent du serveur : le navigateur ne devine pas
+    // un code, et n'invente pas une compétence à proposer.
+    competences: (dto.competences ?? []).map((competence) => ({
+      code: competence.code,
+      label: competence.label,
+      category: competence.category,
+    })),
+  };
+}
+
+/** Compte rendu du dépôt d'une veille. */
+export function toVeilleDepot(dto: ServerVeilleDepot): VeilleDepot {
+  return {
+    candidats: dto.candidats,
+    sources: dto.sources,
+    requetesWeb: dto.requetes_web,
+    lots: dto.lots,
+    jobs: dto.jobs ?? [],
+    bloque: dto.bloque ?? null,
+    message: dto.message ?? null,
   };
 }
 

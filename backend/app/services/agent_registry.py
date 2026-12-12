@@ -75,7 +75,10 @@ class Agent:
     #:   dossier fourni par le serveur ;
     #: - `FAIT` : chaque inférence produite doit citer au moins un fait du
     #:   fil permanent fourni par le serveur, et la cible qu'elle annonce
-    #:   doit être celle du serveur.
+    #:   doit être celle du serveur ;
+    #: - `SOURCE` : chaque proposition produite doit désigner un candidat
+    #:   reçu du serveur et citer au moins une source reçue, dont la date
+    #:   est celle du serveur.
     #:
     #: Un curriculum n'est pas extrait d'un document : il est **composé**
     #: à partir d'un catalogue d'unités déjà écrit par le serveur. Lui
@@ -85,6 +88,9 @@ class Agent:
     #: De même, une épreuve n'est pas rédigée à partir de rien : elle est
     #: composée à partir des items que le serveur a construits, et son
     #: dossier de certification ne cite que des preuves qui existent.
+    #:
+    #: Une proposition de veille, enfin, ne s'invente pas : elle porte un
+    #: outil que le serveur a observé et cite des sources qu'il a fournies.
     politique_citations: str = "DOCUMENT"
     #: Vrai si l'agent doit produire **la même sortie** pour **la même
     #: entrée**.
@@ -717,6 +723,144 @@ AGENT_ANALYSTE = declarer(
             "Inférence d'écart rédigée à partir des faits datés du "
             "collaborateur : elle cite ses faits, la cible reste celle du "
             "serveur, aucun niveau n'est modifié."
+        ),
+    )
+)
+
+
+class SourceCite(BaseModel):
+    """Une source citée par une proposition de catalogue.
+
+    `url` est l'adresse **exacte** de la source reçue : pour une source
+    web, c'est l'URL du résultat ; pour un signal local, c'est la
+    référence pseudonyme de l'observation. Toute autre valeur fait
+    rejeter la proposition entière.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Adresse de la source, reprise **exactement** telle qu'elle figure
+    #: dans la liste des sources reçues.
+    url: str = Field(
+        min_length=8,
+        max_length=512,
+        description=(
+            "Adresse de la source, reprise **exactement** telle qu'elle "
+            "figure dans la liste des sources reçues : l'URL d'un résultat "
+            "web, ou la référence d'une observation. Toute autre valeur "
+            "fait rejeter la proposition entière."
+        ),
+    )
+    #: Date de la source, reprise telle quelle.
+    date: str = Field(
+        min_length=8,
+        max_length=32,
+        description=(
+            "Date de la source, reprise telle quelle : la date de "
+            "publication quand elle est connue, la date de consultation "
+            "sinon."
+        ),
+    )
+    #: Titre de la source.
+    titre: str = Field(
+        min_length=1,
+        max_length=255,
+        description="Titre de la source, tel qu'il figure dans la liste reçue.",
+    )
+
+
+class PropositionVeille(BaseModel):
+    """Une proposition d'outil à revoir, rédigée par l'agent de veille.
+
+    La proposition **ne publie rien** : elle attend une décision humaine.
+    Elle cite ses sources, et le serveur refuse toute source inconnue.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Outil proposé, repris tel quel parmi les candidats reçus.
+    outil: str = Field(
+        min_length=2,
+        max_length=160,
+        description=(
+            "Outil proposé, repris **exactement** tel qu'il figure dans la "
+            "liste des candidats reçus. Tout autre outil fait rejeter la "
+            "proposition."
+        ),
+    )
+    #: Libellé lisible proposé pour l'outil.
+    libelle: str = Field(
+        min_length=2,
+        max_length=160,
+        description="Libellé lisible de l'outil, en français.",
+    )
+    #: Famille de l'outil, dans la langue du catalogue.
+    famille: str = Field(
+        min_length=2,
+        max_length=160,
+        description="Famille de l'outil, par exemple « Infrastructure ».",
+    )
+    #: Justification : ce que les sources établissent.
+    justification: str = Field(
+        min_length=20,
+        max_length=1_200,
+        description=(
+            "Justification de la proposition, en une phrase : ce que les "
+            "sources établissent sur cet outil, et pourquoi il mérite "
+            "d'entrer au catalogue."
+        ),
+    )
+    #: Sources citées : au moins une.
+    sources: list[SourceCite] = Field(
+        min_length=1,
+        max_length=10,
+        description=(
+            "Sources qui appuient la proposition, reprises de la liste "
+            "reçue. Au moins une source, et aucune source inventée."
+        ),
+    )
+
+
+class WatchOutput(BaseModel):
+    """Sortie de l'agent de veille : des propositions à faire revoir.
+
+    Chaque proposition porte **exactement** un outil candidat reçu du
+    serveur, et cite **au moins une** source reçue. Le serveur refuse la
+    production entière si une proposition invente un outil ou une source.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Propositions produites, dans l'ordre des candidats reçus.
+    propositions: list[PropositionVeille] = Field(
+        min_length=1,
+        max_length=15,
+        description=(
+            "Propositions produites, dans l'ordre des candidats reçus, sans "
+            "doublon. Tu peux ne pas proposer un candidat : il sera "
+            "représenté à une veille ultérieure. Tout outil absent de la "
+            "liste des candidats fait rejeter la production entière."
+        ),
+    )
+
+
+#: Agent « veille ». Il **rédige** des propositions d'outils à revoir, à
+#: partir d'observations et de sources citées ; il ne publie rien, et la
+#: décision reste humaine.
+AGENT_VEILLE = declarer(
+    Agent(
+        nom="watch",
+        version=1,
+        fichier_prompt="watch_v1.md",
+        schema_sortie=WatchOutput,
+        cle_modele="quotidien",
+        max_tokens=4_096,
+        politique_citations="SOURCE",
+        rejouable=True,
+        description=(
+            "Propositions d'outils à revoir, rédigées à partir des "
+            "observations réelles et des sources citées : l'agent ne "
+            "publie jamais, un humain décide."
         ),
     )
 )

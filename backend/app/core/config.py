@@ -111,6 +111,54 @@ class Settings(BaseSettings):
     #: fournisseur en contournant aussi l'exigence de ZDR.
     llm_synthetic_organization_slugs: str = ""
 
+    # ------------------------------------------------------------------ *
+    # Veille technologique — recherche web
+    # ------------------------------------------------------------------ #
+    #
+    # Deux fournisseurs, dans un ordre fixe : Brave Search API d'abord,
+    # Tavily en repli. Le fournisseur `browser_search` de Groq (Exa) est
+    # **exclu** du V1 : il ajouterait un tiers et un transfert de plus.
+    #
+    # Sans clé, la recherche web n'est pas disponible : la veille le dit,
+    # et les autres sources — le signal local observé par le collecteur —
+    # continuent de fonctionner.
+
+    #: Clé API Brave Search. Vide : fournisseur indisponible.
+    brave_api_key: str = ""
+
+    #: Racine de l'API Brave Search.
+    brave_base_url: str = "https://api.search.brave.com/res/v1/web/search"
+
+    #: Clé API Tavily. Vide : fournisseur indisponible.
+    tavily_api_key: str = ""
+
+    #: Racine de l'API Tavily.
+    tavily_base_url: str = "https://api.tavily.com/search"
+
+    #: Budget de requêtes web **mensuel** de l'organisation. Le compteur est
+    #: durable : il est lu dans les exécutions de recherche enregistrées.
+    web_monthly_request_budget: int = 100
+
+    #: Budget de requêtes web **quotidien** de l'organisation. Le palier
+    #: gratuit est dimensionné pour 100 requêtes de génération par jour ;
+    #: la recherche web est bien plus rare, mais elle est plafonnée aussi.
+    web_daily_request_budget: int = 20
+
+    #: Nombre de résultats conservés par requête.
+    web_results_per_query: int = 5
+
+    #: Âge maximal d'une source web retenue, en jours.
+    web_max_source_age_days: int = 365
+
+    #: Délai d'attente d'une recherche, en secondes.
+    web_timeout_s: float = 15.0
+
+    #: Nombre maximal de candidats traités dans **un** lot d'agent.
+    watch_batch_size: int = 15
+
+    #: Nombre maximal de requêtes web émises lors d'une passe de veille.
+    watch_max_queries_per_run: int = 5
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

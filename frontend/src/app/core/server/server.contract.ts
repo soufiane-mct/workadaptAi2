@@ -188,6 +188,8 @@ export interface ServerGap {
   inference_sources?: { id: string; portee: string }[];
   /** Divergence détectée par le serveur entre déclaration et observation. */
   inference_divergence?: { nature: string; texte: string } | null;
+  /** Version du catalogue des outils utilisée par l'analyse. */
+  catalogue_version?: string | null;
   sources: string[];
   recommended_formats: string[];
   observed_facts: ServerObservedFact[];
@@ -226,6 +228,87 @@ export interface ServerSkillHistory {
   new_level: number;
   cause: string;
   confidence: number;
+}
+
+/**
+ * Source citée par une proposition de catalogue.
+ *
+ * Une source web porte une URL ; une source d'observation porte une
+ * **référence pseudonyme** (`observation:…`), jamais l'identifiant de
+ * l'événement ni le matricule du collaborateur.
+ */
+export interface ServerVeilleSource {
+  url: string | null;
+  reference: string | null;
+  date: string;
+  date_publication: string | null;
+  titre: string;
+  type: string;
+}
+
+/** Proposition d'outil à revoir, telle que le serveur la sert. */
+export interface ServerCatalogueProposal {
+  id: string;
+  outil: string;
+  libelle: string;
+  famille: string;
+  justification: string;
+  sources: ServerVeilleSource[];
+  competence_code: string | null;
+  statut: string;
+  origine: string;
+  catalogue_version: string;
+  version_appliquee: string | null;
+  motif: string | null;
+  created_at: string;
+  decide_le: string | null;
+}
+
+/** Version du catalogue des outils, en vigueur. */
+export interface ServerCatalogueEtat {
+  version: string;
+  empreinte: string;
+  mis_a_jour_le: string;
+  suivies: number;
+  catalogue: number;
+  erreur: string | null;
+}
+/** État de la recherche web et de son budget de requêtes. */
+export interface ServerRechercheWebEtat {
+  fournisseur: string | null;
+  disponible: boolean;
+  requetes_jour: number;
+  requetes_mois: number;
+  plafond_jour: number;
+  plafond_mois: number;
+}
+
+/** Compétence réellement suivie, telle que le référentiel la publie. */
+export interface ServerCompetenceSuivie {
+  code: string;
+  label: string;
+  category: string;
+}
+
+/** État complet de la veille, pour l'espace d'administration. */
+export interface ServerVeilleEtat {
+  catalogue: ServerCatalogueEtat;
+  propositions: Record<string, number>;
+  recherche_web: ServerRechercheWebEtat;
+  agent: Record<string, unknown>;
+  propositions_liste: ServerCatalogueProposal[];
+  competences: ServerCompetenceSuivie[];
+}
+
+/** Compte rendu du dépôt d'une veille. */
+export interface ServerVeilleDepot {
+  candidats: number;
+  sources: number;
+  requetes_web: number;
+  lots: number;
+  jobs: string[];
+  bloque: string | null;
+  message: string | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -738,6 +821,47 @@ export abstract class ServerApi {
    * serveur : au plus un encadrant direct par collaborateur.
    */
   abstract assignManager(userId: string, managerId: string | null): Promise<ServerUser>;
+
+  /* Veille technologique */
+  /**
+   * État de la veille : catalogue versionné, propositions et budget de
+   * recherche web.
+   */
+  abstract adminVeille(): Promise<ServerVeilleEtat>;
+
+  /** Propositions de catalogue, filtrables par état. */
+  abstract adminVeillePropositions(statut?: string): Promise<ServerCatalogueProposal[]>;
+
+  /**
+   * Approuve une proposition : c'est le seul chemin de publication.
+   *
+   * Le serveur refuse une compétence visée qui n'existe pas, et il
+   * refuse d'approuver un outil déjà connu du catalogue.
+   */
+  abstract approveVeilleProposal(
+    propositionId: string,
+    input: { motif: string; competence_code?: string | null },
+  ): Promise<ServerCatalogueProposal>;
+
+  /** Refuse une proposition : le motif est conservé et sera affiché. */
+  abstract refuseVeilleProposal(
+    propositionId: string,
+    input: { motif: string },
+  ): Promise<ServerCatalogueProposal>;
+
+  /** Demande une modification : la proposition revient au producteur. */
+  abstract requestVeilleProposalChanges(
+    propositionId: string,
+    input: { motif: string },
+  ): Promise<ServerCatalogueProposal>;
+
+  /**
+   * Dépose une veille.
+   *
+   * Le service HTTP ne contacte aucun fournisseur : c'est le worker qui
+   * fait la recherche web, puis l'appel au modèle.
+   */
+  abstract launchVeille(input: { requetes_web: string[] }): Promise<ServerVeilleDepot>;
 
   /* Profil et compétences */
   abstract profile(): Promise<ServerProfile>;

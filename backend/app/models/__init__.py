@@ -6,6 +6,7 @@ le schéma complet, et les tests peuvent le créer ou le comparer.
 
 from app.db.base import Base
 from app.models.agents import AgentArtifact, AgentJob, AgentPrompt, AgentRun
+from app.models.catalogue import CatalogueProposal, CatalogueVersion, WebSearchRun
 from app.models.collection import CollectionEvent, CollectionRun, DataSource
 from app.models.enums import (
     AgentJobStatus,
@@ -22,6 +23,8 @@ from app.models.enums import (
     GapBasis,
     GapLifecycle,
     GapPriority,
+    ProposalOrigin,
+    ProposalStatus,
     RemediationStatus,
     Role,
     RoleSource,
@@ -29,6 +32,8 @@ from app.models.enums import (
     SkillSource,
     TrainingFormat,
     TrainingRequestStatus,
+    WebProvider,
+    WebSearchStatus,
 )
 from app.models.evaluation import (
     Certificate,
@@ -65,6 +70,8 @@ __all__ = [
     "AuditEntry",
     "Base",
     "Certificate",
+    "CatalogueProposal",
+    "CatalogueVersion",
     "CollectionEvent",
     "CollectionEventType",
     "CollectionRun",
@@ -90,6 +97,8 @@ __all__ = [
     "Notification",
     "Organization",
     "Program",
+    "ProposalOrigin",
+    "ProposalStatus",
     "RefreshToken",
     "Remediation",
     "RemediationStatus",
@@ -108,4 +117,7 @@ __all__ = [
     "TrainingRequest",
     "TrainingRequestStatus",
     "User",
+    "WebProvider",
+    "WebSearchRun",
+    "WebSearchStatus",
 ]

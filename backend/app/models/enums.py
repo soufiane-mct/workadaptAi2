@@ -184,6 +184,48 @@ class AgentRunStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class ProposalStatus(StrEnum):
+    """État d'une proposition de catalogue.
+
+    `PENDING` est le seul état qui autorise une publication : c'est
+    l'administrateur qui décide, jamais l'agent. `APPROVED` signifie que
+    la proposition est entrée dans le catalogue versionné ; `REJECTED` et
+    `CHANGES_REQUESTED` sont des décisions motivées, conservées en base.
+    """
+
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    CHANGES_REQUESTED = "CHANGES_REQUESTED"
+
+
+class ProposalOrigin(StrEnum):
+    """Origine d'une proposition de catalogue.
+
+    - `SIGNAL_LOCAL` : un outil **réellement observé** sur un poste, absent
+      du catalogue ;
+    - `WEB` : une recherche web, avec ses URL et ses dates.
+    """
+
+    SIGNAL_LOCAL = "SIGNAL_LOCAL"
+    WEB = "WEB"
+
+
+class WebProvider(StrEnum):
+    """Fournisseur de recherche web."""
+
+    BRAVE = "BRAVE"
+    TAVILY = "TAVILY"
+
+
+class WebSearchStatus(StrEnum):
+    """État d'une recherche web enregistrée."""
+
+    SUCCESS = "SUCCESS"
+    FAILED = "FAILED"
+    BLOCKED = "BLOCKED"
+
+
 class TrainingFormat(StrEnum):
     MULTIMEDIA = "MULTIMEDIA"
     INTERACTIVE = "INTERACTIVE"

@@ -110,16 +110,12 @@ def _gaps_a_analyser(session: Session) -> list[SkillGap]:
 def _organisation_synthetique(session: Session) -> bool:
     """Vrai si l'organisation courante est explicitement synthétique.
 
-    La liste vient de la **configuration** : elle est donc lisible, et
-    auditable. Sans elle, le chemin « charge utile synthétique » est
-    fermé — c'est le fail-closed du garde-fou de confidentialité.
+    La règle est **partagée** avec les autres agents : c'est
+    `app.core.tenant.organisation_synthetique` qui la porte.
     """
-    from app.core.tenant import slug_organisation_courante
+    from app.core.tenant import organisation_synthetique
 
-    slug = slug_organisation_courante(session)
-    if not slug:
-        return False
-    return slug.strip().lower() in settings.llm_synthetic_organization_list
+    return organisation_synthetique(session)
 
 
 def _consentements(session: Session, employee_ids: set[str]) -> set[str]:
@@ -406,6 +402,12 @@ def applicateur(
             run_id=run_id,
             model=modele,
         )
+        # L'analyse **cite la version du catalogue** qu'elle a utilisée :
+        # le catalogue est versionné, et une analyse doit pouvoir être
+        # relue dans le contexte de sa version.
+        from app.services import catalogue as service_catalogue
+
+        gap.catalogue_version = service_catalogue.version()
         traites.add(gap.employee_id)
 
     for employee_id in sorted(traites):

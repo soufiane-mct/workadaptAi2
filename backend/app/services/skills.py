@@ -188,6 +188,7 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
                     if ecart.inference_divergence
                     else None
                 ),
+                catalogue_version=ecart.catalogue_version,
                 sources=list(ecart.sources or []),
                 recommended_formats=list(ecart.recommended_formats or []),
                 observed_facts=[

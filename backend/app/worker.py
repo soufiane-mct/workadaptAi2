@@ -403,6 +403,131 @@ def _controler_faits(charge: dict[str, Any], payload: dict[str, Any]) -> None:
             )
 
 
+def _controler_veille(charge: dict[str, Any], payload: dict[str, Any]) -> None:
+    """Refuse une proposition qui n'est pas ancrée sur ce que le serveur a vu.
+
+    L'agent de veille propose un outil **observé** et le justifie par des
+    **sources reçues**. Le serveur est l'autorité sur les deux :
+
+    - l'outil proposé doit être l'un des candidats observés ;
+    - chaque source citée doit être l'une des sources reçues, et sa date
+      doit être **celle du serveur** — une date réécrite est une source
+    inventée.
+
+    Une proposition qui viole une de ces règles fait rejeter **toute** la
+    production : c'est la production entière qui est douteuse, pas une
+    ligne.
+    """
+    candidats = payload.get("candidats")
+    if not isinstance(candidats, list) or not candidats:
+        raise SortieInvalide(
+            "Le travail ne porte aucun catalogue « candidats » : impossible de "
+            "vérifier l’ancrage de la sortie."
+        )
+    connus = {
+        str(candidat.get("outil") or "").strip().lower()
+        for candidat in candidats
+        if isinstance(candidat, dict)
+    }
+
+    sources = payload.get("sources")
+    if not isinstance(sources, list) or not sources:
+        raise SortieInvalide(
+            "Le travail ne porte aucune source : impossible de vérifier "
+            "l’ancrage de la sortie."
+        )
+    par_url = {
+        str(source.get("url") or "").strip(): source
+        for source in sources
+        if isinstance(source, dict) and source.get("url")
+    }
+
+    propositions = charge.get("propositions")
+    if not isinstance(propositions, list) or not propositions:
+        raise SortieInvalide(
+            "La sortie de l’agent « veille » ne porte aucune proposition."
+        )
+
+    vues: set[str] = set()
+    for proposition in propositions:
+        if not isinstance(proposition, dict):
+            continue
+        outil = str(proposition.get("outil") or "").strip().lower()
+        if outil not in connus:
+            raise SortieInvalide(
+                "Une proposition désigne un outil que le serveur n’a pas observé."
+            )
+        if outil in vues:
+            raise SortieInvalide(
+                "Un outil est proposé deux fois dans la même production."
+            )
+        vues.add(outil)
+
+        citees = proposition.get("sources")
+        if not isinstance(citees, list) or not citees:
+            raise SortieInvalide(
+                "Une proposition ne cite aucune source : elle ne repose sur rien."
+            )
+        for cite in citees:
+            if not isinstance(cite, dict):
+                continue
+            url = str(cite.get("url") or "").strip()
+            source = par_url.get(url)
+            if source is None:
+                raise SortieInvalide(
+                    "Une proposition cite une source que le serveur n’a pas fournie."
+                )
+            if str(cite.get("date") or "").strip() != str(source.get("date") or "").strip():
+                raise SortieInvalide(
+                    "Une proposition annonce une date différente de celle de sa source."
+                )
+
+
+def _preparer_recherche_web(session: Session, job: AgentJob) -> None:
+    """Exécute la **première passe** de la veille : la recherche web.
+
+    La veille est un flux en **deux temps** : la recherche est faite
+    d'abord, **sans modèle**, et le modèle ne reçoit qu'un lot de
+    résultats déjà collectés. Cette passe a donc lieu ici, dans le
+    worker — le service HTTP ne contacte jamais un fournisseur.
+
+    Les résultats trouvés sont **conservés dans le travail** : ce sont eux
+    que le serveur vérifiera, après coup, contre les sources citées par la
+    production. Une recherche impossible n'interrompt pas la veille : elle
+    est notée, et la passe continue sur les sources locales.
+    """
+    payload = job.payload or {}
+    if job.agent_name != "watch":
+        return
+    requetes = [str(r).strip() for r in (payload.get("requetes_web") or []) if str(r).strip()]
+    if not requetes:
+        return
+
+    from app.services import websearch
+
+    try:
+        trouves = websearch.chercher(session, requetes)
+    except websearch.RechercheBloquee as erreur:
+        payload["recherche_web"] = {"bloque": erreur.code, "message": str(erreur)}
+        job.payload = payload
+        session.flush()
+        journal.info("veille : recherche web bloquee (%s)", erreur.code)
+        return
+
+    sources = list(payload.get("sources") or [])
+    for resultat in trouves:
+        source = resultat.en_source()
+        if source["url"] not in {str(s.get("url")) for s in sources}:
+            sources.append(source)
+    payload["sources"] = sources
+    payload["recherche_web"] = {
+        "resultats": len(trouves),
+        "fournisseurs": sorted({resultat.fournisseur for resultat in trouves}),
+    }
+    job.payload = payload
+    session.flush()
+
+
 def _applicateur_de(nom_agent: str) -> applicateurs.Applicateur | None:
     """Applicateur d'un agent, s'il en a un.
 
@@ -556,6 +681,7 @@ def traiter_job(
     session.flush()
 
     _prompter_conservée(session, agent)
+    _preparer_recherche_web(session, job)
     requete = _construire_requete(agent, job.payload)
 
     run = AgentRun(
@@ -641,6 +767,11 @@ def traiter_job(
             # L'inférence d'écart doit s'appuyer sur les **faits** que le
             # serveur a proposés, et annoncer la cible du serveur.
             _controler_faits(charge, job.payload)
+        elif agent.politique_citations == "SOURCE":
+            # Une proposition de veille doit désigner un **candidat** observé
+            # par le serveur et citer des **sources** reçues : ni outil
+            # inventé, ni source inventée, ni date réécrite.
+            _controler_veille(charge, job.payload)
         else:
             _controler_ancrages(charge, job.payload, agent.politique_citations)
     except SortieInvalide as erreur:
@@ -844,6 +975,20 @@ def declencher_analyse_quotidienne(session: Session, *, jour: date | None = None
     return total
 
 
+def _rafraichir_catalogue(session: Session) -> None:
+    """Relit le catalogue en base, sans jamais faire échouer la boucle.
+
+    Le catalogue est versionné : une approbation décidée dans l'interface
+    doit être visible du worker au tour suivant.
+    """
+    from app.services import catalogue
+
+    try:
+        catalogue.rafraichir(session, force=True)
+    except Exception:  # pragma: no cover - jamais une boucle cassée
+        journal.exception("catalogue illisible")
+
+
 def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) -> None:
     """Boucle continue du worker.
 
@@ -863,6 +1008,7 @@ def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) 
             reprise = reprendre(session)
             if reprise:
                 journal.info("%d job(s) repris", reprise)
+            _rafraichir_catalogue(session)
             declencher_analyse_quotidienne(session)
             resultats = executer(session, max_jobs=max_jobs)
             if not resultats:

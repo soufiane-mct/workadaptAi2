@@ -61,7 +61,27 @@ def get_current_user(
             raise CREDENTIALS_ERROR
         if user.organization_id != organisation:
             raise CREDENTIALS_ERROR
+        # Le catalogue des outils est **versionné** : une approbation peut
+        # le modifier en cours de service. Il est donc relu au passage —
+        # au plus une fois toutes les trente secondes — pour que l'analyse,
+        # la collecte et la lecture de CV suivent la version en vigueur.
+        _rafraichir_catalogue(session)
         return user
+
+
+def _rafraichir_catalogue(session: Session) -> None:
+    """Relit le catalogue en base, sans jamais faire échouer une requête.
+
+    Une version illisible ne remplace pas le catalogue en service : elle
+    est signalée dans l'état du catalogue, et la version précédente
+    continue de faire foi.
+    """
+    from app.services import catalogue
+
+    try:
+        catalogue.rafraichir(session)
+    except Exception:  # pragma: no cover - jamais une requête cassée
+        return
 
 
 def require_validated_account(current_user: User = Depends(get_current_user)) -> User:

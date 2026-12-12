@@ -4,6 +4,7 @@ import {
   AgentCvStatus,
   AppNotification,
   AuditEntry,
+  CatalogueProposal,
   Certificate,
   CollectionEvent,
   CollectionRun,
@@ -35,11 +36,13 @@ import {
   TrainingProgress,
   TrainingRequest,
   User,
+  VeilleEtat,
 } from '../models';
 import { ServerApi, ServerCurriculumAgent, ServerStepEvidence } from './server.contract';
 import {
   toAgentCvStatus,
   toAuditEntry,
+  toCatalogueProposal,
   toCertificate,
   toCollectionEvent,
   toCollectionRun,
@@ -70,6 +73,7 @@ import {
   toTrainingNeed,
   toTrainingRequest,
   toUser,
+  toVeilleEtat,
 } from './server.mappers';
 import { ServerSessionService } from './server-session.service';
 
@@ -201,6 +205,12 @@ export class ServerDataService {
   readonly accounts = this._accounts.asReadonly();
   /** File des comptes en attente de validation, comptée par le serveur. */
   readonly pendingAccounts = this._pendingAccounts.asReadonly();
+  /**
+   * Veille technologique : catalogue versionné, propositions et budget de
+   * recherche web.
+   */
+  private readonly _veille = signal<VeilleEtat | undefined>(undefined);
+  readonly veille = this._veille.asReadonly();
   readonly loading = this._loading.asReadonly();
   readonly error = this._error.asReadonly();
 
@@ -563,6 +573,63 @@ export class ServerDataService {
   async assignManager(userId: string, managerId: string | null): Promise<void> {
     await this.api.assignManager(userId, managerId);
     await this.loadAccounts();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Veille technologique
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Charge l'état de la veille : catalogue, propositions et budget.
+   *
+   * Tout vient du serveur : l'interface ne recalcule ni l'effectif des
+   * propositions, ni la version du catalogue.
+   */
+  async loadVeille(): Promise<void> {
+    this._veille.set(toVeilleEtat(await this.api.adminVeille()));
+  }
+
+  /**
+   * Décide d'une proposition de catalogue.
+   *
+   * L'approbation est le **seul** chemin de publication : c'est le
+   * serveur qui produit la nouvelle version du catalogue, et l'interface
+   * relit son état après la décision.
+   */
+  async decideVeilleProposal(
+    propositionId: string,
+    decision: 'APPROVE' | 'REJECT' | 'CHANGES',
+    input: { motif: string; competence_code?: string | null },
+  ): Promise<CatalogueProposal> {
+    let proposition: CatalogueProposal;
+    if (decision === 'APPROVE') {
+      proposition = toCatalogueProposal(
+        await this.api.approveVeilleProposal(propositionId, input),
+      );
+    } else if (decision === 'REJECT') {
+      proposition = toCatalogueProposal(
+        await this.api.refuseVeilleProposal(propositionId, { motif: input.motif }),
+      );
+    } else {
+      proposition = toCatalogueProposal(
+        await this.api.requestVeilleProposalChanges(propositionId, {
+          motif: input.motif,
+        }),
+      );
+    }
+    await this.loadVeille();
+    return proposition;
+  }
+
+  /**
+   * Dépose une veille.
+   *
+   * Le service HTTP ne contacte aucun fournisseur : c'est le worker qui
+   * fait la recherche web, puis l'appel au modèle.
+   */
+  async launchVeille(requetesWeb: string[]): Promise<void> {
+    await this.api.launchVeille({ requetes_web: requetesWeb });
+    await this.loadVeille();
   }
 
   /** Notifications visibles par le rôle connecté. */
