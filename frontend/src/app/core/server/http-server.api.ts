@@ -6,10 +6,12 @@ import { ApiError } from '../api/api.contract';
 import { EvaluationMethod, Role, TrainingFormat } from '../models';
 import {
   ServerAgentCvStatus,
+  ServerAgentsOverview,
   ServerApi,
   ServerAuditEntry,
   ServerCatalogueProposal,
   ServerCertificate,
+  ServerCertificateVerification,
   ServerCollectionEvent,
   ServerCollectionRun,
   ServerConsent,
@@ -545,6 +547,18 @@ export class HttpServerApi extends ServerApi {
     return this.get('/evaluations/certificats');
   }
 
+  agentsOverview(): Promise<ServerAgentsOverview> {
+    return this.get('/admin/agents/etat');
+  }
+
+  certificatePdf(certificateId: string): Promise<Blob> {
+    return this.getBlob(`/evaluations/certificats/${certificateId}/pdf`);
+  }
+
+  verifyCertificate(serial: string): Promise<ServerCertificateVerification> {
+    return this.post('/evaluations/certificats/verifier', { serial });
+  }
+
   teamEvaluations(): Promise<ServerTeamEvaluation[]> {
     return this.get('/evaluations/equipe');
   }
@@ -631,6 +645,37 @@ export class HttpServerApi extends ServerApi {
 
   private get<T>(path: string): Promise<T> {
     return this.request<T>('GET', path, undefined, true);
+  }
+
+  /**
+   * Télécharge un contenu binaire authentifié (PDF de certificat).
+   *
+   * Le corps est lu en `Blob` : un document ne se décode pas en JSON. Le
+   * jeton d'accès est transmis comme pour toute requête protégée, et les
+   * cookies de session suivent.
+   */
+  private async getBlob(path: string): Promise<Blob> {
+    if (this.needsRenewalBeforeSending()) {
+      const renewed = await this.renew();
+      if (!renewed) {
+        throw new ApiError('Votre session a expiré. Reconnectez-vous pour continuer.', 401);
+      }
+    }
+    const url = `${this.baseUrl}${path}`;
+    const token = this.tokens.accessToken();
+    const headers =
+      token ? { Authorization: `Bearer ${token}` } : undefined;
+    try {
+      return await firstValueFrom(
+        this.http.get(url, {
+          headers,
+          withCredentials: true,
+          responseType: 'blob',
+        }),
+      );
+    } catch (error) {
+      throw this.toApiError(error, true);
+    }
   }
 
   private post<T>(path: string, body: unknown, authenticated = true): Promise<T> {

@@ -128,3 +128,63 @@ describe('Navigation mobile — tiroir accessible', () => {
     expect(document.activeElement).toBe(button);
   });
 });
+
+/**
+ * Badge de démonstration.
+ *
+ * Tant qu'aucun serveur n'est branché, l'utilisateur doit le voir : des
+ * données simulées présentées comme réelles seraient un mensonge. Le badge
+ * est permanent, y compris sur mobile où la barre latérale est repliée.
+ */
+describe('Navigation — badge de démonstration', () => {
+  let fixture: ComponentFixture<Shell>;
+
+  function rendre(serveur: boolean): void {
+    const fakeData = {
+      serverMode: serveur,
+      pendingRequests: vi.fn().mockReturnValue([]),
+      actionableGaps: vi.fn().mockReturnValue([]),
+      unreadNotifications: vi.fn().mockReturnValue(0),
+      collectionService: {
+        startAutoCollection: vi.fn(),
+        stopAutoCollection: vi.fn(),
+      },
+      markAllNotificationsRead: vi.fn(),
+      loadServerData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    TestBed.configureTestingModule({
+      imports: [Shell],
+      providers: [
+        provideRouter([]),
+        {
+          provide: BreakpointObserver,
+          useValue: {
+            observe: () => of({ matches: true, breakpoints: {} }),
+          },
+        },
+        { provide: DataService, useValue: fakeData },
+      ],
+    });
+    TestBed.inject(AuthService).login('EMPLOYEE');
+    fixture = TestBed.createComponent(Shell);
+    fixture.detectChanges();
+  }
+
+  afterEach(() => {
+    fixture?.destroy();
+  });
+
+  it('affiche le badge quand aucun serveur n’est branché', () => {
+    rendre(false);
+    const badge = fixture.nativeElement.querySelector('.demo-badge') as HTMLElement;
+    expect(badge).toBeTruthy();
+    expect(badge.textContent).toContain('Démonstration');
+  });
+
+  it('masque le badge quand le serveur est l’autorité des données', () => {
+    rendre(true);
+    const badge = fixture.nativeElement.querySelector('.demo-badge');
+    expect(badge).toBeNull();
+  });
+});

@@ -1514,6 +1514,16 @@ export interface Certificate {
   issuedAt: string;
   format: TrainingFormat;
   /**
+   * Numéro de série imprimé sur l'attestation : c'est la clé de vérification.
+   *
+   * Il vient du serveur, jamais inventé par l'interface.
+   */
+  serial?: string;
+  /** Date de révocation : `null` ou absent signifie « valide ». */
+  revokedAt?: string | null;
+  /** Motif de révocation, sans donnée personnelle. */
+  revokedReason?: string | null;
+  /**
    * Dossier de certification rédigé par l'agent, après la délivrance.
    *
    * Vide tant que le dossier n'a pas été rédigé : le certificat reste
@@ -2086,4 +2096,62 @@ export interface AgentExchange {
   to: string;
   topic: string;
   status: 'DELIVERED' | 'PENDING' | 'FAILED';
+}
+
+/* ------------------------------------------------------------------ *
+ * État opérationnel réel des agents (file de travaux du serveur)
+ * ------------------------------------------------------------------ */
+
+/** État d'un agent, dérivé des jobs réellement présents en base. */
+export type AgentRunHealth = 'RUNNING' | 'PENDING' | 'ERROR' | 'IDLE';
+
+/** Déclencheur réel d'un agent. */
+export type AgentTrigger = 'QUOTIDIEN' | 'ADMIN' | 'A_LA_DEMANDE';
+
+/**
+ * Un agent exécutable, tel que la file le décrit.
+ *
+ * Aucun de ces chiffres n'est simulé : ils viennent de `agent_jobs` et
+ * `agent_runs`. Un agent sans travail apparaît `IDLE`, compteurs à zéro.
+ */
+export interface AgentRunState {
+  name: string;
+  version: number;
+  purpose: string;
+  model: string;
+  trigger: AgentTrigger;
+  citationPolicy: string;
+  status: AgentRunHealth;
+  pending: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  lastJobAt: string | null;
+  lastRunAt: string | null;
+  lastError: string | null;
+  averageDurationMs: number | null;
+  successRate: number | null;
+}
+
+/** Un job réel, sans charge utile ni donnée personnelle. */
+export interface AgentJobState {
+  id: string;
+  agentName: string;
+  status: string;
+  createdAt: string;
+  startedAt: string | null;
+  attempts: number;
+  durationMs: number | null;
+  errorCode: string | null;
+}
+
+/** Vue d'ensemble opérationnelle, réservée aux rôles d'administration. */
+export interface AgentsOverview {
+  generatedAt: string;
+  llmConfigured: boolean;
+  realDataAllowed: boolean;
+  agents: AgentRunState[];
+  jobs: AgentJobState[];
+  totals: Record<string, number>;
 }

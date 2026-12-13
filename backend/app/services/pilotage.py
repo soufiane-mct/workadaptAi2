@@ -879,7 +879,9 @@ LIBELLES_EXPORT = {
     "AUDIT": "Journal d'audit anonymisé",
 }
 
-FORMATS_EXPORT = ("CSV", "PDF")
+#: Seul le CSV est réellement produit par le serveur. Le PDF d'export
+#: n'est pas implémenté : l'annoncer promettrait un fichier qui n'existe pas.
+FORMATS_EXPORT = ("CSV",)
 
 
 def _acteurs_anonymises(session: Session) -> dict[str, str]:

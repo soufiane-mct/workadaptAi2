@@ -74,6 +74,23 @@
       }
       <div class="topbar__spacer"></div>
 
+      @if (!serverMode) {
+        <!--
+          Badge permanent de démonstration : tant qu'aucun serveur n'est
+          branché, l'utilisateur doit savoir que les données affichées ne
+          sont pas les siennes. Il reste visible sur mobile, où la barre
+          latérale est repliée.
+        -->
+        <span
+          class="demo-badge"
+          role="status"
+          title="Données de démonstration : aucun serveur WorkAdapt n'est connecté."
+        >
+          <span class="material-symbols-outlined">science</span>
+          <span class="demo-badge__label">Démonstration</span>
+        </span>
+      }
+
       <a class="bell" routerLink="/app/notifications" aria-label="Notifications">
         <span class="material-symbols-outlined">notifications</span>
         @if (unread()) {

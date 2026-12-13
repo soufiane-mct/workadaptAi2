@@ -46,8 +46,13 @@ METHODES = [
 ]
 
 
-def connexion(email: str = "soufiane.mechta@workadapt.demo") -> dict[str, str]:
-    reponse = client.post("/api/v1/auth/login", json={"email": email, "password": MOT_DE_PASSE})
+def connexion(
+    email: str = "soufiane.mechta@workadapt.demo",
+    mot_de_passe: str = MOT_DE_PASSE,
+) -> dict[str, str]:
+    reponse = client.post(
+        "/api/v1/auth/login", json={"email": email, "password": mot_de_passe}
+    )
     assert reponse.status_code == 200, reponse.text
     return {"Authorization": f"Bearer {reponse.json()['access_token']}"}
 
@@ -1036,3 +1041,153 @@ def test_la_correction_est_conservee_en_base(session) -> None:
         select(Evaluation).where(Evaluation.request_id == UUID(request["id"]))
     ).all()
     assert len(epreuves) == 1
+
+
+# --- Cycle de vie du certificat : PDF, vérification, révocation ------------
+
+
+def entetes_admin() -> dict[str, str]:
+    return connexion("yassine.berrada@workadapt.demo")
+
+
+def certificat_delivre(session, entetes: dict[str, str]) -> dict:
+    """Parcourt le chemin réel jusqu'au certificat, et le renvoie."""
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    rapport = remettre(
+        entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST")
+    )
+    assert rapport["passed"] is True
+    issue = finaliser(entetes, epreuve)
+    assert issue["outcome"] == "CERTIFIED"
+    assert issue["certificate_id"] and issue["serial"]
+    return issue
+
+
+def test_le_certificat_se_telecharge_en_pdf(session) -> None:
+    """Le document téléchargé est un vrai PDF, et porte son numéro de série."""
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    issue = certificat_delivre(session, entetes)
+
+    reponse = client.get(
+        f"/api/v1/evaluations/certificats/{issue['certificate_id']}/pdf",
+        headers=entetes,
+    )
+    assert reponse.status_code == 200, reponse.text
+    assert reponse.headers["content-type"] == "application/pdf"
+    assert reponse.content[:5] == b"%PDF-"
+    # Le numéro de série imprimé est la clé de vérification.
+    assert issue["serial"].encode() in reponse.content
+
+
+def test_le_pdf_est_refuse_a_un_autre_collaborateur(session, valider) -> None:
+    """Un certificat ne franchit pas la frontière de son titulaire."""
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    issue = certificat_delivre(session, entetes)
+
+    # Un second compte collaborateur, validé, ne voit pas ce certificat.
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "intrus.cert@workadapt.demo",
+            "password": MOT_DE_PASSE_INSCRIPTION,
+            "first_name": "Intrus",
+            "last_name": "Certificat",
+            "role": "EMPLOYEE",
+        },
+    )
+    valider("intrus.cert@workadapt.demo")
+    intrus = connexion("intrus.cert@workadapt.demo", MOT_DE_PASSE_INSCRIPTION)
+
+    reponse = client.get(
+        f"/api/v1/evaluations/certificats/{issue['certificate_id']}/pdf",
+        headers=intrus,
+    )
+    assert reponse.status_code == 403
+
+
+def test_la_verification_distingue_valide_revoque_et_inconnu(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    issue = certificat_delivre(session, entetes)
+
+    valide = client.post(
+        "/api/v1/evaluations/certificats/verifier",
+        json={"serial": issue["serial"]},
+        headers=entetes,
+    )
+    assert valide.status_code == 200, valide.text
+    corps = valide.json()
+    assert corps["status"] == "VALIDE"
+    assert corps["skill_label"]
+    # La vérification est minimale : aucun nom de titulaire.
+    assert "employee_name" not in corps
+
+    inconnu = client.post(
+        "/api/v1/evaluations/certificats/verifier",
+        json={"serial": "WA-0000-000000"},
+        headers=entetes,
+    )
+    assert inconnu.status_code == 200
+    assert inconnu.json()["status"] == "INCONNU"
+
+    revocation = client.post(
+        f"/api/v1/evaluations/certificats/{issue['certificate_id']}/revoquer",
+        json={"reason": "Erreur matérielle sur le dossier d'évaluation."},
+        headers=entetes_admin(),
+    )
+    assert revocation.status_code == 200, revocation.text
+    assert revocation.json()["revoked_at"]
+
+    apres = client.post(
+        "/api/v1/evaluations/certificats/verifier",
+        json={"serial": issue["serial"]},
+        headers=entetes,
+    )
+    assert apres.json()["status"] == "REVOQUE"
+
+    # Une seconde révocation est refusée : la date de la première fait foi.
+    encore = client.post(
+        f"/api/v1/evaluations/certificats/{issue['certificate_id']}/revoquer",
+        json={"reason": "Nouvelle tentative de révocation."},
+        headers=entetes_admin(),
+    )
+    assert encore.status_code == 409
+
+
+def test_seul_l_administrateur_revoque(session) -> None:
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    issue = certificat_delivre(session, entetes)
+
+    for entetes_refuses in (entetes, entetes_manager()):
+        reponse = client.post(
+            f"/api/v1/evaluations/certificats/{issue['certificate_id']}/revoquer",
+            json={"reason": "Tentative non autorisée."},
+            headers=entetes_refuses,
+        )
+        assert reponse.status_code == 403
+
+
+def test_la_revocation_est_journalisee(session) -> None:
+    """La révocation laisse une trace d'audit nominative."""
+    from app.models import AuditEntry
+
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    issue = certificat_delivre(session, entetes)
+    client.post(
+        f"/api/v1/evaluations/certificats/{issue['certificate_id']}/revoquer",
+        json={"reason": "Motif de test journalisé."},
+        headers=entetes_admin(),
+    )
+
+    session.expire_all()
+    entree = session.scalar(
+        select(AuditEntry).where(AuditEntry.action == "Révocation de certificat")
+    )
+    assert entree is not None
+    assert str(issue["certificate_id"]) == entree.target
+    assert "Motif de test journalisé" in entree.detail

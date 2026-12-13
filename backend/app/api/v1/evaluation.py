@@ -5,13 +5,14 @@ décide et certifie. Aucun rôle n'est lu dans le navigateur.
 """
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import employee_id_de, require_validated_account
+from app.api.deps import employee_id_de, require_role, require_validated_account
 from app.core.db import get_db
 from app.models import (
     Certificate,
@@ -21,8 +22,11 @@ from app.models import (
     User,
 )
 from app.models.enums import EvaluationMethod, Role
+from app.schemas.agents_status import CertificateVerificationOut
 from app.schemas.evaluation import (
     CertificateOut,
+    CertificateRevokeIn,
+    CertificateVerifyIn,
     EvaluationAnswersIn,
     EvaluationOpenIn,
     EvaluationOriginOut,
@@ -32,8 +36,10 @@ from app.schemas.evaluation import (
     RemediationOut,
     TeamEvaluationOut,
 )
+from app.services import certificate_pdf
 from app.services import equipe as equipe_service
 from app.services import evaluation, training
+from app.services.audit import journaliser_pour
 from app.services.origines import epreuve as origine_epreuve
 
 router = APIRouter(prefix="/evaluations", tags=["evaluation"])
@@ -150,6 +156,8 @@ def _certificat(certificate: Certificate, employee_name: str = "") -> Certificat
         criteria=list(certificate.criteria or []),
         dossier=dict(certificate.dossier or {}),
         issued_at=certificate.issued_at,
+        revoked_at=certificate.revoked_at,
+        revoked_reason=certificate.revoked_reason,
     )
 
 
@@ -570,6 +578,143 @@ def lister_certificats(
         _certificat(certificate, noms.get(certificate.employee_id, ""))
         for certificate in certificats
     ]
+
+
+def _peut_voir_certificat(
+    session: Session, current_user: User, certificate: Certificate
+) -> bool:
+    """Le compte connecté peut-il lire **ce** certificat ?
+
+    Le collaborateur propriétaire, l'encadrant d'un collaborateur qui a
+    partagé son parcours, et l'administrateur. Les RH ont des agrégats,
+    pas l'accès nominatif : ils ne figurent pas dans cette liste.
+    """
+    if current_user.role == Role.ADMIN:
+        return True
+    if current_user.employee_id and certificate.employee_id == current_user.employee_id:
+        return True
+    if current_user.role == Role.MANAGER:
+        equipe = equipe_service.collaborateurs_partageant(session, current_user)
+        return certificate.employee_id in equipe
+    return False
+
+
+@router.get("/certificats/{certificate_id}/pdf")
+def telecharger_certificat_pdf(
+    certificate_id: uuid.UUID,
+    current_user: User = Depends(require_validated_account),
+    session: Session = Depends(get_db),
+) -> Response:
+    """Télécharge l'attestation PDF d'un certificat autorisé.
+
+    Le document est une **attestation interne** : il ne porte aucune
+    signature électronique et n'a aucune valeur réglementaire. Il rappelle
+    cette limite, et imprime la mention « RÉVOQUÉ » si le certificat l'est.
+    """
+    certificate = session.get(Certificate, certificate_id)
+    if certificate is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Certificat introuvable.",
+        )
+    if not _peut_voir_certificat(session, current_user, certificate):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ce certificat ne vous est pas accessible.",
+        )
+
+    noms = _noms_par_employe(session)
+    pdf = certificate_pdf.construire_pdf(
+        employee_name=noms.get(certificate.employee_id, ""),
+        formation_title=certificate.formation_title,
+        skill_label=certificate.skill_label,
+        score=float(certificate.score),
+        method_label=evaluation.LIBELLES_METHODES.get(
+            certificate.method.value, certificate.method.value
+        ),
+        level_before=certificate.level_before,
+        level_after=certificate.level_after,
+        serial=certificate.serial,
+        issued_at=certificate.issued_at,
+        revoked_at=certificate.revoked_at,
+    )
+    nom_fichier = f"certificat-{certificate.serial}.pdf"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{nom_fichier}"'},
+    )
+
+
+@router.post("/certificats/verifier", response_model=CertificateVerificationOut)
+def verifier_certificat(
+    donnees: CertificateVerifyIn,
+    current_user: User = Depends(require_validated_account),
+    session: Session = Depends(get_db),
+) -> CertificateVerificationOut:
+    """Vérifie un certificat par son numéro de série.
+
+    La réponse est **minimale** : statut, intitulé de formation, compétence,
+    dates. Aucun nom de titulaire n'est renvoyé : le porteur présente son
+    document, le vérificateur contrôle l'authenticité, la personne n'est
+    pas exposée. Le cloisonnement d'entreprise s'applique : un compte ne
+    vérifie que les certificats de son organisation.
+    """
+    del current_user
+    certificat = session.scalars(
+        select(Certificate).where(Certificate.serial == donnees.serial)
+    ).first()
+    if certificat is None:
+        return CertificateVerificationOut(status="INCONNU", serial=donnees.serial)
+    return CertificateVerificationOut(
+        status="REVOQUE" if certificat.revoked_at is not None else "VALIDE",
+        serial=certificat.serial,
+        skill_label=certificat.skill_label,
+        formation_title=certificat.formation_title,
+        issued_at=certificat.issued_at,
+        revoked_at=certificat.revoked_at,
+    )
+
+
+@router.post("/certificats/{certificate_id}/revoquer", response_model=CertificateOut)
+def revoquer_certificat(
+    certificate_id: uuid.UUID,
+    donnees: CertificateRevokeIn,
+    current_user: User = Depends(require_role(Role.ADMIN)),
+    session: Session = Depends(get_db),
+) -> CertificateOut:
+    """Révoque un certificat : la ligne reste, la validité cesse.
+
+    La révocation est **journalisée** : qui, quand, pourquoi. Un certificat
+    déjà révoqué n'est pas réécrit — la date de la première révocation fait
+    foi, et un second appel n'ajoute pas de bruit dans le journal.
+    """
+    certificat = session.get(Certificate, certificate_id)
+    if certificat is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Certificat introuvable.",
+        )
+    if certificat.revoked_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ce certificat est déjà révoqué.",
+        )
+
+    certificat.revoked_at = datetime.now(UTC)
+    certificat.revoked_reason = donnees.reason
+    journaliser_pour(
+        session,
+        current_user,
+        action="Révocation de certificat",
+        target=str(certificat.id),
+        detail=f"Certificat {certificat.serial} révoqué : {donnees.reason}",
+        employee_id=certificat.employee_id,
+    )
+    session.commit()
+
+    noms = _noms_par_employe(session)
+    return _certificat(certificat, noms.get(certificat.employee_id, ""))
 
 
 @router.get("/remediations", response_model=list[RemediationOut])

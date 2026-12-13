@@ -2,7 +2,11 @@ import {
   AgentCvStatus,
   AgentElement,
   AgentExtraction,
+  AgentJobState,
+  AgentRunHealth,
   AgentTaskStatus,
+  AgentTrigger,
+  AgentsOverview,
   AppNotification,
   AuditEntry,
   CatalogueEtat,
@@ -70,6 +74,7 @@ import {
 } from '../models';
 import {
   ServerAgentCvStatus,
+  ServerAgentsOverview,
   ServerAuditEntry,
   ServerCatalogueEtat,
   ServerCatalogueProposal,
@@ -1011,7 +1016,63 @@ export function toCertificate(dto: ServerCertificate, employeeName: string): Cer
     criteriaValidated: (dto.criteria ?? []).map((critere) => String(critere)),
     issuedAt: dto.issued_at,
     format: oneOf(dto.format, FORMATS, 'PRACTICAL'),
+    serial: dto.serial,
+    revokedAt: dto.revoked_at ?? null,
+    revokedReason: dto.revoked_reason ?? null,
     dossier: toCertificateDossier(dto.dossier),
+  };
+}
+
+/**
+ * État réel des agents, tel que la file le décrit.
+ *
+ * La conversion ne fabrique rien : un compteur absent reste `0` côté
+ * serveur, et un champ nullable reste `null`. L'interface n'invente ni
+ * taux de succès, ni date de dernière exécution.
+ */
+export function toAgentsOverview(dto: ServerAgentsOverview): AgentsOverview {
+  return {
+    generatedAt: dto.generated_at,
+    llmConfigured: dto.llm_configured,
+    realDataAllowed: dto.real_data_allowed,
+    agents: (dto.agents ?? []).map((agent) => ({
+      name: agent.name,
+      version: agent.version,
+      purpose: agent.purpose,
+      model: agent.model,
+      trigger: oneOf<AgentTrigger>(
+        agent.trigger,
+        ['QUOTIDIEN', 'ADMIN', 'A_LA_DEMANDE'],
+        'A_LA_DEMANDE',
+      ),
+      citationPolicy: agent.citation_policy,
+      status: oneOf<AgentRunHealth>(
+        agent.status,
+        ['RUNNING', 'PENDING', 'ERROR', 'IDLE'],
+        'IDLE',
+      ),
+      pending: agent.pending,
+      running: agent.running,
+      succeeded: agent.succeeded,
+      failed: agent.failed,
+      cancelled: agent.cancelled,
+      lastJobAt: agent.last_job_at,
+      lastRunAt: agent.last_run_at,
+      lastError: agent.last_error,
+      averageDurationMs: agent.average_duration_ms,
+      successRate: agent.success_rate,
+    })),
+    jobs: (dto.jobs ?? []).map<AgentJobState>((job) => ({
+      id: job.id,
+      agentName: job.agent_name,
+      status: job.status,
+      createdAt: job.created_at,
+      startedAt: job.started_at,
+      attempts: job.attempts,
+      durationMs: job.duration_ms,
+      errorCode: job.error_code,
+    })),
+    totals: { ...(dto.totals ?? {}) },
   };
 }
 

@@ -61,7 +61,7 @@ interface ExportResult {
         <div class="stat">
           <span>PDF</span>
           <strong>{{ countType('PDF') }}</strong>
-          <small>Synthèses mises en page</small>
+          <small>{{ serverMode ? 'Non produit par le serveur' : 'Synthèses mises en page (simulé)' }}</small>
         </div>
         <div class="stat">
           <span>Lignes couvertes</span>
@@ -91,7 +91,9 @@ interface ExportResult {
                 <span class="wa-field__label">Format</span>
                 <select class="wa-select" [value]="format()" (change)="format.set($any($event.target).value)">
                   <option value="CSV">CSV</option>
-                  <option value="PDF">PDF</option>
+                  @if (!serverMode) {
+                    <option value="PDF">PDF (simulé)</option>
+                  }
                 </select>
               </label>
               <label class="wa-field">
@@ -164,7 +166,7 @@ interface ExportResult {
                             Aperçu
                           </button>
                           <button class="btn btn--small" type="button" (click)="download(item)">
-                            {{ serverMode ? 'Voir le contenu' : 'Télécharger (simulé)' }}
+                            {{ serverMode ? 'Télécharger le CSV' : 'Télécharger (simulé)' }}
                           </button>
                         </div>
                       </td>
@@ -183,7 +185,7 @@ interface ExportResult {
         <div style="display: flex; flex-direction: column; gap: 18px">
           @if (previewData(); as preview) {
             <section class="panel">
-              <h2>Aperçu simulé</h2>
+              <h2>{{ serverMode ? 'Contenu produit par le serveur' : 'Aperçu simulé' }}</h2>
               <p class="panel__sub">{{ preview.title }} · {{ preview.format }} · {{ preview.records }} lignes</p>
               <pre class="preview">{{ previewText() }}</pre>
               <button class="btn btn--small" type="button" style="margin-top: 8px" (click)="clearPreview()">
@@ -195,7 +197,11 @@ interface ExportResult {
               <h2>Aucun aperçu ouvert</h2>
               <p class="panel__sub" style="margin-bottom: 0">
                 Sélectionnez « Aperçu » sur un export pour voir la structure réelle des colonnes.
-                Le contenu reste agrégé et étiqueté comme simulé.
+                @if (serverMode) {
+                  Le contenu affiché est celui que le serveur a réellement produit.
+                } @else {
+                  Le contenu reste agrégé et étiqueté comme simulé.
+                }
               </p>
             </section>
           }
@@ -224,9 +230,14 @@ interface ExportResult {
           <section class="panel">
             <h2>Traçabilité</h2>
             <p class="panel__sub" style="margin-bottom: 0">
-              Toute génération d’export est censée être journalisée avec l’auteur, la date, le
-              périmètre et le format. Dans cette démonstration, le journal est local et la
-              génération reste simulée.
+              @if (serverMode) {
+                Toute génération d’export est journalisée côté serveur : l’auteur, la date, le
+                périmètre et le format sont conservés par la plateforme.
+              } @else {
+                Toute génération d’export est censée être journalisée avec l’auteur, la date, le
+                périmètre et le format. Dans cette démonstration, le journal est local et la
+                génération reste simulée.
+              }
             </p>
           </section>
         </div>
@@ -382,6 +393,9 @@ export class HrReportsPage {
       format: item.type,
       generatedAt: item.generatedAt,
       records: item.records,
+      // Le type d'export (KPI, NEEDS…) est conservé : c'est lui qui permet
+      // de retélécharger le **même** document depuis l'historique.
+      type: this.kind(),
     };
 
     if (this.data.serverMode) {
@@ -389,7 +403,9 @@ export class HrReportsPage {
       // Le nombre de lignes est celui que le serveur a réellement produit :
       // l'interface ne l'estime pas.
       const lignes = genere?.records ?? item.records;
-      const entree: ReportExport = { ...exportItem, records: lignes };
+      // Le serveur ne produit que du CSV : l'export annoncé porte donc ce
+      // format, quel que soit le sélecteur.
+      const entree: ReportExport = { ...exportItem, format: 'CSV', records: lignes };
       this.generatedExports.update((list) => [entree, ...list]);
       this.previewData.set(entree);
       this.previewText.set(genere?.content ?? '');
@@ -434,14 +450,49 @@ export class HrReportsPage {
     this.messageOk.set(true);
   }
 
-  download(item: ReportExport): void {
+  /**
+   * Télécharge le fichier d'export.
+   *
+   * En mode serveur, le contenu est **réellement produit** par l'API, puis
+   * livré comme fichier CSV téléchargeable : le bouton ne prétend pas
+   * télécharger un document qui n'existe pas. En démonstration, rien n'est
+   * produit — le message le dit, et l'aperçu simulé reste affiché.
+   */
+  async download(item: ReportExport): Promise<void> {
     if (this.data.serverMode) {
-      this.message.set(
-        `Le contenu de « ${item.title} » (${item.format}, ${item.records} lignes) est produit ` +
-          'par le serveur et affiché ci-contre : le téléchargement du fichier n’est pas branché.',
-      );
-      this.messageOk.set(true);
-      this.setPreview(item);
+      try {
+        // Le type d'export est celui du catalogue serveur ; en repli, le
+        // contenu actuellement sélectionné.
+        const typeExport = item.type ?? this.kind();
+        const genere = await this.data.generateExport(typeExport);
+        if (!genere) {
+          this.message.set(
+            `Le serveur n’a pas produit le contenu de « ${item.title} » : aucun fichier n’a été téléchargé.`,
+          );
+          this.messageOk.set(false);
+          return;
+        }
+        // Le BOM UTF-8 permet aux tableurs d'ouvrir le CSV avec les accents
+        // corrects ; le contenu reste exactement celui du serveur.
+        const blob = new Blob(['﻿', genere.content], {
+          type: 'text/csv;charset=utf-8',
+        });
+        this.declencherTelechargement(
+          blob,
+          `export-${this.slug(item.title)}-${this.extensionPour(item.format)}`,
+        );
+        this.previewData.set({ ...item, records: genere.records });
+        this.previewText.set(genere.content);
+        this.message.set(
+          `Export « ${item.title} » téléchargé : ${genere.records} lignes agrégées, anonymisées.`,
+        );
+        this.messageOk.set(true);
+      } catch {
+        this.message.set(
+          `Téléchargement impossible : le serveur n’a pas produit « ${item.title} ».`,
+        );
+        this.messageOk.set(false);
+      }
       return;
     }
     this.message.set(
@@ -450,6 +501,35 @@ export class HrReportsPage {
     );
     this.messageOk.set(true);
     this.setPreview(item);
+  }
+
+  /** Extension du fichier téléchargé, d'après le format annoncé. */
+  extensionPour(format: string): string {
+    return format === 'PDF' ? 'pdf' : 'csv';
+  }
+
+  /** Nom de fichier stable et lisible, dérivé du titre de l'export. */
+  slug(titre: string): string {
+    return (
+      titre
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'export'
+    );
+  }
+
+  /** Déclenche le téléchargement navigateur d'un contenu binaire. */
+  private declencherTelechargement(blob: Blob, nomFichier: string): void {
+    const url = URL.createObjectURL(blob);
+    const lien = document.createElement('a');
+    lien.href = url;
+    lien.download = nomFichier;
+    document.body.appendChild(lien);
+    lien.click();
+    lien.remove();
+    URL.revokeObjectURL(url);
   }
 
   clearPreview(): void {

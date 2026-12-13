@@ -16,6 +16,7 @@ from app.core.db import get_db
 from app.models import DataSource, User
 from app.models.enums import DataSourceStatus, ProposalStatus, Role
 from app.schemas.auth import ManagerAssignmentIn, PendingAccountsOut, RefuseRoleIn, UserOut
+from app.schemas.agents_status import AgentsOverviewOut
 from app.schemas.collection import PlatformDataSourceOut
 from app.schemas.veille import (
     CompetenceSuivieOut,
@@ -28,6 +29,7 @@ from app.schemas.veille import (
     VeilleLancementIn,
 )
 from app.services import catalogue_proposals, websearch
+from app.services import agent_status
 from app.services import equipe as equipe_service
 from app.services.accounts import (
     AccountAlreadyDecided,
@@ -276,6 +278,24 @@ def _proposition_ou_404(session: Session, identifiant: str) -> Any:
             detail="Proposition introuvable.",
         )
     return proposition
+
+
+@router.get("/agents/etat", response_model=AgentsOverviewOut)
+def etat_des_agents(
+    session: Session = Depends(get_db),
+    current_user: User = Depends(require_role(Role.ADMIN, Role.RH)),
+) -> AgentsOverviewOut:
+    """État **réel** des agents, lu dans la file de travaux.
+
+    La réponse ne contient aucune charge utile, aucun nom de collaborateur
+    et aucun message de fournisseur : seulement des compteurs, des
+    horodatages, des latences et des codes d'erreur.
+
+    Une page qui afficherait des agents sans travail est donc impossible :
+    un agent sans exécution sort `IDLE` avec des compteurs à zéro.
+    """
+    del current_user
+    return agent_status.apercu(session)
 
 
 @router.get("/veille", response_model=VeilleEtatOut)

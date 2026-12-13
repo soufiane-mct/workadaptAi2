@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { EVALUATION_METHOD_LABELS, FORMAT_LABELS } from '../../core/models';
 import { DataService } from '../../core/data/data.service';
@@ -17,7 +17,9 @@ const CERTIFICATE_PRINT_CLASS = 'wa-certificate-printing';
             <a class="wa-small" routerLink="/app/certificats" style="color: var(--wa-primary-deep); font-weight: 600">
               ← Mes certificats
             </a>
-            <h1 style="margin-top: 6px">Document de démonstration interne</h1>
+            <h1 style="margin-top: 6px">
+              {{ cert.serial ? 'Attestation interne de formation' : 'Document de démonstration interne' }}
+            </h1>
             <p>
               Ce document interne résume une évaluation réussie. Il ne constitue ni une
               certification officielle, ni une habilitation réglementaire, ni une preuve du
@@ -25,6 +27,10 @@ const CERTIFICATE_PRINT_CLASS = 'wa-certificate-printing';
             </p>
           </div>
           <div class="page-head__actions">
+            <button class="btn" type="button" (click)="downloadPdf()" [disabled]="pdfBusy()">
+              <span class="material-symbols-outlined">download</span>
+              {{ pdfBusy() ? 'Préparation…' : 'Télécharger l’attestation PDF' }}
+            </button>
             <button class="btn" type="button" (click)="print()">
               <span class="material-symbols-outlined">print</span>
               Imprimer via le navigateur
@@ -32,13 +38,35 @@ const CERTIFICATE_PRINT_CLASS = 'wa-certificate-printing';
           </div>
         </header>
 
+        @if (pdfMessage()) {
+          <p
+            class="wa-small"
+            [style.color]="pdfOk() ? 'var(--wa-success)' : 'var(--wa-danger)'"
+            style="margin: 0 0 12px"
+          >
+            {{ pdfMessage() }}
+          </p>
+        }
+
+        @if (cert.revokedAt) {
+          <div class="panel" style="border-left: 4px solid var(--wa-danger); margin-bottom: 18px">
+            <strong>Certificat révoqué</strong>
+            <p class="panel__sub" style="margin: 4px 0 0">
+              Révoqué le {{ day(cert.revokedAt) }}
+              @if (cert.revokedReason) {
+                — motif : {{ cert.revokedReason }}
+              }
+            </p>
+          </div>
+        }
+
         <article class="award">
           <div class="award__watermark">WORKADAPT AI</div>
           <div class="award__head">
             <span class="award__seal material-symbols-outlined">workspace_premium</span>
             <div>
-              <span class="award__eyebrow">Document de démonstration interne</span>
-              <strong class="award__id">Référence interne</strong>
+              <span class="award__eyebrow">Document interne · aucune valeur réglementaire</span>
+              <strong class="award__id">{{ cert.serial || 'Référence de démonstration' }}</strong>
             </div>
           </div>
 
@@ -85,8 +113,8 @@ const CERTIFICATE_PRINT_CLASS = 'wa-certificate-printing';
               <strong>{{ day(cert.issuedAt) }}</strong>
             </div>
             <div>
-              <span>Référence interne</span>
-              <strong class="wa-mono">{{ reference(cert.id) }}</strong>
+              <span>{{ cert.serial ? 'Numéro de série' : 'Référence de démonstration' }}</span>
+              <strong class="wa-mono">{{ cert.serial || reference(cert.id) }}</strong>
             </div>
           </div>
         </article>
@@ -449,11 +477,55 @@ export class CertificateDetail {
   readonly methodLabels = EVALUATION_METHOD_LABELS;
   readonly formatLabels = FORMAT_LABELS;
 
+  /** Une génération de PDF est-elle en cours ? */
+  readonly pdfBusy = signal(false);
+  readonly pdfMessage = signal('');
+  readonly pdfOk = signal(false);
+
   readonly gapId = computed(() => {
     const cert = this.certificate();
     const request = cert ? this.data.myRequestById(cert.requestId) : undefined;
     return request?.gapId ?? '';
   });
+
+  /**
+   * Télécharge l'attestation PDF produite par le serveur.
+   *
+   * Le document est réel en mode serveur ; en démonstration, il n'existe
+   * pas et l'interface le dit franchement plutôt que de produire un faux
+   * fichier.
+   */
+  async downloadPdf(): Promise<void> {
+    const cert = this.certificate();
+    if (!cert) {
+      return;
+    }
+    this.pdfBusy.set(true);
+    this.pdfMessage.set('');
+    try {
+      const blob = await this.data.certificatePdf(cert.id);
+      if (!blob) {
+        this.pdfOk.set(false);
+        this.pdfMessage.set(
+          'Le PDF est produit par le serveur : il n’est pas disponible en mode démonstration.',
+        );
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const lien = document.createElement('a');
+      lien.href = url;
+      lien.download = `certificat-${cert.serial || cert.id}.pdf`;
+      lien.click();
+      URL.revokeObjectURL(url);
+      this.pdfOk.set(true);
+      this.pdfMessage.set('Attestation PDF téléchargée.');
+    } catch {
+      this.pdfOk.set(false);
+      this.pdfMessage.set('Téléchargement impossible : le serveur n’a pas répondu.');
+    } finally {
+      this.pdfBusy.set(false);
+    }
+  }
 
   print(): void {
     document.body.classList.add(CERTIFICATE_PRINT_CLASS);

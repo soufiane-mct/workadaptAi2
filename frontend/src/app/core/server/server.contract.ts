@@ -717,6 +717,59 @@ export interface ServerCertificate {
   /** Dossier de certification rédigé après la délivrance, s'il existe. */
   dossier: Record<string, unknown>;
   issued_at: string;
+  revoked_at?: string | null;
+  revoked_reason?: string | null;
+}
+
+export interface ServerAgentRunState {
+  name: string;
+  version: number;
+  purpose: string;
+  model: string;
+  trigger: string;
+  citation_policy: string;
+  status: string;
+  pending: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  last_job_at: string | null;
+  last_run_at: string | null;
+  last_error: string | null;
+  average_duration_ms: number | null;
+  success_rate: number | null;
+}
+
+export interface ServerAgentJob {
+  id: string;
+  agent_name: string;
+  status: string;
+  created_at: string;
+  started_at: string | null;
+  attempts: number;
+  duration_ms: number | null;
+  error_code: string | null;
+}
+
+export interface ServerAgentsOverview {
+  generated_at: string;
+  llm_configured: boolean;
+  real_data_allowed: boolean;
+  agents: ServerAgentRunState[];
+  jobs: ServerAgentJob[];
+  totals: Record<string, number>;
+}
+
+/** Résultat de vérification d'un certificat par son numéro de série. */
+export interface ServerCertificateVerification {
+  /** `VALIDE`, `REVOQUE` ou `INCONNU`. */
+  status: string;
+  serial: string;
+  skill_label: string | null;
+  formation_title: string | null;
+  issued_at: string | null;
+  revoked_at: string | null;
 }
 
 export interface ServerRemediation {
@@ -1158,6 +1211,20 @@ export abstract class ServerApi {
   abstract finalizeEvaluation(evaluationId: string): Promise<ServerFinalization>;
 
   abstract certificates(): Promise<ServerCertificate[]>;
+
+  /**
+   * État **réel** des agents, lu dans la file de travaux du serveur.
+   *
+   * Réservé aux rôles d'administration. Aucune charge utile, aucun nom de
+   * collaborateur : des compteurs, des horodatages et des codes d'erreur.
+   */
+  abstract agentsOverview(): Promise<ServerAgentsOverview>;
+
+  /** Télécharge l'attestation PDF d'un certificat autorisé. */
+  abstract certificatePdf(certificateId: string): Promise<Blob>;
+
+  /** Vérifie un certificat par son numéro de série. */
+  abstract verifyCertificate(serial: string): Promise<ServerCertificateVerification>;
 
   /**
    * Résultats d'évaluation de l'équipe de l'encadrant.

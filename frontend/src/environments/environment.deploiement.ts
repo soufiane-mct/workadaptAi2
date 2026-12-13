@@ -18,6 +18,7 @@ import { AppEnvironment } from './environment.model';
 export const environment: AppEnvironment = {
   production: true,
   apiMode: 'server',
+  buildMarker: 'DEPLOIEMENT',
   apiBaseUrl: '/api',
   demoLatencyMs: 0,
   persistSession: false,

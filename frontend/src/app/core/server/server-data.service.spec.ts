@@ -39,6 +39,7 @@ describe('État serveur', () => {
     auditEntries: ReturnType<typeof vi.fn>;
     adminAccounts: ReturnType<typeof vi.fn>;
     adminCollectionSources: ReturnType<typeof vi.fn>;
+    agentsOverview: ReturnType<typeof vi.fn>;
     pendingAccounts: ReturnType<typeof vi.fn>;
     gaps: ReturnType<typeof vi.fn>;
     interview: ReturnType<typeof vi.fn>;
@@ -102,6 +103,14 @@ describe('État serveur', () => {
       auditEntries: vi.fn().mockResolvedValue([]),
       adminAccounts: vi.fn().mockResolvedValue([]),
       adminCollectionSources: vi.fn().mockResolvedValue([]),
+      agentsOverview: vi.fn().mockResolvedValue({
+        generated_at: '2026-12-13T10:00:00Z',
+        llm_configured: false,
+        real_data_allowed: false,
+        agents: [],
+        jobs: [],
+        totals: { jobs: 0, pending: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
+      }),
       pendingAccounts: vi.fn().mockResolvedValue({ total: 0, accounts: [] }),
       gaps: vi.fn().mockResolvedValue([]),
       interview: vi.fn().mockResolvedValue({
@@ -364,6 +373,8 @@ describe('État serveur', () => {
     expect(api.adminAccounts).toHaveBeenCalled();
     expect(api.pendingAccounts).toHaveBeenCalled();
     expect(api.adminCollectionSources).toHaveBeenCalled();
+    // L'état réel des agents est rechargé avec le reste de l'infrastructure.
+    expect(api.agentsOverview).toHaveBeenCalled();
     expect(data().pendingAccounts().total).toBe(1);
   });
 

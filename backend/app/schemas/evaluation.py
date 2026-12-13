@@ -124,6 +124,29 @@ class CertificateOut(BaseModel):
     #: l'agent ne l'a pas produit : le certificat reste valable.
     dossier: dict[str, Any] = Field(default_factory=dict)
     issued_at: datetime
+    #: Date de révocation. `None` signifie « valide ». Un certificat révoqué
+    #: reste consultable : il n'est jamais supprimé.
+    revoked_at: datetime | None = None
+    #: Motif de révocation, sans donnée personnelle.
+    revoked_reason: str | None = None
+
+
+class CertificateRevokeIn(BaseModel):
+    """Motif de révocation d'un certificat, saisi par l'administrateur.
+
+    Le motif est **obligatoire** et borné : il est journalisé et affiché
+    dans le PDF, sans jamais contenir de donnée personnelle superflue.
+    """
+
+    reason: str = Field(min_length=5, max_length=255)
+
+
+class CertificateVerifyIn(BaseModel):
+    """Numéro de série présenté pour vérification."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    serial: str = Field(min_length=3, max_length=64)
 
 
 class RemediationOut(BaseModel):

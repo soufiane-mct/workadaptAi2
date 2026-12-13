@@ -162,6 +162,31 @@
   flex: 1;
 }
 
+/* Badge permanent de démonstration : visible sur toutes les pages. */
+.demo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #9a5b00;
+  background: var(--wa-warning-soft);
+  border: 1px solid rgba(154, 91, 0, 0.25);
+  white-space: nowrap;
+}
+
+.demo-badge .material-symbols-outlined {
+  font-size: 15px;
+}
+
+@media (max-width: 640px) {
+  .demo-badge__label {
+    display: none;
+  }
+}
+
 .icon-btn {
   border: 1px solid var(--wa-border);
   background: #fff;

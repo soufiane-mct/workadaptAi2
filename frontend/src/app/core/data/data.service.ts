@@ -3,6 +3,7 @@ import {
   AgentCvStatus,
   AgentExchange,
   AgentStatus,
+  AgentsOverview,
   AppNotification,
   AuditEntry,
   CatalogueProposal,
@@ -217,6 +218,15 @@ export class DataService {
   readonly agents: AgentStatus[] = AGENTS;
   readonly workflows: WorkflowRun[] = WORKFLOWS;
   readonly exchanges: AgentExchange[] = AGENT_EXCHANGES;
+  /**
+   * État **réel** des agents en mode serveur.
+   *
+   * `undefined` en mode démonstration : la page montre alors ses panneaux
+   * statiques, explicitement étiquetés comme tels.
+   */
+  readonly agentsOverview: Signal<AgentsOverview | undefined> = computed(() =>
+    this.server ? this.server.agentsOverview() : undefined,
+  );
 
   /* ---------------------------------------------------------------- *
    * Utilisateur et profil
@@ -471,6 +481,43 @@ export class DataService {
     return this.certificates().find(
       (certificate) => certificate.id === id && certificate.employeeId === employeeId,
     );
+  }
+
+  /**
+   * Télécharge l'attestation PDF d'un certificat.
+   *
+   * En mode serveur, le document est produit par le serveur (PDF réel). En
+   * démonstration, il n'existe pas : le service renvoie `undefined` et
+   * l'interface le dit, au lieu de fabriquer un faux fichier.
+   */
+  async certificatePdf(certificateId: string): Promise<Blob | undefined> {
+    if (this.server) {
+      return this.server.certificatePdf(certificateId);
+    }
+    return undefined;
+  }
+
+  /**
+   * Vérifie un certificat par son numéro de série.
+   *
+   * Le serveur distingue `VALIDE`, `REVOQUE` et `INCONNU`. En mode
+   * démonstration, aucune vérification serveur n'existe.
+   */
+  async verifyCertificate(serial: string): Promise<
+    | {
+        status: string;
+        serial: string;
+        skillLabel: string | null;
+        formationTitle: string | null;
+        issuedAt: string | null;
+        revokedAt: string | null;
+      }
+    | undefined
+  > {
+    if (this.server) {
+      return this.server.verifyCertificate(serial);
+    }
+    return undefined;
   }
 
   /* ---------------------------------------------------------------- *

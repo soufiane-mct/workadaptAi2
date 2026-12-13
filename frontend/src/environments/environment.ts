@@ -10,6 +10,7 @@ import { AppEnvironment } from './environment.model';
 export const environment: AppEnvironment = {
   production: false,
   apiMode: 'demo',
+  buildMarker: 'DEVELOPPEMENT',
   apiBaseUrl: '',
   demoLatencyMs: 0,
   persistSession: true,

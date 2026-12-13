@@ -148,6 +148,19 @@ class Certificate(Base, UUIDPrimaryKeyMixin, TenantMixin):
     issued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    #: Date de révocation. `NULL` signifie « valide » : un certificat délivré
+    #: n'est jamais supprimé, il est révoqué, et la ligne reste consultable.
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Revocation du certificat (NULL = valide)",
+    )
+    #: Motif de révocation, sans donnée personnelle.
+    revoked_reason: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="Motif de revocation, sans donnee personnelle",
+    )
 
 
 class Remediation(Base, UUIDPrimaryKeyMixin, TenantMixin):

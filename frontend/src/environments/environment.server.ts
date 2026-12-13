@@ -11,6 +11,7 @@ import { AppEnvironment } from './environment.model';
 export const environment: AppEnvironment = {
   production: false,
   apiMode: 'server',
+  buildMarker: 'SERVEUR_LOCAL',
   /**
    * Base des routes de l'API. En développement, le serveur tourne sur le
    * port 8010 ; en production, un reverse proxy sert `/api`.

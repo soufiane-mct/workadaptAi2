@@ -108,6 +108,18 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
         </div>
       </header>
 
+      <!--
+        Message de l'agent, servi par la route d'origine de l'épreuve.
+        En cas d'indisponibilité, le collaborateur lit que les règles du
+        serveur restent appliquées : aucune panne silencieuse.
+      -->
+      @if (agentNotice()) {
+        <div class="eval-notice" role="status">
+          <span class="material-symbols-outlined">info</span>
+          <span>{{ agentNotice() }}</span>
+        </div>
+      }
+
       @if (loading()) {
         <section class="eval-panel">
           <h2>Chargement du parcours</h2>
@@ -456,6 +468,23 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
       .failed {
         border-left: 4px solid var(--wa-danger);
       }
+      .eval-notice {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        margin: 0 0 16px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        border-left: 4px solid var(--wa-warning, #b26a00);
+        background: #fdf3e2;
+        color: #5b3b06;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .eval-notice .material-symbols-outlined {
+        font-size: 20px;
+        line-height: 1.2;
+      }
       @media (max-width: 820px) {
         .wa-grid--2 {
           grid-template-columns: 1fr !important;
@@ -523,6 +552,24 @@ export class EvaluationWorkspace {
    * n'affiche aucun badge.
    */
   readonly isAgentOrigin = computed(() => this.record()?.origin === 'AGENT');
+
+  /**
+   * Message d'agent à montrer, quand il apprend quelque chose au collaborateur.
+   *
+   * Il vient du serveur (`agentMessage`) : une épreuve en préparation, en
+   * cours de composition, ou indisponible. Un examen déterministe sans
+   * sollicitation d'agent n'affiche rien.
+   */
+  readonly agentNotice = computed(() => {
+    const origine = this.origin();
+    if (!origine || origine.agentStatus === 'NON_DEMANDE') {
+      return '';
+    }
+    if (origine.agentStatus === 'PRET') {
+      return '';
+    }
+    return origine.agentMessage ?? '';
+  });
 
   /** Libellé du badge d'origine : il nomme le modèle réellement utilisé. */
   readonly originLabel = computed(() => {

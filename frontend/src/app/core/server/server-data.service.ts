@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { apiErrorMessage } from '../api/api.contract';
 import {
   AgentCvStatus,
+  AgentsOverview,
   AppNotification,
   AuditEntry,
   CatalogueProposal,
@@ -41,6 +42,7 @@ import {
 import { ServerApi, ServerCurriculumAgent, ServerStepEvidence } from './server.contract';
 import {
   toAgentCvStatus,
+  toAgentsOverview,
   toAuditEntry,
   toCatalogueProposal,
   toCertificate,
@@ -147,6 +149,8 @@ export class ServerDataService {
   private readonly _certificationsAgregat = signal<RhCertifications | undefined>(undefined);
   private readonly _accounts = signal<User[]>([]);
   private readonly _pendingAccounts = signal<PendingAccounts>({ total: 0, accounts: [] });
+  /** État réel des agents, lu dans la file de travaux du serveur. */
+  private readonly _agentsOverview = signal<AgentsOverview | undefined>(undefined);
   private readonly _loading = signal(false);
   private readonly _error = signal('');
 
@@ -206,6 +210,13 @@ export class ServerDataService {
   /** File des comptes en attente de validation, comptée par le serveur. */
   readonly pendingAccounts = this._pendingAccounts.asReadonly();
   /**
+   * État **réel** des agents, lu dans la file de travaux du serveur.
+   *
+   * `undefined` tant que l'appel n'a pas abouti : l'interface ne peut pas
+   * confondre « pas encore chargé » avec « aucun agent ».
+   */
+  readonly agentsOverview = this._agentsOverview.asReadonly();
+  /**
    * Veille technologique : catalogue versionné, propositions et budget de
    * recherche web.
    */
@@ -256,6 +267,7 @@ export class ServerDataService {
       }
       if (role === 'RH' || role === 'ADMIN') {
         await this.loadPilotage();
+        await this.loadAgentsOverview();
       }
     } catch (error) {
       this._error.set(apiErrorMessage(error));
@@ -512,6 +524,16 @@ export class ServerDataService {
   }
 
   /**
+   * État **réel** des agents, lu dans la file de travaux.
+   *
+   * La réponse ne porte ni charge utile ni nom de collaborateur : c'est
+   * une vue d'infrastructure, pas une vue métier.
+   */
+  async loadAgentsOverview(): Promise<void> {
+    this._agentsOverview.set(toAgentsOverview(await this.api.agentsOverview()));
+  }
+
+  /**
    * Sources de collecte de la plateforme, pour l'espace administrateur.
    *
    * L'administrateur surveille l'infrastructure de collecte : l'API renvoie
@@ -544,7 +566,11 @@ export class ServerDataService {
    * vient d'arriver devient visible sans recharger le navigateur.
    */
   async refreshAdmin(): Promise<void> {
-    await Promise.all([this.loadAccounts(), this.loadPlatformSources()]);
+    await Promise.all([
+      this.loadAccounts(),
+      this.loadPlatformSources(),
+      this.loadAgentsOverview(),
+    ]);
   }
 
   /**
@@ -825,6 +851,36 @@ export class ServerDataService {
     this._certificates.set(
       certificats.map((certificat) => toCertificate(certificat, this.employeeName())),
     );
+  }
+
+  /** Télécharge l'attestation PDF d'un certificat autorisé. */
+  async certificatePdf(certificateId: string): Promise<Blob> {
+    return this.api.certificatePdf(certificateId);
+  }
+
+  /**
+   * Vérifie un certificat par son numéro de série.
+   *
+   * La réponse est minimale : statut, formation, compétence et dates.
+   * Aucun nom de titulaire n'est renvoyé par le serveur.
+   */
+  async verifyCertificate(serial: string): Promise<{
+    status: string;
+    serial: string;
+    skillLabel: string | null;
+    formationTitle: string | null;
+    issuedAt: string | null;
+    revokedAt: string | null;
+  }> {
+    const verification = await this.api.verifyCertificate(serial);
+    return {
+      status: verification.status,
+      serial: verification.serial,
+      skillLabel: verification.skill_label,
+      formationTitle: verification.formation_title,
+      issuedAt: verification.issued_at,
+      revokedAt: verification.revoked_at,
+    };
   }
 
   /**
