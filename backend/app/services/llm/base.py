@@ -35,15 +35,43 @@ class ErreurLLM(Exception):
 
 
 class QuotaDepasse(ErreurLLM):
-    """Le quota de l'organisation est atteint (429).
+    """Le fournisseur refuse l'appel : quota atteint (429).
 
     Le travail n'est **pas** perdu : le job reste en attente et repart
     quand le quota se reconstitue. Aucune erreur n'est exposée à
     l'utilisateur : l'interface affiche « génération IA temporairement
     indisponible ».
+
+    Attention à la distinction entre les **deux** quotas :
+
+    - le quota **quotidien** du produit (organisation, collaborateur) est
+      vérifié *avant* l'appel, et il se reconstitue à l'ouverture de la
+      journée ;
+    - le quota **du fournisseur** (fenêtre par minute) est découvert *après*
+      l'appel, et il se reconstitue en quelques secondes.
+
+    Confondre les deux fait attendre un travail jusqu'au lendemain alors
+    que le fournisseur serait disponible au bout de quelques secondes.
+    `delai_s` porte donc le délai demandé par le fournisseur
+    (`retry-after`), et c'est au worker de s'en servir.
     """
 
     code = "QUOTA_ATTEINT"
+
+    #: Délai demandé par le fournisseur avant une nouvelle tentative, en
+    #: secondes. Zéro signifie « délai inconnu » : le worker applique
+    #: alors son délai par défaut, borné.
+    delai_s: float = 0.0
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        delai_s: float = 0.0,
+        code: str | None = None,
+    ) -> None:
+        super().__init__(message, code=code)
+        self.delai_s = max(0.0, float(delai_s))
 
 
 class ModeleIndisponible(ErreurLLM):

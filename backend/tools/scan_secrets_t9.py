@@ -9,7 +9,8 @@ Il cherche cinq choses :
 1. les **clés de fournisseurs** bien connues (Groq, OpenAI, Anthropic,
    GitHub, Slack, Stripe, AWS, Google) ;
 2. les **blocs de clé privée** et les **jetons JWT** ;
-3. les **URL porteuses d'identifiants** (`scheme://utilisateur:mot_de_passe@`) ;
+3. les **URL porteuses d'identifiants** (un identifiant et un mot de
+   passe insérés avant l'hôte) ;
 4. les **littéraux affectés à une variable sensible** (`GROQ_API_KEY`,
    `JWT_SECRET`, `MFA_ENCRYPTION_KEY`, `SEED_PASSWORD`…) ;
 5. les **littéraux à forte entropie** affectés à un nom qui ressemble à
@@ -182,10 +183,23 @@ def est_public(valeur: str) -> bool:
     return any(public in nettoyee for public in VALEURS_PUBLIQUES)
 
 
+def _nom_lisible(fichier: Path) -> str:
+    """Chemin relatif au dépôt, ou chemin tel quel s'il est ailleurs.
+
+    `analyser` est aussi appelé sur des fichiers hors dépôt (tests,
+    contrôles ponctuels) : un chemin absolu ne doit pas faire échouer le
+    scan, il doit rester lisible dans le signalement.
+    """
+    try:
+        return fichier.resolve().relative_to(RACINE).as_posix()
+    except ValueError:
+        return fichier.as_posix()
+
+
 def _signalement(fichier: Path, texte: str, position: int, nature: str, extrait: str):
     """Construit un signalement, avec sa ligne."""
     return Signalement(
-        fichier=fichier.relative_to(RACINE).as_posix(),
+        fichier=_nom_lisible(fichier),
         ligne=texte.count("\n", 0, position) + 1,
         nature=nature,
         extrait=extrait,

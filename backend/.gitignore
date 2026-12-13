@@ -8,3 +8,8 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+
+# Journaux d'exécution : artefacts locaux, jamais versionnés. Ils contiennent
+# les en-têtes HTTP du fournisseur (dont un cookie CDN éphémère) et sont
+# régénérés par la recette.
+logs/

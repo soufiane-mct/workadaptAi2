@@ -96,12 +96,14 @@ serveur et sans base de données.
 
 ### Ce qui est réellement branché, et ce qui reste simulé
 
-Le backend **n'appelle aucun modèle de langue** : il n'y a ni client HTTP
-sortant ni clé d'API dans `backend/app/`. Tout ce qui ressemble à une
-« analyse intelligente » est du **code déterministe** — table de
-correspondance, règle ou calcul. C'est un choix assumé (aucune donnée
-personnelle ne sort du serveur), et c'est aussi une limite : il n'y a aucune
-génération de texte libre.
+Le backend **appelle un modèle de langue** : **Groq**, unique fournisseur du V1.
+L'appel part **uniquement du worker** (`python -m app.worker`), jamais du service
+HTTP : un pic d'interface ne déclenche aucune génération. La clé vit dans
+`backend/.env` (`GROQ_API_KEY`) et n'est jamais exposée à l'interface. Par défaut,
+`LLM_ALLOW_REAL_DATA=false` : **tant que la rétention zéro (ZDR) du compte Groq n'est
+pas prouvée, seuls des contenus synthétiques sont envoyés**, et le flux de données RH
+réelles reste bloqué. Chaque agent produit un contenu validé par un **schéma strict** ;
+le serveur conserve, corrige, atteste et publie — un agent ne prend aucune décision.
 
 **Branché sur des données réelles** (mode serveur) : la synchronisation du
 collecteur et sa déduplication, l'exposition et la déclaration des compétences,
@@ -112,6 +114,12 @@ attendues, pondérée par les critères du programme), la preuve d'étape, la
 certification, les KPI et les agrégats RH — et le retrait de consentement avec
 révocation immédiate des jetons.
 
+**Branché par un agent** (traces dans `agent_runs`, version de prompt et empreintes
+conservées) : lecture sourcée d'un CV, relance d'entretien contextuelle, curriculum
+personnalisé, composition d'épreuve, dossier de certification, inférence d'écart et
+propositions de veille. Le mode dégradé (clé absente, quota atteint, panne
+fournisseur) sert un **repli déterministe explicitement étiqueté**.
+
 **Encadrant direct et cloisonnement** : un collaborateur a au plus un encadrant
 direct (`users.manager_id`, nullable, `ON DELETE SET NULL`). Le rattachement est
 une décision d'administration (`PUT /api/v1/admin/comptes/{user_id}/encadrant`),
@@ -121,12 +129,14 @@ d'équipe, lecture d'une demande, certificats, notifications — sont filtrés p
 rôle `SUPERVISOR`. Détail :
 [README du backend, section C4](backend/README.md#encadrement-direct-et-cloisonnement-des-espaces-c4).
 
-**Simulé, statique ou non branché** (démonstration hors ligne) : le « CV
-analysé » (l'extraction est une étiquette, pas une analyse de document), la
-« transmission à l'IA » (texte fixe), l'entretien IA (script figé, conversation
-locale **non persistée**), le tuteur socratique (templates), le statut des
-agents et des workflows (jeux de démonstration figés), la veille technologique
-(jeu de démonstration, sans route serveur). L'adaptateur `HttpWorkAdaptApi`
+**Simulé, statique ou non branché** (démonstration hors ligne) : le tuteur
+socratique (templates), le statut des agents et des workflows (jeux de
+démonstration figés), et la veille technologique **de l'espace collaborateur**
+(jeu de démonstration). En mode serveur, le profil et l'entretien consomment
+l'API réelle : l'analyse du CV et la relance viennent du worker, et l'écran
+« Origine des résultats » dit quel agent a produit quoi. La veille
+**d'administration**, elle, est branchée sur le serveur (propositions `PENDING`,
+revue humaine, catalogue versionné). L'adaptateur `HttpWorkAdaptApi`
 (`/ai/profile`, `/collection/initial|run|retry`) est **conservé** : tous ses
 appelants sont masqués en mode serveur, et il constitue le point d'entrée prévu
 d'un futur service d'inférence.
@@ -490,9 +500,20 @@ data/                        sorties (ignorées par Git)
 Le produit est conçu pour ne pas capturer le contenu : aucune frappe, aucun
 texte, aucune capture d'écran, aucun presse-papiers. Seuls le nom de
 l'application, l'outil déduit, la durée et le contexte de travail sont
-enregistrés. Le backend n'appelle **aucun modèle de langue** et ne fait
-**aucun appel réseau sortant** : les données des collaborateurs ne quittent
-jamais le serveur de la plateforme.
+enregistrés. Le backend n'appelle **aucun service sortant** pour la collecte.
+Deux exceptions sont **explicites, consenties et révocables** :
+
+- **Groq** (agents LLM) : appel uniquement depuis le worker, sur des extraits
+  minimisés et pseudonymisés, après le consentement `ai_transfer` qui nomme le
+  fournisseur et le transfert hors Union européenne ; **bloqué par défaut** tant
+  que la rétention zéro n'est pas prouvée (`LLM_ALLOW_REAL_DATA=false`) ;
+- **Brave Search / Tavily** (recherche web de la veille) : aucune donnée de
+  collaborateur, seulement des requêtes d'outils ; sans clé, la passe est
+  simplement indisponible.
+
+Hors ces deux chemins, les données des collaborateurs ne quittent pas le serveur
+de la plateforme. Le détail des garanties est dans `WORKADAPT_AI_DPA.md` et
+`REGISTRE_DES_TRAITEMENTS.md`.
 
 ### Consentement
 
@@ -537,9 +558,11 @@ Deux consentements sont distincts, tous deux explicites et révocables :
 
 - L'interface de démonstration reste la référence par défaut : elle est
   autonome, locale au navigateur, et ses données sont fictives.
-- Le backend ne comprend pas de modèle de langage : les analyses sont
-  déterministes, et `backend/README.md` distingue explicitement ce qui est
-  branché, simulé ou non branché.
+- Le backend appelle **Groq** pour les agents, sous consentement distinct
+  (`ai_transfer`), dans le worker uniquement, et **pas sur des données réelles**
+  tant que la ZDR n'est pas prouvée (`LLM_ALLOW_REAL_DATA=false`). Le mode
+  dégradé et le repli déterministe restent fonctionnels ; `backend/README.md`
+  distingue explicitement ce qui est branché, simulé ou non branché.
 - Les certificats sont des documents **internes**, sans valeur réglementaire.
 - La mise en production suppose l'information des employés, le recueil des
   consentements et une configuration de rétention adaptée (RGPD).

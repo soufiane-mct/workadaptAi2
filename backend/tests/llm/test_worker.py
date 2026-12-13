@@ -445,9 +445,16 @@ def test_le_matricule_ne_part_jamais_au_fournisseur(session) -> None:
 
 
 def test_un_quota_atteint_renvoie_le_job_en_attente(session) -> None:
-    """Un quota atteint ne casse rien : le job attend le lendemain."""
+    """Un quota atteint ne casse rien : le job attend la reprise du fournisseur.
+
+    Le palier gratuit de Groq plafonne à 8 000 tokens **par minute** : le
+    travail doit donc retenter au délai demandé par le fournisseur
+    (`retry-after`), et non au lendemain. C'est ce que la recette réelle
+    a mis en défaut : le message « atteint pour aujourd'hui » et une
+    reprise au lendemain tuaient une production pourtant disponible.
+    """
     _job(session)
-    fournisseur = FournisseurDouble(erreur=QuotaDepasse("quota"))
+    fournisseur = FournisseurDouble(erreur=QuotaDepasse("quota", delai_s=23.0))
 
     resultat = traiter_un_job(session, fournisseur_llm=fournisseur)
 
@@ -456,17 +463,40 @@ def test_un_quota_atteint_renvoie_le_job_en_attente(session) -> None:
 
     job = session.scalar(select(AgentJob))
     assert job.status == AgentJobStatus.PENDING
-    # Le job repart le lendemain, à l'ouverture de la journée UTC.
-    # L'assertion compare la **date** de reprise, pas un décalage : un
-    # décalage fixe rendrait le test dépendant de l'heure de la journée.
     maintenant = datetime.now(UTC)
     assert job.available_at > maintenant
-    assert job.available_at == datetime(
-        job.available_at.year,
-        job.available_at.month,
-        job.available_at.day,
-        tzinfo=UTC,
-    )
+    # La reprise suit le `retry-after`, à la seconde près.
+    delai = (job.available_at - maintenant).total_seconds()
+    assert 20 <= delai <= 25
+
+
+def test_un_quota_sans_delai_connu_reprend_dans_un_delai_borne(session) -> None:
+    """Sans `retry-after`, le travail reprend bientôt, mais pas sans borne."""
+    _job(session)
+    fournisseur = FournisseurDouble(erreur=QuotaDepasse("quota"))
+
+    resultat = traiter_un_job(session, fournisseur_llm=fournisseur)
+
+    assert resultat.status == AgentJobStatus.PENDING
+    job = session.scalar(select(AgentJob))
+    maintenant = datetime.now(UTC)
+    delai = (job.available_at - maintenant).total_seconds()
+    assert 30 <= delai <= 65, "le délai par défaut doit être court et borné"
+    # Jamais jusqu'au lendemain : ce serait perdre une journée.
+    assert job.available_at < maintenant + timedelta(hours=1)
+
+
+def test_un_delai_de_quota_absurde_est_borne(session) -> None:
+    """Un `retry-after` aberrant ne peut pas immobiliser le travail un jour."""
+    _job(session)
+    fournisseur = FournisseurDouble(erreur=QuotaDepasse("quota", delai_s=86_400.0))
+
+    traiter_un_job(session, fournisseur_llm=fournisseur)
+
+    job = session.scalar(select(AgentJob))
+    maintenant = datetime.now(UTC)
+    delai = (job.available_at - maintenant).total_seconds()
+    assert 890 <= delai <= 905, "la reprise est bornée à quinze minutes"
 
 
 def test_un_plafond_de_requetes_empêche_l_appel(session, monkeypatch) -> None:

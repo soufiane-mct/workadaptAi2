@@ -259,6 +259,37 @@ def prochaine_reprise(instant: datetime | None = None) -> datetime:
     return datetime(lendemain.year, lendemain.month, lendemain.day, tzinfo=UTC)
 
 
+#: Bornes de la reprise après un refus `429` du **fournisseur**.
+#:
+#: Le palier gratuit de Groq plafonne à 8 000 tokens **par minute** : le
+#: quota se reconstitue en quelques secondes, pas au lendemain. Le délai
+#: demandé par le fournisseur (`retry-after`) est donc respecté, mais
+#: borné : jamais plus de quinze minutes d'attente, jamais moins d'une
+#: seconde, et une minute si le fournisseur n'a rien dit.
+REPRISE_FOURNISSEUR_MIN_S = 1.0
+REPRISE_FOURNISSEUR_MAX_S = 900.0
+REPRISE_FOURNISSEUR_DEFAUT_S = 60.0
+
+
+def reprise_apres_refus_fournisseur(
+    delai_s: float | None = None,
+    *,
+    instant: datetime | None = None,
+) -> datetime:
+    """Moment où un travail doit retenter après un `429` du fournisseur.
+
+    C'est la contrepartie de `prochaine_reprise`, qui vaut pour le quota
+    **quotidien** du produit. Les deux ne se confondent pas : repousser un
+    travail « jusqu'à demain » alors que le fournisseur est de nouveau
+    disponible au bout de treize secondes ferait perdre une journée de
+    production pour rien.
+    """
+    moment = instant or datetime.now(UTC)
+    delai = REPRISE_FOURNISSEUR_DEFAUT_S if not delai_s or delai_s <= 0 else float(delai_s)
+    delai = max(REPRISE_FOURNISSEUR_MIN_S, min(REPRISE_FOURNISSEUR_MAX_S, delai))
+    return moment + timedelta(seconds=delai)
+
+
 def resume(
     session: Session,
     *,

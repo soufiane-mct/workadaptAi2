@@ -1,0 +1,377 @@
+{
+  "genere_le": "2026-12-13T00:53:34.945896+00:00",
+  "organisation": "recette-t10",
+  "collaborateur": "emp-t10-recette",
+  "preuves": [
+    {
+      "module": "preuve_groq_t4",
+      "code_retour": 0,
+      "duree_s": 2.51,
+      "journal": "C:\\Users\\LENOVO\\Desktop\\workadapt-agent\\backend\\logs\\recette_t10\\1_preuve_groq_t4.log",
+      "erreurs": [],
+      "verdict_present": false,
+      "requetes_reseau": 0,
+      "appels_fournisseur_double": 0,
+      "heurte_quota": false,
+      "rejeux": 0,
+      "historique_reutilise": true,
+      "travaux_annules_avant": 4,
+      "debut": "2026-12-13T00:53:37.667658+00:00",
+      "fin": "2026-12-13T00:53:40.194371+00:00",
+      "sortie": "\n============================================================================\nAGENT « LECTURE DE DOCUMENT » v3 - APPEL GROQ REEL\n============================================================================\nlignes du document d'origine          : 5\nlignes retenues (minimisation)        : 4\nmarqueur donnees_reelles              : False\njob depose                            : 5efa9639-3fe0-470f-b7bb-0d5986da4cee\nstatut avant traitement               : SUCCEEDED\ndepot repete : meme job               : True\n  travail deja traite : trace reutilisee, aucun nouvel appel\nmodele reellement utilise             : openai/gpt-oss-120b\nstatut de l'execution                 : SUCCEEDED\nversion de prompt                     : 3\nempreinte du prompt (SHA256)          : e69482173fd90395b27f42ae653b8df38305e65aa12fe6d753218d2ed10d4589\ntokens entree / sortie                : 2248 / 1355\ntotal tokens                          : 3603\ncout reel (tarifs config)             : 0.001703890 USD\nlatence fournisseur                   : 2935 ms\nempreinte entree (SHA256)             : 5fc5f8efe8414b2977bc9b542ffc07fdd0ef94c3df4aa4f2d98a70c78f3c5828\nempreinte sortie (SHA256)             : 2fe9203bf9856c198f241b0c506a863f29c19018e58990dac48bbd46c9e56cc0\ncode d'erreur                         : None\n  contenu produit (pseudonymise, cotes serveur) :\n  experiences : 1 element(s)\n    - intitule='Developpeur backend' | organisation='[ENTREPRISE_1]' | ligne=5 | citation='Ligne 5 : Developpeur backend [PERSONNE_1] [PERSONNE_2] de 2021 a 2024 chez [ENTREPRISE_1], en charge des images Docker.' | code=None | statut=None\n  certifications : 0 element(s)\n  projects : 2 element(s)\n    - intitule='Mise en place des pipelines CI/CD' | organisation='[ENTREPRISE_1]' | ligne=2 | citation='Ligne 2 : Mise en place des pipelines CI/CD chez [ENTREPRISE_1].' | code=None | statut=None\n    - intitule='Migration du pipeline de deploiement' | organisation=None | ligne=3 | citation='Ligne 3 : Migration du pipeline de deploiement vers GitLab CI.' | code=None | statut=None\n  tools : 5 element(s)\n    - intitule='Docker' | organisation=None | ligne=1 | citation='Ligne 1 : Docker, Kubernetes et PostgreSQL.' | code=None | statut=None\n    - intitule='Kubernetes' | organisation=None | ligne=1 | citation='Ligne 1 : Docker, Kubernetes et PostgreSQL.' | code=None | statut=None\n    - intitule='PostgreSQL' | organisation=None | ligne=1 | citation='Ligne 1 : Docker, Kubernetes et PostgreSQL.' | code=None | statut=None\n    - intitule='GitLab CI' | organisation=None | ligne=3 | citation='Ligne 3 : Migration du pipeline de deploiement vers GitLab CI.' | code=None | statut=None\n    - intitule='Docker' | organisation=None | ligne=5 | citation='Ligne 5 : Developpeur backend [PERSONNE_1] [PERSONNE_2] de 2021 a 2024 chez [ENTREPRISE_1], en charge des images Docker.' | code=None | statut=None\n  aucune nouvelle requete : trace historique\n  restitution cote serveur (codage catalogue recalcule) :\n  experiences : 1 element(s)\n    - intitule='Developpeur backend' | organisation='GAMMA' | ligne=5 | citation='Ligne 5 : Developpeur backend ALPHA BETA de 2021 a 2024 chez GAMMA, en charge des images Docker.' | code=None | statut=None\n  certifications : 0 element(s)\n  projects : 2 element(s)\n    - intitule='Mise en place des pipelines CI/CD' | organisation='GAMMA' | ligne=2 | citation='Ligne 2 : Mise en place des pipelines CI/CD chez GAMMA.' | code=None | statut=None\n    - intitule='Migration du pipeline de deploiement' | organisation=None | ligne=3 | citation='Ligne 3 : Migration du pipeline de deploiement vers GitLab CI.' | code=None | statut=None\n  tools : 5 element(s)\n    - intitule='Docker' | organisation=None | ligne=1 | citation='Ligne 1 : Docker, Kubernetes et PostgreSQL.' | code='docker' | statut='suivie'\n    - intitule='Kubernetes' | organisation=None | ligne=1 | citation='Ligne 1 : Docker, Kubernetes et PostgreSQL.' | code='kubernetes' | statut='suivie'\n    - intitule='PostgreSQL' | organisation=None | ligne=1 | citation='Ligne 1 : Docker, Kubernetes et PostgreSQL.' | code=None | statut='proposition'\n    - intitule='GitLab CI' | organisation=None | ligne=3 | citation='Ligne 3 : Migration du pipeline de deploiement vers GitLab CI.' | code='cicd' | statut='suivie'\n    - intitule='Docker' | organisation=None | ligne=5 | citation='Ligne 5 : Developpeur backend ALPHA BETA de 2021 a 2024 chez GAMMA, en charge des images Docker.' | code='docker' | statut='suivie'\n\n============================================================================\nAGENT « ENTRETIEN » v1 - APPEL GROQ REEL\n============================================================================\njob depose                            : 55b451e1-0d82-4c9d-90bf-8cb39e741bc5\nstatut avant traitement               : SUCCEEDED\n  travail deja traite : trace reutilisee, aucun nouvel appel\nmodele reellement utilise             : openai/gpt-oss-20b\nstatut de l'execution                 : SUCCEEDED\nversion de prompt                     : 1\nempreinte du prompt (SHA256)          : f63733c5b6fbf67e7bd28fbdcb14640320584d4680f73a85799b03bd91aebb58\ntokens entree / sortie                : 1125 / 302\ntotal tokens                          : 1427\ncout reel (tarifs config)             : 0.000299970 USD\nlatence fournisseur                   : 394 ms\nempreinte entree (SHA256)             : 6b5512987a63c7a9962edc99197a13f84005ed2b34eb7431279919bb78f71d2e\nempreinte sortie (SHA256)             : 527b74df8604e2f4ccc77ed126360ce768dc8c707679866bbf4083f37166d609\ncode d'erreur                         : None\n  question produite   : \"Quel est un exemple concret d'une tâche que vous avez effectuée aujourd'hui, incluant l'activité, la date, l'outil utilisé et le résultat obtenu ?\"\n  theme               : 'daily'\n  elements attendus   : ['activité', 'date', 'outil utilisé', 'résultat']\n  aucune nouvelle requete : trace historique\n\n============================================================================\nGARDE-OU FAIL-CLOSED - DONNEES REELLES REFUSEES AVANT LE RESEAU\n============================================================================\ncode de refus                         : DONNEES_REELLES_BLOQUEES\nmessage                               : Le transfert de données réelles vers le fournisseur IA est bloqué : la rétention zéro (ZDR) du compte n'est pas prouvée.\nrequetes parties pendant le refus     : 0\n\n============================================================================\nQUOTAS COMPTES SUR LA JOURNEE\n============================================================================\n  cout_usd                              : 0.002755\n  plafond_atteint                       : False\n  plafond_cout_usd                      : 1.0\n  plafond_requetes                      : 1000\n  plafond_tokens                        : 200000\n  raison                                : None\n  requetes                              : 3\n  tokens                                : 10923\n\nhorodatage de la preuve               : 2026-12-13T00:53:39.970629+00:00\nrequetes totales parties              : 0\n",
+      "executions_reelles": 0,
+      "executions_simulees": 0,
+      "coherence": true
+    },
+    {
+      "module": "preuve_groq_t5",
+      "code_retour": 0,
+      "duree_s": 5.78,
+      "journal": "C:\\Users\\LENOVO\\Desktop\\workadapt-agent\\backend\\logs\\recette_t10\\2_preuve_groq_t5.log",
+      "erreurs": [],
+      "verdict_present": true,
+      "requetes_reseau": 1,
+      "appels_fournisseur_double": 0,
+      "heurte_quota": false,
+      "rejeux": 0,
+      "historique_reutilise": false,
+      "travaux_annules_avant": 0,
+      "debut": "2026-12-13T00:54:40.195482+00:00",
+      "fin": "2026-12-13T00:54:45.981253+00:00",
+      "sortie": "\n============================================================================\nPARCOURS DETERMINISTE DE DEPART\n============================================================================\ndemande de formation                  : bd8d3f13-dad8-4bb2-9b88-6fff35f8c324\nformat                                : PRACTICAL\norigine du parcours                   : DETERMINISTE\nversion du parcours                   : 1\nunites du catalogue                   : 12\nduree cible (somme reelle)            : 900 min\nseuil de reussite                     : 75\n\n============================================================================\nAGENT « FORMATEUR » v1 - APPEL GROQ REEL\n============================================================================\njob depose                            : 57d02cba-fd7b-44f1-91cd-002c4e993906\nstatut avant traitement               : PENDING\nvariante demandee                     : 1\nmarqueur donnees_reelles              : False\ndepot repete : meme job               : True\nstatut du job                         : SUCCEEDED\ncode d'erreur du job                  : None\nmodele reellement utilise             : openai/gpt-oss-20b\nstatut de l'execution                 : SUCCEEDED\nversion de prompt                     : 1\nempreinte du prompt (SHA256)          : 007535c70670e26a452d10c00cd3f0af756e2a24b28154051627e9d1c96d5f33\ntokens entree / sortie                : 2892 / 2292\ntotal tokens                          : 5184\ncout reel (tarifs config)             : 0.001316760 USD\nlatence fournisseur                   : 2519 ms\nempreinte entree (SHA256)             : 74978bba2792091432cba15f7283492645175ec5686781373eb440307a4eb4cc\nempreinte sortie (SHA256)             : f6671491fd61b67f6154a84073cf6ec23c871802654e56511604d64e5775fa57\ncode d'erreur                         : None\n  plan produit par l'agent :\n  titre   : 'Parcours Docker complet pour montée de niveau'\n  resume  : 'Ce parcours débute par les bases du cycle de vie d’un conteneur, puis passe à la construction d’images optimisées, à la persistance, au réseau, à l’orchestration, au diagnostic, et enfin à l’intégration CI/CD. Chaque atelier est conçu pour combler l’écart de 40\\u202f% entre le niveau actuel et le niveau cible, tout en fournissant des compétences directement applicables en production.'\n  objectifs (6) :\n    - 'Maîtriser le cycle de vie d’un conteneur Docker.'\n    - 'Concevoir et optimiser des images Docker pour réduire la taille et améliorer les temps de build.'\n    - 'Orchestrer plusieurs services avec Docker Compose et gérer la persistance des données.'\n    - 'Diagnostiquer et résoudre les problèmes de conteneurs en production.'\n    - 'Intégrer CI/CD pour la publication d’images Docker étiquetées.'\n    - ''\n  unites (12) :\n    - ancre='u1' | minutes=75 | titre='Atelier 1 — Lancer et gérer un conteneur de base'\n      raison='Permet de comprendre les fondamentaux du cycle de vie d’un conteneur, indispensable pour toute tâche de conteneurisation.'\n    - ancre='u2' | minutes=75 | titre='Atelier 2 — Construire une API Node avec Dockerfile'\n      raison='Apprend à optimiser les builds et à réduire les temps de construction, compétence clé pour l’efficacité opérationnelle.'\n    - ancre='u3' | minutes=75 | titre='Atelier 3 — Réduire la taille de l’image via multi-étapes'\n      raison='Réduit la surface d’attaque et les coûts de stockage, aligné sur les bonnes pratiques de sécurité et de performance.'\n    - ancre='u4' | minutes=75 | titre='Atelier 4 — Gérer la persistance des données avec volumes'\n      raison='Assure la continuité des données critiques, compétence essentielle pour les applications de production.'\n    - ancre='u5' | minutes=75 | titre='Atelier 5 — Connecter API et base via réseau Docker'\n      raison='Comprendre la résolution DNS interne et la configuration réseau, indispensable pour les architectures microservices.'\n    - ancre='u6' | minutes=75 | titre='Atelier 6 — Orchestrer services avec Docker Compose'\n      raison='Permet de déployer rapidement un stack complet, accélérant le temps de mise en production.'\n    - ancre='u7' | minutes=75 | titre='Atelier 7 — Diagnostiquer un conteneur en boucle'\n      raison='Développe des compétences de dépannage, réduisant les temps d’arrêt en production.'\n    - ancre='u8' | minutes=75 | titre='Atelier 8 — Construire et publier une image étiquetée'\n      raison='Intègre CI/CD, garantissant la qualité et la traçabilité des déploiements.'\n    - ancre='u9' | minutes=75 | titre='Atelier 9 — Appliquer l’Intégration continue aux images'\n      raison='Renforce la discipline DevOps et assure la conformité des images.'\n    - ancre='u10' | minutes=75 | titre='Atelier 10 — Orchestration à un cas réel'\n      raison='Permet de valider les compétences d’orchestration dans un contexte réel.'\n    - ancre='u11' | minutes=75 | titre='Atelier 11 — Mettre en œuvre les bonnes pratiques d’équipe'\n      raison='Améliore la cohérence du code et la collaboration, facteur clé de réussite d’équipe.'\n    - ancre='u12' | minutes=75 | titre='Atelier 12 — Synthèse et mise en pratique'\n      raison='Consolide les connaissances et prépare le collaborateur à des projets réels.'\n  inspection de la requete reellement partie :\n  cles de la charge utilisateur      : ['ancres', 'competence', 'competence_code', 'ecart_niveau', 'format', 'justification', 'minutes_cible', 'niveau_actuel', 'niveau_cible', 'outils', 'sujet', 'unites_minimales', 'variante']\n  employee_id present                   : False\n  kind present                          : False\n  donnees_reelles present               : False\n  _pseudonymisation present             : False\n  _demande present                      : False\n  emp-t5-preuve present                 : False\n  email present                         : False\n  valeurs personnelles presentes        : False\n  schema strict                         : True\n  nom du schema                         : trainer_v1\n  champs requis                         : ['objectifs', 'resume', 'titre', 'unites']\n  cles racine du schema                 : ['$defs', 'additionalProperties', 'description', 'properties', 'required', 'title', 'type']\n  temperature                           : 0.0\n  graine (seed)                         : 474868915\n  max_tokens                            : 4096\n\n============================================================================\nPARCOURS APRES APPLICATION DU PLAN\n============================================================================\n  origine du parcours      : AGENT\n  version du parcours      : 2\n  execution d'agent liee   : 1c8608d2-a006-43d1-be40-adbbc1f2602c\n  duree du parcours (min)  : 900\n  seuil de reussite        : 75\n  completion               : {'passScore': 75, 'minMinutes': 900, 'evidenceLabel': 'Tous les ateliers validés + tâche pratique finale conforme aux critères', 'requiredUnits': 12, 'requireCapstone': True, 'requireAllCheckpoints': True}\n  unites (12) :\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-1 | 75 min | raison=oui\n      Permet de comprendre les fondamentaux du cycle de vie d’un conteneur, indispensable pour toute tâche de conteneurisation.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-2 | 75 min | raison=oui\n      Apprend à optimiser les builds et à réduire les temps de construction, compétence clé pour l’efficacité opérationnelle.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-3 | 75 min | raison=oui\n      Réduit la surface d’attaque et les coûts de stockage, aligné sur les bonnes pratiques de sécurité et de performance.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-4 | 75 min | raison=oui\n      Assure la continuité des données critiques, compétence essentielle pour les applications de production.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-5 | 75 min | raison=oui\n      Comprendre la résolution DNS interne et la configuration réseau, indispensable pour les architectures microservices.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-6 | 75 min | raison=oui\n      Permet de déployer rapidement un stack complet, accélérant le temps de mise en production.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-7 | 75 min | raison=oui\n      Développe des compétences de dépannage, réduisant les temps d’arrêt en production.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-8 | 75 min | raison=oui\n      Intègre CI/CD, garantissant la qualité et la traçabilité des déploiements.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-9 | 75 min | raison=oui\n      Renforce la discipline DevOps et assure la conformité des images.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-10 | 75 min | raison=oui\n      Permet de valider les compétences d’orchestration dans un contexte réel.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-11 | 75 min | raison=oui\n      Améliore la cohérence du code et la collaboration, facteur clé de réussite d’équipe.\n    - lab-bd8d3f13-dad8-4bb2-9b88-6fff35f8c324-12 | 75 min | raison=oui\n      Consolide les connaissances et prépare le collaborateur à des projets réels.\n\n============================================================================\nGARDE-OU FAIL-CLOSED - DONNEES REELLES REFUSEES AVANT LE RESEAU\n============================================================================\ncode de refus                         : DONNEES_REELLES_BLOQUEES\nmessage                               : Le transfert de données réelles vers le fournisseur IA est bloqué : la rétention zéro (ZDR) du compte n'est pas prouvée.\nrequetes parties pendant le refus     : 0\n\n============================================================================\nQUOTAS COMPTES SUR LA JOURNEE\n============================================================================\n  cout_usd                              : 0.002755\n  plafond_atteint                       : False\n  plafond_cout_usd                      : 1.0\n  plafond_requetes                      : 1000\n  plafond_tokens                        : 200000\n  raison                                : None\n  requetes                              : 3\n  tokens                                : 10923\n\n============================================================================\nVERDICT DE LA PREUVE\n============================================================================\n  OK : plan compose, ancres verifiees, contenu serveur preserve.\nhorodatage de la preuve               : 2026-12-13T00:54:45.759056+00:00\nrequetes totales parties              : 1\n",
+      "executions_reelles": 1,
+      "executions_simulees": 0,
+      "coherence": true
+    },
+    {
+      "module": "preuve_groq_t6",
+      "code_retour": 0,
+      "duree_s": 6.75,
+      "journal": "C:\\Users\\LENOVO\\Desktop\\workadapt-agent\\backend\\logs\\recette_t10\\3_preuve_groq_t6.log",
+      "erreurs": [],
+      "verdict_present": true,
+      "requetes_reseau": 2,
+      "appels_fournisseur_double": 0,
+      "heurte_quota": false,
+      "rejeux": 0,
+      "historique_reutilise": false,
+      "travaux_annules_avant": 0,
+      "debut": "2026-12-13T00:55:45.986614+00:00",
+      "fin": "2026-12-13T00:55:52.740116+00:00",
+      "sortie": "\n============================================================================\nFORMATION SYNTHETIQUE TERMINEE\n============================================================================\ndemande de formation                  : aeaba7f7-9815-46a9-8ec9-6cfa4349ab4e\nformat                                : PRACTICAL\norigine du parcours                   : DETERMINISTE\nstatut de la demande                  : COMPLETED\n\n============================================================================\nOUVERTURE DE L'EPREUVE - DEPOSIT DU TRAVAIL\n============================================================================\nepreuve                               : bbb78b29-b3f7-4812-a7fb-d0c9af4d4aef\nstatut de l'epreuve                   : GENERATION\norigine de l'epreuve                  : DETERMINISTE\njob depose                            : 119465fc-75d8-4ba8-8c02-be0761bd54fd\nstatut avant traitement               : PENDING\nmarqueur donnees_reelles              : False\ndepot repete : meme job               : True\n\n============================================================================\nAGENT « EVALUATEUR » v1 - APPEL GROQ REEL\n============================================================================\nitems composables proposes            : 5\nitems totaux de l'epreuve             : 24\nstatut du job                         : SUCCEEDED\ncode d'erreur du job                  : None\nmodele reellement utilise             : openai/gpt-oss-20b\nstatut de l'execution                 : SUCCEEDED\nversion de prompt                     : 1\nempreinte du prompt (SHA256)          : 13add4a328c92754c7ca4188f0f643bfc778f3071dd8b4cea3c3d1049afa7970\ntokens entree / sortie                : 1588 / 1332\ntotal tokens                          : 2920\ncout reel (tarifs config)             : 0.000749480 USD\nlatence fournisseur                   : 1422 ms\ncode d'erreur                         : None\n  composition produite (5 items) :\n    - element='sections.1.questions.1'\n      situation='Un développeur d’API Node travaille sur un projet d’atelier où il doit créer un Dockerfile pour empaqueter l’application. Il doit choisir les bonnes instructions pour garantir un build léger et reproductible.'\n      reponse_attendue='La réponse doit identifier l’instruction qui constitue le point de départ du conteneur, c’est‑à‑dire l’instruction FROM, et expliquer que cette base définit l’environnement d’exécution (version de Node, système d’exploitation, etc.).'\n      justification='L’instruction FROM est le socle du Dockerfile ; sans elle, le conteneur n’a pas de système d’exploitation ni de runtime. Une maîtrise se montre en rappelant son rôle central dans la construction du conteneur.'\n    - element='sections.1.questions.5'\n      situation='Dans un atelier de composition multi‑services, un ingénieur doit concevoir un fichier docker‑compose.yml pour orchestrer plusieurs conteneurs (API, base de données, cache). Il doit décider quels éléments du fichier sont les plus critiques pour le bon fonctionnement de l’architecture.'\n      reponse_attendue='La réponse doit mettre en avant la section services, en précisant qu’elle définit chaque conteneur, ses dépendances, ses ports et ses variables d’environnement, et qu’elle est le cœur de l’orchestration.'\n      justification='La section services est le pivot de docker‑compose ; elle relie les conteneurs entre eux et aux ressources externes. Une bonne réponse montre la compréhension de son rôle central.'\n    - element='sections.2.questions.3'\n      situation='Lors d’un atelier sur la persistance, un développeur doit expliquer comment garantir que les données d’une base de données restent disponibles après le redémarrage d’un conteneur. Il doit identifier l’élément clé du Dockerfile ou du compose qui permet cette persistance.'\n      reponse_attendue='La réponse doit souligner l’utilisation des volumes, en expliquant qu’ils permettent de stocker les données hors du conteneur et de les réattacher lors de nouveaux déploiements.'\n      justification='Les volumes sont le mécanisme de persistance dans Docker ; ils séparent les données du cycle de vie du conteneur. La maîtrise se manifeste par la capacité à expliquer ce principe.'\n    - element='sections.3.questions.1'\n      situation='Un technicien en production doit revoir un Dockerfile d’une API Node afin d’identifier l’élément qui a le plus d’impact sur la sécurité et la performance du conteneur. Il doit expliquer pourquoi cet élément est crucial.'\n      reponse_attendue='La réponse doit pointer vers l’instruction FROM, en détaillant que le choix de l’image de base influence la taille, les vulnérabilités connues et les dépendances du conteneur.'\n      justification='L’image de base détermine l’ensemble du système d’exploitation et du runtime ; elle est donc centrale pour la sécurité et la performance. Une bonne réponse démontre la compréhension de cette influence.'\n    - element='sections.3.questions.5'\n      situation='Dans un contexte d’orchestration multi‑services, un ingénieur doit expliquer quel composant du fichier docker‑compose est le plus important pour la communication entre services et la gestion des dépendances.'\n      reponse_attendue='La réponse doit mettre en évidence la section services, en précisant qu’elle définit les conteneurs, leurs liens, leurs ports exposés et leurs dépendances, et qu’elle est le point central de l’orchestration.'\n      justification='La section services relie tous les conteneurs et gère leurs interactions ; elle est donc le cœur de docker‑compose. La maîtrise se montre en rappelant son rôle central.'\n  inspection de la requete reellement partie :\n  cles de la charge utilisateur      : ['competence', 'duree_minutes', 'items', 'methode', 'niveau_actuel', 'niveau_cible', 'sujet', 'variante']\n  employee_id present                   : False\n  kind present                          : False\n  donnees_reelles present               : False\n  _pseudonymisation present             : False\n  _demande present                      : False\n  _evaluation present                   : False\n  _certificat present                   : False\n  emp-t6-preuve present                 : False\n  email present                         : False\n  valeurs personnelles presentes        : False\n  cles de bareme dans la charge         : aucune\n  schema strict                         : True\n  nom du schema                         : examiner_v1\n  champs requis                         : ['items']\n  cles racine du schema                 : ['$defs', 'additionalProperties', 'description', 'properties', 'required', 'title', 'type']\n  temperature                           : 0.0\n  graine (seed)                         : 1667640124\n  max_tokens                            : 4096\n\n============================================================================\nEPREUVE APRES COMPOSITION\n============================================================================\nstatut de l'epreuve                   : PRETE\norigine de l'epreuve                  : AGENT\nexecution d'agent liee                : 2e1b0e56-c4b5-4bc9-9862-ba280087962f\nmodele dans le document               : Épreuve composée par le modèle openai/gpt-oss-20b\nbareme conserve (identique)           : True\nquestions ouvertes composees          : 5\n\n============================================================================\nCORRECTION PAR LE SERVEUR, PUIS DELIVRANCE DU CERTIFICAT\n============================================================================\nscore                                 : 100.0\nseuil                                 : 75\ndecision                              : REUSSI\nreussi                                : True\ncorriges publies dans le rapport      : 5\n    - 'Dans « Atelier 2 — Dockerfile d’une API Node », quel élément est central ?'\n      'La réponse doit identifier l’instruction qui constitue le point de départ du conteneur, c’est‑à‑dire l’instruction FROM, et expliquer que cette base définit l’environnement d’exécution (version de Node, système d’exploitation, etc.).'\n    - 'Dans « Atelier 6 — Compose multi-services », quel élément est central ?'\n      'La réponse doit mettre en avant la section services, en précisant qu’elle définit chaque conteneur, ses dépendances, ses ports et ses variables d’environnement, et qu’elle est le cœur de l’orchestration.'\n    - 'Dans « Atelier 4 — Persistance avec volume », quel élément est central ?'\n      'La réponse doit souligner l’utilisation des volumes, en expliquant qu’ils permettent de stocker les données hors du conteneur et de les réattacher lors de nouveaux déploiements.'\n    - 'Dans « Atelier 2 — Dockerfile d’une API Node », quel élément est central ?'\n      'La réponse doit pointer vers l’instruction FROM, en détaillant que le choix de l’image de base influence la taille, les vulnérabilités connues et les dépendances du conteneur.'\n    - 'Dans « Atelier 6 — Compose multi-services », quel élément est central ?'\n      'La réponse doit mettre en évidence la section services, en précisant qu’elle définit les conteneurs, leurs liens, leurs ports exposés et leurs dépendances, et qu’elle est le point central de l’orchestration.'\nissue du cycle                        : CERTIFIED\nnumero de serie                       : WA-2026-000003\ncertificat                            : d4d2cbd8-29e1-4688-91d2-afb19b6c0f36\nnumero de serie                       : WA-2026-000003\nhorodatage de delivrance              : 2026-12-13 00:55:50.659646+00:00\ncriteres valides                      : 4\ndossier present avant redaction       : False\n\n============================================================================\nAGENT « CERTIFICATEUR » v1 - APPEL GROQ REEL\n============================================================================\njob depose                            : 7a6f8919-e0b0-476b-b8ba-a2152741d4f0\nstatut avant traitement               : PENDING\nmarqueur donnees_reelles              : False\nstatut du job                         : SUCCEEDED\ncode d'erreur du job                  : None\nmodele reellement utilise             : openai/gpt-oss-20b\nstatut de l'execution                 : SUCCEEDED\ntokens entree / sortie                : 1717 / 1277\ntotal tokens                          : 2994\ncout reel (tarifs config)             : 0.000751610 USD\nlatence fournisseur                   : 1415 ms\n  dossier produit par l'agent :\n    resume      : 'Le collaborateur a démontré une maîtrise complète des quatre sections évaluées dans le parcours Docker — Notions fondamentales, Application professionnelle, Diagnostic et erreurs fréquentes, et Mises en situation — grâce à un test de connaissances (KNOWLEDGE_TEST) qui a attribué 6/6, 10/10, 8/8 et 10/10 points respectivement, totalisant 100/100.'\n    perimetre   : \"Attestation couvrant la compétence Docker, la formation Docker — parcours pratique, évaluée par la méthode KNOWLEDGE_TEST, et attestant d'un niveau de 70 sur 100.\"\n    niveau      : 'Niveau 70 sur 100, soit une maîtrise partielle du domaine.'\n    preuve 'p1' : 'Atteste la maîtrise de la section Notions fondamentales de Docker, évaluée par un test de connaissances, avec 6/6 points et aucune erreur significative.'\n    preuve 'p2' : 'Atteste la maîtrise de la section Application professionnelle de Docker, évaluée par un test de connaissances, avec 10/10 points et aucune erreur significative.'\n    preuve 'p3' : 'Atteste la maîtrise de la section Diagnostic et erreurs fréquentes de Docker, évaluée par un test de connaissances, avec 8/8 points et aucune erreur significative.'\n    preuve 'p4' : 'Atteste la maîtrise de la section Mises en situation de Docker, évaluée par un test de connaissances, avec 10/10 points et aucune erreur significative.'\n    limite      : \"Ne couvre pas les compétences Docker hors des sections évaluées, ni les contextes d'utilisation non testés, ni la capacité à maintenir ou à mettre à jour des environnements Docker.\"\n    limite      : 'Ne garantit pas la maîtrise durable ou la capacité à appliquer ces compétences dans des projets réels.'\norigine du dossier                    : AGENT\nmodele du dossier                     : openai/gpt-oss-20b\n  inspection de la requete reellement partie :\n  cles de la charge utilisateur      : ['competence', 'formation', 'methode', 'niveau_apres', 'niveau_avant', 'preuves', 'score', 'variante']\n  employee_id present                   : False\n  kind present                          : False\n  donnees_reelles present               : False\n  _pseudonymisation present             : False\n  _demande present                      : False\n  _evaluation present                   : False\n  _certificat present                   : False\n  emp-t6-preuve present                 : False\n  email present                         : False\n  valeurs personnelles presentes        : False\n  cles de bareme dans la charge         : aucune\n  schema strict                         : True\n  nom du schema                         : certifier_v1\n  champs requis                         : ['limites', 'niveau', 'perimetre', 'preuves', 'resume']\n  cles racine du schema                 : ['$defs', 'additionalProperties', 'description', 'properties', 'required', 'title', 'type']\n  temperature                           : 0.0\n  graine (seed)                         : 1570470220\n  max_tokens                            : 2048\n\n============================================================================\nLE CERTIFICAT RESTE CELUI DU SERVEUR\n============================================================================\nnumero de serie inchange              : True\nhorodatage de delivrance present      : True\ncriteres valides inchanges            : True\nle dossier ne porte pas de serie      : True\nle dossier ne porte pas de decision   : True\n\n============================================================================\nGARDE-OU FAIL-CLOSED - DONNEES REELLES REFUSEES AVANT LE RESEAU\n============================================================================\ncode de refus                         : DONNEES_REELLES_BLOQUEES\nmessage                               : Le transfert de données réelles vers le fournisseur IA est bloqué : la rétention zéro (ZDR) du compte n'est pas prouvée.\nrequetes parties pendant le refus     : 0\n\n============================================================================\nQUOTAS COMPTES SUR LA JOURNEE\n============================================================================\n  cout_usd                              : 0.002818\n  plafond_atteint                       : False\n  plafond_cout_usd                      : 1.0\n  plafond_requetes                      : 1000\n  plafond_tokens                        : 200000\n  raison                                : None\n  requetes                              : 3\n  tokens                                : 11098\n\n============================================================================\nVERDICT DE LA PREUVE\n============================================================================\n  OK : composition validee, bareme conserve, certificat delivre par le serveur, dossier redige par l'agent.\nhorodatage de la preuve               : 2026-12-13T00:55:52.521400+00:00\nrequetes totales parties              : 2\n",
+      "executions_reelles": 2,
+      "executions_simulees": 0,
+      "coherence": true
+    },
+    {
+      "module": "preuve_groq_t7",
+      "code_retour": 0,
+      "duree_s": 7.16,
+      "journal": "C:\\Users\\LENOVO\\Desktop\\workadapt-agent\\backend\\logs\\recette_t10\\4_preuve_groq_t7.log",
+      "erreurs": [],
+      "verdict_present": true,
+      "requetes_reseau": 1,
+      "appels_fournisseur_double": 2,
+      "heurte_quota": false,
+      "rejeux": 0,
+      "historique_reutilise": false,
+      "travaux_annules_avant": 0,
+      "debut": "2026-12-13T00:56:52.746411+00:00",
+      "fin": "2026-12-13T00:56:59.905190+00:00",
+      "sortie": "\n============================================================================\nPERIMETRE DE LA PREUVE\n============================================================================\norganisation synthetique              : preuve-t7\nidentifiant                           : 1209ec03-bb11-47f8-95de-2fbcbb673b5e\ncollaborateur synthetique             : emp-t7-preuve\ndonnees reelles autorisees            : False\n\n============================================================================\nFIL PERMANENT SYNTHETIQUE\n============================================================================\necart docker                          : e34795e0-ae80-4694-b964-caea18448ba5\n  niveau / cible                      : 30 / 70\n  origine avant analyse               : DETERMINISTE\necart angular                         : 146c4be0-86ba-40e0-8311-6ffdf23f427b\n  niveau / cible                      : 30 / 70\n  origine avant analyse               : DETERMINISTE\necart kubernetes (divergence)         : 6ae52d04-a6ea-4494-a085-33e82888b696\n  origine avant analyse               : DETERMINISTE\n\n============================================================================\nDEPOT DE L'ANALYSE QUOTIDIENNE\n============================================================================\necarts examines                       : 3\necarts a analyser                     : 3\nlots deposes                          : 1\nmessage                               : 3 écart(s) à analyser, répartis en 1 lot(s) : 0 écart(s) étaient déjà à jour.\njob depose                            : 0455bf92-7b99-421c-8582-068a99781569\nstatut avant traitement               : PENDING\nmarqueur donnees_reelles              : False\necarts dans le lot                    : 3\n\n============================================================================\nAGENT « ANALYSTE » v1 - APPEL GROQ REEL\n============================================================================\nstatut du job                         : SUCCEEDED\ncode d'erreur du job                  : None\nmodele reellement utilise             : openai/gpt-oss-20b\nstatut de l'execution                 : SUCCEEDED\nversion de prompt                     : 1\nempreinte du prompt (SHA256)          : 3432877c6d2abb98b40aa6d0abcbc95b2a1f3dff51560e48345f847c20a8f3b5\ntokens entree / sortie                : 2391 / 2430\ntotal tokens                          : 4821\ncout reel (tarifs config)             : 0.001281270 USD\nlatence fournisseur                   : 2595 ms\ncode d'erreur                         : None\n  inferences produites (3) :\n    - ecart='329d895e5ffb'\n      texte=\"Le collaborateur a mentionné Kubernetes lors de l'entretien, mais aucune utilisation observée sur son poste. Cette déclaration ne permet pas d'évaluer la maîtrise, et le niveau reste à 30, loin de la cible de 70.\"\n      cible=70\n      fait='6a65a2a1-b837-49b5-8ae0-77997184608e' : \"Déclaration de connaissance de Kubernetes lors de l'entretien, sans preuve d'utilisation observée.\"\n      divergence=\"La divergence 'déclaration_sans_observation' n'est pas corroborée par les données disponibles.\"\n    - ecart='fa796d653a27'\n      texte=\"Le poste montre l'utilisation d'Angular et le collaborateur l'a également mentionné en entretien. Ces éléments indiquent une exposition à Angular, mais ne suffisent pas à confirmer une maîtrise à 70. Le niveau actuel de 30 reste à évaluer.\"\n      cible=70\n      fait='6d0f6827-53f9-4d0f-8f1d-86ab9388667b' : \"Observation d'utilisation d'Angular sur le poste, confirmant l'exposition.\"\n      divergence=None\n    - ecart='e9e81e4f82f4'\n      texte=\"Le poste montre l'utilisation de Docker et le collaborateur l'a mentionné en entretien. Ces éléments indiquent une exposition à Docker, mais ne suffisent pas à confirmer une maîtrise à 70. Le niveau actuel de 30 reste à évaluer.\"\n      cible=70\n      fait='3e5a5b2d-e59e-4c6a-a6fe-5471345062de' : \"Observation d'utilisation de Docker sur le poste, confirmant l'exposition.\"\n      divergence=None\n  inspection de la requete reellement partie :\n  cles de la charge utilisateur      : ['date', 'ecarts', 'variante']\n  employee_id present                   : False\n  kind present                          : False\n  donnees_reelles present               : False\n  _cibles present                       : False\n  _lot present                          : False\n  _pseudonymisation present             : False\n  _demande present                      : False\n  emp-t7-preuve present                 : False\n  email present                         : False\n  valeurs personnelles presentes        : False\n  nombre d ecarts dans la charge        : 3\n    ecart 329d895e5ffb : competence='Kubernetes' cible=70 faits=1 divergence='declaration_sans_observation'\n    ecart fa796d653a27 : competence='Angular' cible=70 faits=2 divergence=None\n    ecart e9e81e4f82f4 : competence='Docker' cible=70 faits=2 divergence=None\n  schema strict                         : True\n  nom du schema                         : analyst_v1\n  champs requis                         : ['inferences']\n  temperature                           : 0.0\n  graine (seed)                         : 152673571\n  max_tokens                            : 4096\n\n============================================================================\nL'ECART APRES APPLICATION - RIEN D'AUTRE N'A CHANGE\n============================================================================\necart docker - origine                : AGENT\n  modele reellement utilise           : openai/gpt-oss-20b\n  date de production                  : 2026-12-13 00:56:58.859436+00:00\n  execution liee                      : 8aa49725-f587-4ecd-8c21-659390f0ee62\n  empreinte du contenu                : e9e81e4f82f45fff7d6e59b480ca8a52bd7592531dc5c752b981c596ed8a138a\n  faits cites                         : 1\n  divergence                          : None\n  texte affiche                       : Le poste montre l'utilisation de Docker et le collaborateur l'a mentionné en entretien. Ces éléments indiquent une exposition à Docker, mais ne suffisent pas à confirmer une maîtrise à 70. Le niveau actuel de 30 reste à évaluer.\n  niveau/cible/deficit/priorite/statut inchanges: True\necart angular - origine               : AGENT\n  modele reellement utilise           : openai/gpt-oss-20b\n  date de production                  : 2026-12-13 00:56:58.859436+00:00\n  execution liee                      : 8aa49725-f587-4ecd-8c21-659390f0ee62\n  empreinte du contenu                : fa796d653a27270bbc520c2678626084c43d7439417852d4b39da76dfdfe3a2b\n  faits cites                         : 1\n  divergence                          : None\n  texte affiche                       : Le poste montre l'utilisation d'Angular et le collaborateur l'a également mentionné en entretien. Ces éléments indiquent une exposition à Angular, mais ne suffisent pas à confirmer une maîtrise à 70. Le niveau actuel de 30 reste à évaluer.\n  niveau/cible/deficit/priorite/statut inchanges: True\n\n============================================================================\nLA DIVERGENCE EST DETECTEE PAR LE SERVEUR\n============================================================================\necart kubernetes - faits dans la fenetre: 1\n  divergence detectee par le serveur  : declaration_sans_observation\n  divergence stockee                  : declaration_sans_observation\n  texte de la divergence              : Divergence entretien/poste : la compétence est déclarée, mais aucune activité correspondante n'a été observée sur le poste.\necart docker - divergence (declaration ET observation): None\necart angular - divergence (declaration ET observation): None\n\n============================================================================\nCACHE PAR CONTENU - AUCUN APPEL INUTILE\n============================================================================\necarts en cache                       : 3\necarts a analyser                     : 0\nlots deposes                          : 0\nmessage                               : Toutes les inférences à jour sont déjà présentes : aucun appel n'est nécessaire.\n\n============================================================================\nPROPRIETE DE LOT - TRENTE COLLABORATEURS, DEUX APPELS\n============================================================================\necarts examines                       : 30\necarts a analyser                     : 30\nlots deposes                          : 2\ntaille maximale d'un lot              : 15\nappels du fournisseur double          : 2\nrequetes parties vers Groq pendant le lot: 0\n\n============================================================================\nGARDE-OU FAIL-CLOSED - DONNEES REELLES REFUSEES AVANT LE RESEAU\n============================================================================\ncode de refus                         : DONNEES_REELLES_BLOQUEES\nmessage                               : Le transfert de données réelles vers le fournisseur IA est bloqué : la rétention zéro (ZDR) du compte n'est pas prouvée.\nrequetes parties pendant le refus     : 0\n\n============================================================================\nQUOTAS COMPTES SUR LA JOURNEE\n============================================================================\n  cout_usd                              : 0.004466\n  plafond_atteint                       : False\n  plafond_cout_usd                      : 1.0\n  plafond_requetes                      : 1000\n  plafond_tokens                        : 200000\n  raison                                : None\n  requetes                              : 3\n  tokens                                : 16177\n\n============================================================================\nVERDICT DE LA PREUVE\n============================================================================\n  OK : inference produite et validee par le serveur, faits cites, cible du serveur, divergence detectee par le serveur, aucun niveau modifie, cache et lot verifies.\nhorodatage de la preuve               : 2026-12-13T00:56:59.653837+00:00\nrequetes totales parties              : 1\n",
+      "executions_reelles": 1,
+      "executions_simulees": 2,
+      "coherence": true
+    },
+    {
+      "module": "preuve_groq_t8",
+      "code_retour": 0,
+      "duree_s": 4.66,
+      "journal": "C:\\Users\\LENOVO\\Desktop\\workadapt-agent\\backend\\logs\\recette_t10\\5_preuve_groq_t8.log",
+      "erreurs": [],
+      "verdict_present": true,
+      "requetes_reseau": 1,
+      "appels_fournisseur_double": 2,
+      "heurte_quota": false,
+      "rejeux": 0,
+      "historique_reutilise": false,
+      "travaux_annules_avant": 0,
+      "debut": "2026-12-13T00:57:59.907307+00:00",
+      "fin": "2026-12-13T00:58:04.556288+00:00",
+      "sortie": "\n============================================================================\nPERIMETRE DE LA PREUVE\n============================================================================\norganisation synthetique              : preuve-t8\nidentifiant                           : 878c8b8d-78e3-4d72-8a97-52c735f7ec49\ncollaborateur synthetique             : emp-t8-preuve\ndonnees reelles autorisees            : False\n\n============================================================================\nOBSERVATION DU COLLECTEUR - SIGNAL LOCAL\n============================================================================\noutil observe                         : terraform\nevenement de collecte                 : 9fc9bf55-f91c-4d6e-8a64-12df15864f67\ncandidats detectes                    : 1\n  candidat terraform                  : 1 observation(s)\n\n============================================================================\nDEPOT DE LA VEILLE\n============================================================================\ncandidats retenus                     : 1\nsources locales transmises            : 1\nlots deposes                          : 1\nmessage                               : 1 candidat(s) observé(s), 1 source(s) locale(s), 0 requête(s) web, 1 lot(s) : les propositions attendent une revue humaine.\nbloque                                : None\njob depose                            : ff52edaf-c345-4dcb-a7d2-25082f4696e6\nstatut avant traitement               : PENDING\nmarqueur donnees_reelles              : False\ncandidats dans le lot                 : 1\n\n============================================================================\nAGENT « VEILLE » v1 - APPEL GROQ REEL\n============================================================================\nstatut du job                         : SUCCEEDED\ncode d'erreur du job                  : None\nmodele reellement utilise             : openai/gpt-oss-20b\nstatut de l'execution                 : SUCCEEDED\nversion de prompt                     : 1\nempreinte du prompt (SHA256)          : ee883bdab7799bfead1fb2e1f108a443658619e6efc3bea3228442d3dacfe9c7\ntokens entree / sortie                : 1701 / 206\ntotal tokens                          : 1907\ncout reel (tarifs config)             : 0.000363330 USD\nlatence fournisseur                   : 305 ms\ncode d'erreur                         : None\n  propositions produites (1) :\n    - outil='terraform'\n      justification=\"Une observation montre l'usage de Terraform sur les postes de l'équipe, sans que l'outil figure au catalogue.\"\n      source='observation:8dbb2c1f06f7fdba' date='2026-12-13'\n  inspection de la requete reellement partie :\n  cles de la charge utilisateur      : ['candidats', 'catalogue_version', 'date', 'requetes_web', 'sources', 'variante']\n  employee_id present                   : False\n  kind present                          : False\n  donnees_reelles present               : False\n  _pseudonymisation present             : False\n  _demande present                      : False\n  emp-t8-preuve present                 : False\n  email present                         : False\n  valeurs personnelles presentes        : False\n  nombre de candidats                   : 1\n    candidat 'terraform' : 1 observation(s)\n    source 'observation:8dbb2c1f06f7fdba' : date='2026-12-13'\n  schema strict                         : True\n  nom du schema                         : watch_v1\n  champs requis                         : ['propositions']\n  temperature                           : 0.0\n  graine (seed)                         : 77277278\n  max_tokens                            : 4096\n\n============================================================================\nL'AGENT NE PUBLIE PAS - LE CATALOGUE EST INTACT\n============================================================================\nversion du catalogue avant            : 1.1.0\nversion du catalogue apres            : 1.1.0\noutil deja connu du catalogue         : None\npropositions en attente               : 1\n  proposition terraform               : PENDING\n    origine                           : SIGNAL_LOCAL\n    catalogue de reference            : 1.1.0\n    source                            : observation:8dbb2c1f06f7fdba (2026-12-13)\n\n============================================================================\nDECISION HUMAINE - LA SEULE PUBLICATION\n============================================================================\nstatut de la proposition              : APPROVED\nversion appliquee                     : 1.2.0\nversion du catalogue                  : 1.2.0\ncompetence visee                      : devops\noutil desormais connu                 : devops\nversions en base                      : 1\n  version                             : 1.2.0\n  origine                             : PROPOSITION_APPROUVEE\n  empreinte annoncee                  : e475f9dc0e105c60ec46eda96722f3f83bc07cc368813c5e317d2e80d24cf09d\n  empreinte recalculee                : e475f9dc0e105c60ec46eda96722f3f83bc07cc368813c5e317d2e80d24cf09d\n\n============================================================================\nRECHERCHE WEB - REFUS AVANT LE RESEAU\n============================================================================\ncode de refus                         : CLE_ABSENTE\nmessage                               : Aucune recherche web n'est possible : aucune clé de fournisseur n'est configurée.\nrequetes parties pendant le refus     : 0\nfournisseur disponible                : None\nrequetes comptees (jour)              : 0\nplafond journalier                    : 20\nplafond mensuel                       : 100\n\n============================================================================\nPROPRIETE DE LOT - TRENTE CANDIDATS, DEUX APPELS\n============================================================================\ncandidats retenus                     : 30\nlots deposes                          : 2\ntaille maximale d'un lot              : 15\nappels du fournisseur double          : 2\nrequetes parties vers Groq pendant le lot: 0\n\n============================================================================\nGARDE-OU FAIL-CLOSED - DONNEES REELLES REFUSEES AVANT LE RESEAU\n============================================================================\ncode de refus                         : DONNEES_REELLES_BLOQUEES\nmessage                               : Le transfert de données réelles vers le fournisseur IA est bloqué : la rétention zéro (ZDR) du compte n'est pas prouvée.\nrequetes parties pendant le refus     : 0\n\n============================================================================\nQUOTAS COMPTES SUR LA JOURNEE\n============================================================================\n  cout_usd                              : 0.001144\n  plafond_atteint                       : False\n  plafond_cout_usd                      : 1.0\n  plafond_requetes                      : 1000\n  plafond_tokens                        : 200000\n  raison                                : None\n  requetes                              : 4\n  tokens                                : 5460\n\n============================================================================\nVERDICT DE LA PREUVE\n============================================================================\n  OK : proposition ancree sur les sources du serveur, catalogue intact avant decision humaine, approbation humaine publiee une version tracable, recherche web refusee sans cle, lot et garde-fou verifies.\nhorodatage de la preuve               : 2026-12-13T00:58:04.331969+00:00\nrequetes totales parties              : 1\n",
+      "executions_reelles": 1,
+      "executions_simulees": 2,
+      "coherence": true
+    }
+  ],
+  "mesures": {
+    "jour": "2026-12-13",
+    "totaux": {
+      "requetes": 16,
+      "tokens_entree": 19741,
+      "tokens_sortie": 16194,
+      "tokens": 35935,
+      "cout_usd": 0.00922781,
+      "reussites": 14,
+      "rejets": 0,
+      "echecs": 2
+    },
+    "latence_p50_ms": 1415,
+    "latence_p95_ms": 4046,
+    "latence_max_ms": 4046,
+    "par_agent": {
+      "analyst": {
+        "requetes": 3,
+        "tokens": 16177,
+        "cout_usd": 0.00446579,
+        "reussites": 3,
+        "rejets": 0,
+        "echecs": 0,
+        "latence_p50_ms": 3125,
+        "latence_p95_ms": 4046
+      },
+      "certifier": {
+        "requetes": 1,
+        "tokens": 2994,
+        "cout_usd": 0.00075161,
+        "reussites": 1,
+        "rejets": 0,
+        "echecs": 0,
+        "latence_p50_ms": 1415,
+        "latence_p95_ms": 1415
+      },
+      "examiner": {
+        "requetes": 1,
+        "tokens": 2920,
+        "cout_usd": 0.00074948,
+        "reussites": 1,
+        "rejets": 0,
+        "echecs": 0,
+        "latence_p50_ms": 1422,
+        "latence_p95_ms": 1422
+      },
+      "interviewer": {
+        "requetes": 2,
+        "tokens": 0,
+        "cout_usd": 0.0,
+        "reussites": 0,
+        "rejets": 0,
+        "echecs": 2,
+        "latence_p50_ms": 0,
+        "latence_p95_ms": 0
+      },
+      "trainer": {
+        "requetes": 1,
+        "tokens": 5184,
+        "cout_usd": 0.00131676,
+        "reussites": 1,
+        "rejets": 0,
+        "echecs": 0,
+        "latence_p50_ms": 2519,
+        "latence_p95_ms": 2519
+      },
+      "watch": {
+        "requetes": 2,
+        "tokens": 3860,
+        "cout_usd": 0.00074417,
+        "reussites": 2,
+        "rejets": 0,
+        "echecs": 0,
+        "latence_p50_ms": 305,
+        "latence_p95_ms": 365
+      }
+    },
+    "executions_reelles": {
+      "requetes": 10,
+      "tokens_entree": 16741,
+      "tokens_sortie": 14394,
+      "tokens": 31135,
+      "cout_usd": 0.00802781,
+      "reussites": 8,
+      "rejets": 0,
+      "echecs": 2,
+      "latence_p50_ms": 1415,
+      "latence_p95_ms": 4046,
+      "definition": "Executions tracees dont les compteurs viennent de l'API du fournisseur (appels reseau reels)."
+    },
+    "executions_simulees": {
+      "requetes": 6,
+      "tokens_entree": 3000,
+      "tokens_sortie": 1800,
+      "tokens": 4800,
+      "cout_usd": 0.0012,
+      "reussites": 6,
+      "rejets": 0,
+      "echecs": 0,
+      "signature": {
+        "tokens_in": 500,
+        "tokens_out": 300,
+        "latency_ms": 300
+      },
+      "definition": "Executions tracees produites par un fournisseur double (preuves T7 et T8) : aucun appel reseau, compteurs factices."
+    },
+    "executions_toutes": {
+      "requetes": 16,
+      "tokens_entree": 19741,
+      "tokens_sortie": 16194,
+      "tokens": 35935,
+      "cout_usd": 0.00922781,
+      "reussites": 14,
+      "rejets": 0,
+      "echecs": 2,
+      "latence_p50_ms": 300,
+      "latence_p95_ms": 4046
+    },
+    "taux_rejet_sortie": 0.0,
+    "taux_echec": 0.125,
+    "propositions_catalogue": {
+      "total": 31,
+      "en_attente_validation_humaine": 30,
+      "approuvees": 1,
+      "refusees": 0
+    },
+    "taux_reprise_humaine": 0.6957,
+    "formule_taux_reprise_humaine": "(executions rejetees + executions en echec + productions en attente de validation humaine) / (executions terminees + productions en attente de validation humaine)",
+    "plafond_free_tier": {
+      "requetes_jour": 1000,
+      "tokens_jour": 200000,
+      "tokens_minute": 8000,
+      "requetes_jour_annonce_2026_12_14": 100,
+      "requetes_minute_annonce_2026_12_14": 10
+    },
+    "consommation_tokens_pourcent_du_plafond": 0.155675,
+    "consommation_requetes_pourcent_du_plafond": 0.01,
+    "dimensionnement_100_requetes_jour": {
+      "requetes_consommees": 10,
+      "plafond_annonce_au_2026_12_14": 100,
+      "taux": 0.1
+    }
+  },
+  "reversibilite": {
+    "travail": "63bbfc0d-95cb-4cb0-8776-52215d9cbfd7",
+    "statut_apres_depot": "PENDING",
+    "statut_apres_retrait_consentement": "CANCELLED",
+    "code_erreur_apres_retrait": "CONSENTEMENT_IA_RETIRE",
+    "statut_final": "CANCELLED",
+    "code_erreur_final": "CONSENTEMENT_IA_RETIRE",
+    "transfert_ia_autorise_apres_retrait": false,
+    "requetes_reseau_pendant_le_traitement": 0,
+    "reussi": true
+  },
+  "mode_degrade": {
+    "travail": "fed1e707-f525-4aa8-a011-256f8d9afb4a",
+    "statut_final": "FAILED",
+    "code_erreur_final": "FOURNISSEUR_NON_CONFIGURE",
+    "requetes_reseau": 0,
+    "repli_source": "deterministe",
+    "repli_libelle": "Question de relance du serveur (règles déterministes, aucune inférence automatique).",
+    "repli_message": "Relance indisponible : la question déterministe du serveur est proposée à la place.",
+    "repli_question_presente": true,
+    "reussi": true
+  },
+  "hygiene_journaux": {
+    "journaux_analyses": [
+      "1_preuve_groq_t4.log",
+      "2_preuve_groq_t5.log",
+      "3_preuve_groq_t6.log",
+      "4_preuve_groq_t7.log",
+      "5_preuve_groq_t8.log"
+    ],
+    "identifiants_recherches": [
+      "emp-t4-preuve",
+      "preuve.t4@exemple.invalid",
+      "emp-t5-preuve",
+      "preuve.t5@exemple.invalid",
+      "emp-t6-preuve",
+      "preuve.t6@exemple.invalid",
+      "emp-t7-preuve",
+      "emp-t7-divergence",
+      "emp-t7-lot-",
+      "preuve.t7@exemple.invalid",
+      "emp-t8-preuve",
+      "emp-t8-admin",
+      "preuve.t8@exemple.invalid",
+      "admin.preuve.t8@exemple.invalid",
+      "emp-t10-recette",
+      "recette.t10@exemple.invalid",
+      "ALPHA BETA",
+      "GAMMA"
+    ],
+    "violations": [],
+    "reussi": true
+  },
+  "contenu_non_relu": {
+    "artefacts_controles": 13,
+    "relectures_detectees": [],
+    "taux_reprise_max": 0.375,
+    "controle_negatif": {
+      "detecte_comme_relecture": true,
+      "taux_reprise": 1.0
+    },
+    "outils_deja_connus_proposes": [],
+    "reussi": true
+  },
+  "sonde_quota": {
+    "configure": true,
+    "modele": "openai/gpt-oss-20b",
+    "tokens_entree": 80,
+    "tokens_sortie": 45,
+    "latence_ms": 51,
+    "quotas": {
+      "x-ratelimit-limit-requests": "1000",
+      "x-ratelimit-limit-tokens": "8000",
+      "x-ratelimit-remaining-requests": "997",
+      "x-ratelimit-remaining-tokens": "7677",
+      "x-ratelimit-reset-requests": "4m19.2s",
+      "x-ratelimit-reset-tokens": "2.422s"
+    },
+    "requetes_reseau": 1
+  },
+  "blocages": [
+    {
+      "id": "ZDR-GROQ",
+      "etat": "NOT READY",
+      "constat": "La rétention zéro (ZDR) du compte Groq n'est pas vérifiable depuis l'API : les points de contrôle de confidentialité renvoient 404. Le drapeau llm_allow_real_data reste donc à False et le flux de données réelles de collaborateur reste bloqué. Toutes les preuves de la Phase 3 reposent sur des organisations et des collaborateurs synthétiques.",
+      "preuve_requise": "Capture datée de la page « Data Controls » du compte Groq, montrant la rétention zéro active, ou une attestation contradictoire du fournisseur."
+    },
+    {
+      "id": "RECHERCHE-WEB",
+      "etat": "NOT READY",
+      "constat": "Aucune clé Brave Search ni Tavily n'est configurée : la passe « recherche » de la veille technologique ne peut pas être exercée pour de vrai. Seul le chemin « signal local » (observation du collecteur) est prouvé de bout en bout.",
+      "preuve_requise": "Une clé Brave Search (ou Tavily) sur le compte de recette, puis rejeu de la preuve T8 avec recherche effective."
+    },
+    {
+      "id": "ECRAN-IA-INDISPONIBLE",
+      "etat": "NOT READY",
+      "constat": "Le serveur sait dire « génération IA temporairement indisponible » — le message est transporté jusqu'au client par GET /api/v1/profil/origines — mais l'écran collaborateur ne l'affiche pas. La réversibilité est donc prouvée côté serveur, pas côté interface.",
+      "preuve_requise": "Rendu de agent_message dans l'espace collaborateur, avec test d'interface, pour la formation, l'évaluation et le profil."
+    },
+    {
+      "id": "SERVICE-POSTGRESQL-WINDOWS",
+      "etat": "NOT READY",
+      "constat": "L'enregistrement du service Windows PostgreSQL n'a pas pu être exécuté : il exige un PowerShell élevé, que la session de recette n'est pas. Le script est écrit, relu et testé jusqu'à la garde d'élevage, mais l'enregistrement lui-même n'est pas prouvé.",
+      "preuve_requise": "Exécution de scripts/install-db-service.ps1 dans un PowerShell administrateur, avec sortie du service et redémarrage automatique observés."
+    },
+    {
+      "id": "REJOUABILITE-OCTET-POUR-OCTET",
+      "etat": "NOT READY",
+      "constat": "La rejouabilité au bit près n'est pas garantie par le fournisseur : les modèles gpt-oss ne garantissent pas l'identique malgré une graine et une température nulle. La rejouabilité prouvée est celle du serveur : mêmes faits, même version de prompt, même schéma.",
+      "preuve_requise": "Modèle du fournisseur garantissant l'identique, ou comparaison de production expliquée et assumée par le fournisseur."
+    }
+  ],
+  "appels_reseau": {
+    "preuves": 5,
+    "sonde": 1,
+    "total": 6,
+    "detail_par_preuve": {
+      "preuve_groq_t4": 0,
+      "preuve_groq_t5": 1,
+      "preuve_groq_t6": 2,
+      "preuve_groq_t7": 1,
+      "preuve_groq_t8": 1
+    },
+    "note": "Un appel HTTP du fournisseur correspond a une execution tracee. La sonde de quota est un appel de mesure : elle ne cree aucune execution tracee."
+  },
+  "problemes": [],
+  "verdict": "OK"
+}

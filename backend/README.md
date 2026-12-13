@@ -431,14 +431,40 @@ et l'interface lisent le même fichier.
 Cette section est un **état des lieux vérifiable**, pas une promesse. Elle
 dit ce que le produit fait aujourd'hui, et ce qu'il ne fait pas.
 
-### Le constat de fond : aucun modèle de langue
+### Le fournisseur de langue : Groq, sous conditions
 
-Le backend **n'appelle aucun service d'inférence externe** : il n'y a ni
-client HTTP sortant, ni SDK de modèle, ni clé d'API dans `backend/app/`. Tout
-ce qui ressemble à une « analyse intelligente » est du **code déterministe** :
-une table de correspondance, une règle, ou un calcul. C'est un choix assumé —
-le serveur ne peut pas envoyer de données personnelles à un tiers — et c'est
-aussi une limite : il n'y a **aucune** génération de texte libre.
+Le backend **appelle Groq**, unique fournisseur du V1, et **seulement depuis le
+worker** (`python -m app.worker`). Le service HTTP ne contacte jamais le modèle :
+il dépose un travail et lit son état. La clé vit dans `backend/.env`
+(`GROQ_API_KEY`) et n'est jamais exposée à l'interface ni journalisée.
+
+Chaque agent est **déclaré** dans `app/services/agent_registry.py` : nom, version
+de prompt, empreinte SHA-256 et schéma de sortie **strict** (`extra="forbid"`).
+Une sortie qui ne respecte pas le schéma est rejetée par le serveur, pas stockée.
+Les prompts sont des fichiers `.md` versionnés dans `app/services/prompts/`.
+
+Deux garde-fous encadrent l'envoi :
+
+- **consentement** `ai_transfer`, distinct et révocable, qui nomme le fournisseur
+  et le transfert hors Union européenne ; son retrait annule les travaux en
+  attente (`CONSENTEMENT_IA_RETIRE`) ;
+- **rétention zéro** : `LLM_ALLOW_REAL_DATA=false` par défaut. Tant que la ZDR
+  du compte Groq n'est pas prouvée, **seuls des contenus synthétiques** sont
+  envoyés ; le reste est refusé avant le réseau (`DONNEES_REELLES_BLOQUEES`).
+
+Les quotas sont journaliers (organisation et collaborateur), à la minute (tokens)
+et en coût ; un coupe-circuit protège des pannes répétées. Un `429` fournisseur
+n'est pas confondu avec le quota quotidien : le worker reprend après le
+`retry-after`, borné. En mode dégradé, le serveur sert un **repli déterministe
+explicitement étiqueté** et le parcours continue.
+
+Le palier gratuit de Groq a été mesuré le 13/12/2026 : 1 000 requêtes/jour,
+200 000 tokens/jour, 8 000 tokens/minute. Un **resserrement est annoncé au
+14/12/2026** (10 requêtes/minute, 100 requêtes/jour) : le dimensionnement retenu
+est donc **100 requêtes/jour**, et l'installation doit régler
+`LLM_DAILY_REQUEST_BUDGET=100`. Un appel réel consomme 2 000 à 5 200 tokens, ce
+qui impose **au plus un appel par minute** : le worker est sérialisé
+(`LLM_MAX_CONCURRENCY=1`) et ne doit pas être parallélisé sans mesure.
 
 ### Ce qui est réellement branché sur des données réelles
 
@@ -453,25 +479,34 @@ aussi une limite : il n'y a **aucune** génération de texte libre.
 | Document d'épreuve | `app/services/evaluation_content.py` | Généré par le serveur selon la méthode et le curriculum ; **écrit en base** (`evaluations.document`) |
 | Correction d'épreuve | `app/services/evaluation.py` | Mesure la **couverture réelle** des notions attendues, pondère par les critères du programme, compare au seuil, et n'ouvre un certificat qu'après réussite |
 | Preuve d'étape | `app/services/verification.py` | Contrôle la présence des étapes, des critères, des commandes et des sorties ; verdict écrit en base (`step_evidence`) |
+| Lecture sourcée d'un document | `app/agents/cv_reader.py`, `app/worker.py` | Agent `lecture_document` : expériences, certifications, projets et outils, chacun avec citation et ligne recalculée côté serveur ; le rattachement outil → compétence reste décidé par le serveur |
+| Relance d'entretien | `app/agents/interviewer.py`, `app/worker.py` | Agent `interviewer` : une question ancrée sur la réponse ; repli déterministe étiqueté, réponses conservées |
+| Curriculum personnalisé | `app/agents/trainer.py`, `app/services/curriculum.py` | Agent `trainer` : plan composé depuis un catalogue d'ancres, raison par unité, volume et invariants vérifiés par le serveur |
+| Composition d'épreuve | `app/agents/examiner.py`, `app/services/evaluation.py` | Agent `examiner` : mises en situation et corrigés des questions ouvertes ; barème et score restent au serveur |
+| Dossier de certification | `app/agents/certifier.py` | Agent `certifier` : périmètre, niveau (calculé par le serveur), preuves citées et limites ; le certificat est délivré par le serveur |
+| Inférence d'écart | `app/agents/analyst.py`, `app/services/inference.py` | Agent `analyst` : inférence par lots, faits datés cités, cible imposée, contrôle d'unicité ; aucun niveau modifié |
+| Veille et propositions de catalogue | `app/agents/watch.py`, `app/api/v1/admin.py` | Agent `watch` : propositions d'outils avec sources ; revue humaine `PENDING` / `APPROVED` / `REFUSED`, publication automatique interdite |
 | Agrégats RH et KPI | `app/services/pilotage.py` | Calculés en SQL sur les écarts **vérifiés** ; jamais sur une exposition |
 | Purge volontaire | `app/services/purge.py` | Efface les données de collecte, conserve ce qui porte une preuve, journalise le compte rendu |
 
-### Ce qui est déterministe (calcul, pas d'IA)
+### Ce qui reste déterministe (même quand un agent est branché)
 
 - **Correction d'épreuve** : la couverture se mesure par la présence réelle
   des expressions attendues dans la réponse ; une réponse longue hors sujet ne
   démontre rien. Le score est une moyenne pondérée des critères du programme,
-  comparée au seuil (75/100 par défaut).
+  comparée au seuil (75/100 par défaut). L'agent **compose** l'épreuve ; il ne
+  la corrige pas.
 - **Preuve d'étape** : verdict calculé à partir de ce que la personne a
   réellement fourni ; la confiance du verdict est une constante (0,88 / 0,72 /
   0,61 selon le verdict), elle n'est pas apprise.
-- **Curriculum et document d'épreuve** : templates et règles déterministes
-  pilotés par le pack de connaissance, le format et le niveau. Ils sont
-  reproductibles : deux executions sur les mêmes entrées donnent le même
-  contenu.
-- **Inférences affichées** : ce sont des **textes déterministes**. L'inférence
-  d'exposition est la seule composée à partir des faits, et elle ne dit que
-  ce que les faits portent.
+- **Curriculum et document d'épreuve** : le serveur construit le catalogue
+  d'unités, vérifie le volume et les invariants, et assemble le contenu. Quand
+  l'agent est disponible, il **choisit et ordonne** les unités en justifiant
+  chacune ; sinon, le serveur produit le curriculum déterministe et l'étiquette
+  `DETERMINISTE`.
+- **Inférences affichées** : l'agent `analyst` rédige l'inférence à partir des
+  faits fournis par le serveur, qui vérifie citations, cible et unicité. En mode
+  dégradé, le texte déterministe reprend la main et l'origine est affichée.
 - **Pondérations** : les poids de correction (70 % / 45 % et consorts) sont
   des constantes du code, pas des valeurs apprises.
 
@@ -479,20 +514,20 @@ aussi une limite : il n'y a **aucune** génération de texte libre.
 
 | Élément | État | Où |
 | --- | --- | --- |
-| « CV analysé » | **Simulé** : l'extraction du CV est une étiquette d'interface ; les compétences affichées sont celles du fichier de démonstration, pas d'une analyse de document | `frontend/src/app/features/employee/profile.ts`, `frontend/src/app/core/data/profile.service.ts` |
-| « Transmission à l'IA » (`submitToAi`) | **Simulé** : la fonction renvoie un texte fixe, elle ne contacte aucun service | `frontend/src/app/core/data/profile.service.ts` |
-| Entretien IA | **Simulé et local** : le script et les relances sont écrits en dur, la conversation vit dans des signaux de l'écran et n'est **pas persistée** | `frontend/src/app/features/employee/interview.ts` |
+| « CV analysé » | **Branché en mode serveur, simulé en mode démonstration** : le worker extrait les éléments sourcés ; l'écran de démonstration hors ligne affiche encore un jeu figé | `app/agents/cv_reader.py`, `frontend/src/app/features/employee/profile.ts` |
+| « Transmission à l'IA » (`submitToAi`) | **Simulé** : la fonction renvoie un texte fixe, elle ne contacte aucun service. Le dépôt réel du CV passe par l'API | `frontend/src/app/core/data/profile.service.ts` |
+| Entretien IA | **Branché en mode serveur** pour la relance contextuelle (agent `interviewer`, réponses conservées) ; **simulé et local** dans la démonstration hors ligne | `app/agents/interviewer.py`, `frontend/src/app/features/employee/interview.ts` |
 | Tuteur socratique | **Simulé** : sessions et relances sont des templates, sans moteur de dialogue | `frontend/src/app/core/data/training/builders.ts` |
-| Statut des agents (`AGENTS`) et exécutions de workflows (`WORKFLOWS`) | **Statique** : ce sont des jeux de démonstration figés, jamais alimentés par le serveur | `frontend/src/app/core/data/mock-data.ts` |
-| Veille technologique (`INITIAL_TECH_SIGNALS`) | **Statique** : les signaux sont un jeu de démonstration ; **aucune route serveur ne les expose** | `frontend/src/app/core/data/tech-watch.service.ts` |
+| Statut des agents (`AGENTS`) et exécutions de workflows (`WORKFLOWS`) | **Statique** : ce sont des jeux de démonstration figés, jamais alimentés par le serveur. L'état réel d'un agent se lit par `GET /profil/agents/cv` et l'écran « Origine des résultats » | `frontend/src/app/core/data/mock-data.ts` |
+| Veille technologique — espace collaborateur (`INITIAL_TECH_SIGNALS`) | **Statique** : jeu de démonstration. La veille **d'administration** est, elle, branchée (propositions `PENDING`, revue humaine) | `frontend/src/app/core/data/tech-watch.service.ts`, `frontend/src/app/features/admin/veille.ts` |
 | `HttpWorkAdaptApi` (`/ai/profile`, `/collection/initial|run|retry`) | **Conservé mais non branché** : tous ses appelants sont masqués en mode serveur. Il est le point d'entrée prévu d'un futur service d'inférence ; il n'est pas cassant et n'est pas supprimé | `frontend/src/app/core/api/http.api.ts` |
 
 > Ces éléments appartiennent à la **démonstration hors ligne** (mode `demo`).
 > En mode serveur, l'interface consomme l'API réelle : le diagnostic, les
 > écarts, les formats recommandés, les curriculum, les épreuves, les
-> certificats et les KPI viennent du serveur. Les écrans de démonstration
-> qui n'ont pas d'équivalent serveur (veille, agents, workflows) affichent des
-> données statiques, et le disent.
+> certificats, les KPI et les productions d'agents viennent du serveur. Les
+> écrans de démonstration qui n'ont pas d'équivalent serveur (tuteur, agents,
+> workflows, veille collaborateur) affichent des données statiques, et le disent.
 
 ### La chaîne complète, maillon par maillon
 

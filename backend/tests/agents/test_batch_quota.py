@@ -17,7 +17,7 @@ Le fournisseur est **doublé** : aucun appel ne part vers Groq.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -146,7 +146,11 @@ class FournisseurQuota(AnalystDouble):
 
 
 def test_un_quota_atteint_renvoie_le_lot_en_attente(session) -> None:
-    """Le lot attend le lendemain : il n'est ni perdu, ni signalé en erreur."""
+    """Le lot attend la reprise du fournisseur : il n'est ni perdu, ni signalé en erreur.
+
+    La fenêtre de quota du fournisseur est **par minute** : le lot doit
+    donc retenter au délai demandé (`retry-after`), et non au lendemain.
+    """
     for index in range(1, 4):
         _collaborateur(session, index)
     _deposer(session)
@@ -163,14 +167,12 @@ def test_un_quota_atteint_renvoie_le_lot_en_attente(session) -> None:
     )
     assert job is not None
     assert job.status == AgentJobStatus.PENDING
-    assert job.available_at > datetime.now(UTC)
-    # La reprise est à l'ouverture de la journée UTC du lendemain.
-    assert job.available_at == datetime(
-        job.available_at.year,
-        job.available_at.month,
-        job.available_at.day,
-        tzinfo=UTC,
-    )
+    maintenant = datetime.now(UTC)
+    assert job.available_at > maintenant
+    # La reprise est courte et bornée : jamais « au lendemain ».
+    delai = (job.available_at - maintenant).total_seconds()
+    assert 30 <= delai <= 65
+    assert job.available_at < maintenant + timedelta(hours=1)
 
     # Les écarts gardent l'inférence des règles du serveur.
     for ecart in _ecarts(session):

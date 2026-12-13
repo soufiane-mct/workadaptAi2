@@ -210,6 +210,10 @@ def test_un_429_leve_quota_depasse_sans_rejouer() -> None:
 
     assert erreur.value.code == "QUOTA_ATTEINT"
     assert appels == 1, "un quota atteint ne doit pas être rejoué"
+    # Le délai demandé par le fournisseur est transporté jusqu'au worker :
+    # sans lui, le travail attendrait le lendemain alors que la fenêtre
+    # par minute se reconstitue en quelques secondes.
+    assert erreur.value.delai_s == pytest.approx(42.0)
 
 
 # --------------------------------------------------------------------------

@@ -9,8 +9,10 @@ respecte quatre règles, sans exception :
 2. **Le consentement est revérifié avant chaque job.** Un collaborateur
    qui a retiré son consentement de collecte voit ses travaux annulés :
    aucun appel sortant n'est alors tenté ;
-3. **Un quota atteint ne casse rien.** Le job repasse en attente pour le
-   lendemain, sans erreur visible et sans contenu statique de repli ;
+3. **Un quota atteint ne casse rien.** Le job repasse en attente — au
+   lendemain pour le quota quotidien du produit, au délai demandé par le
+   fournisseur pour sa fenêtre par minute — sans erreur visible et sans
+   contenu statique de repli ;
 4. **Une sortie non conforme au schéma est rejetée.** Elle n'est jamais
    stockée, jamais présentée comme le résultat d'un agent.
 
@@ -682,17 +684,26 @@ def traiter_job(
     try:
         reponse = fournisseur.completer(requete)
     except QuotaDepasse as erreur:
+        # Le fournisseur a refusé l'appel : sa fenêtre de quota (par
+        # minute) est saturée. Le travail repart au délai qu'il a demandé
+        # — `retry-after` — et **pas** au lendemain : ce serait perdre une
+        # journée de production pour quelques secondes d'attente.
+        reprise = quota.reprise_apres_refus_fournisseur(erreur.delai_s)
         run.status = AgentRunStatus.FAILED
         run.error_code = erreur.code
         run.finished_at = datetime.now(UTC)
         job.status = AgentJobStatus.PENDING
-        job.available_at = quota.prochaine_reprise()
+        job.available_at = reprise
         job.error_code = erreur.code
         job.locked_by = None
         job.locked_at = None
         session.flush()
         _signaler_incident(session, job, erreur.code)
-        journal.warning("job %s mis en attente : quota atteint", job.id)
+        journal.warning(
+            "job %s mis en attente : quota fournisseur atteint, reprise dans %.0fs",
+            job.id,
+            (reprise - datetime.now(UTC)).total_seconds(),
+        )
         return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
     except CircuitOuvert as erreur:
         run.status = AgentRunStatus.FAILED

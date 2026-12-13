@@ -255,12 +255,17 @@ class GroqFournisseur:
 
             if reponse.status_code == 429:
                 # Le quota n'est pas une panne : on ne boucle pas, on
-                # signale l'attente. Le job repart plus tard.
+                # signale l'attente. Le job repart plus tard, au délai
+                # demandé par le fournisseur (`retry-after`), et non au
+                # lendemain : le palier gratuit de Groq plafonne à
+                # 8 000 tokens **par minute**.
                 self.breaker.enregistrer_echec()
                 delai = self._delai_retry_after(reponse)
-                journal.warning("quota LLM atteint (429), attente de %.1fs avant reprise", delai)
+                journal.warning("quota LLM atteint (429), tentative a nouveau dans %.1fs", delai)
                 raise QuotaDepasse(
-                    "Le quota de generations IA est atteint pour aujourd'hui.",
+                    "Le quota de generations IA du fournisseur est atteint ; "
+                    f"une nouvelle tentative est possible dans {delai:.0f}s.",
+                    delai_s=delai,
                 )
 
             if reponse.status_code in (404, 403):

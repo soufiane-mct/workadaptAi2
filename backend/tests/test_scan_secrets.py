@@ -27,7 +27,9 @@ FICHIER = pathlib.Path(r"C:\exemple\confidential.txt")
 
 def test_une_cle_de_fournisseur_est_signalee() -> None:
     """Une clé Groq dans un fichier est un secret, et doit être signalée."""
-    texte = "GROQ_API_KEY=gsk_0123456789abcdefghijklmnopqrstuvwxyzABCDEF\n"
+    # La valeur factice est assemblée à l'exécution : le scanner qui
+    # contrôle le dépôt ne doit pas se signaler lui-même.
+    texte = "GROQ_API_KEY=" + "gsk_" + "0123456789abcdefghijklmnopqrstuvwxyzABCDEF\n"
 
     trouves = analyser(FICHIER, texte)
 
@@ -37,7 +39,9 @@ def test_une_cle_de_fournisseur_est_signalee() -> None:
 
 def test_un_jeton_jwt_est_signale() -> None:
     """Un jeton JWT est un secret, et doit être signalé."""
-    texte = "jeton=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop\n"
+    texte = (
+        "jeton=" + "eyJhbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0." + "abcdefghijklmnop\n"
+    )
 
     trouves = analyser(FICHIER, texte)
 
@@ -47,7 +51,7 @@ def test_un_jeton_jwt_est_signale() -> None:
 
 def test_un_bloc_de_cle_privee_est_signale() -> None:
     """Une clé privée PEM est un secret, et doit être signalée."""
-    texte = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow...\n-----END RSA PRIVATE KEY-----\n"
+    texte = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEow...\n-----END RSA PRIVATE KEY-----\n"
 
     trouves = analyser(FICHIER, texte)
 
@@ -57,7 +61,9 @@ def test_un_bloc_de_cle_privee_est_signale() -> None:
 
 def test_une_url_avec_un_mot_de_passe_est_signalee() -> None:
     """Le mot de passe d'une URL est un secret, et doit être signalé."""
-    texte = "DATABASE_URL=postgresql+psycopg://workadapt:un-mot-de-passe-long@localhost:5432/x\n"
+    texte = (
+        "DATABASE_URL=postgresql+psycopg://workadapt" + ":un-mot-de-passe-long@localhost:5432/x\n"
+    )
 
     trouves = analyser(FICHIER, texte)
 
@@ -85,7 +91,7 @@ def test_les_valeurs_publiques_ne_sont_pas_signalees() -> None:
 
     assert analyser(FICHIER, texte) == []
     assert est_public("Demo2026!") is True
-    assert est_public("gsk_0123456789abcdefghijklmnopqrstuvwxyzABCDEF") is False
+    assert est_public("gsk_" + "0123456789abcdefghijklmnopqrstuvwxyzABCDEF") is False
 
 
 def test_chaque_valeur_publique_est_justifiee() -> None:

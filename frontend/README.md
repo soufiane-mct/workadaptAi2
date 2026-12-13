@@ -623,8 +623,11 @@ les données, les scores, les certificats et les agrégats sont calculés.
 - Les données sont fictives et locales à un navigateur ; aucune
   synchronisation multi-appareil n'est disponible.
 - L'authentification et les gardes sont simulés côté client.
-- L'IA, les preuves, les agents et la génération de curriculum sont déterministes
-  et simulés ; aucun modèle de langage n'est connecté.
+- Dans le **mode démonstration**, l'IA, les preuves, les agents et la génération de
+  curriculum sont déterministes et simulés ; aucun modèle de langage n'est appelé.
+  En **mode serveur**, les agents sont branchés côté backend (worker Groq, schéma
+  strict, consentement `ai_transfer`, ZDR bloquée par défaut) et l'interface lit
+  leurs productions avec leur origine.
 - Les KPI, besoins, tendances et exports reposent sur des jeux de
   démonstration statiques.
 - Les certificats sont des documents internes sans valeur réglementaire.

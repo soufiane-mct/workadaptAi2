@@ -1,8 +1,9 @@
 # Exigences pour les agents IA — tirées de la recette en conditions réelles
 
-**Phases 1 et 2 —Projet WORKADAPT AI**
-Source unique : `REAL_LIFE_TESTING_RESULTS.md` (recette réelle du 8 et 9 décembre 2026,
+**Phases 1, 2 et 3 — Projet WORKADAPT AI**
+Source Phase 1/2 : `REAL_LIFE_TESTING_RESULTS.md` (recette réelle du 8 et 9 décembre 2026,
 collaborateur `emp-0010`, API `127.0.0.1:8010`, PostgreSQL `127.0.0.1:5433`)
+Source Phase 3 : `REAL_LIFE_TESTING_RESULTS_PHASE3.md` (recette du 13 décembre 2026)
 
 > **Ce document ne décrit pas une vision.** Chaque exigence ci-dessous répond à un
 > constat **observé** pendant la recette : une commande exécutée, une réponse HTTP
@@ -11,7 +12,8 @@ collaborateur `emp-0010`, API `127.0.0.1:8010`, PostgreSQL `127.0.0.1:5433`)
 >
 > **Aucun agent n'a été écrit en Phase 1/2.** Tout ce qui suit est à faire en
 > Phase 3, sur une base dont le serveur est l'autorité — une propriété que la
-> recette a prouvée (voir § 2).
+> recette a prouvée (voir § 2). **La Phase 3 est livrée** : l'état réel de chaque
+> exigence, avec ses preuves et ses limites, est au **§ 9 et suivants**.
 
 ---
 
@@ -588,3 +590,72 @@ programme de formation la protection que le serveur applique déjà aux épreuve
 d'agents sans ces lots produirait des scores non fiables sur une chaîne encore
 perméable : le premier travail de la Phase 3 est donc **fermer la fuite, pas
 ouvrir un modèle**.
+
+---
+
+# Phase 3 — état des exigences après la recette T10 (13 décembre 2026)
+
+> **Ce qui a changé depuis la Phase 1/2.** Les agents sont écrits et branchés.
+> Chaque production est tracée (`agent_runs` : modèle, version de prompt, empreintes,
+> tokens, coût, latence, statut) et validée par un schéma strict côté serveur. La
+> recette T10 a mesuré **10 appels réseau réels**, 31 135 tokens et 0,008 027 81 USD.
+> Les preuves détaillées sont dans `REAL_LIFE_TESTING_RESULTS_PHASE3.md` et
+> `PHASE3_T4_PREUVES_REELLES.md` … `PHASE3_T8_PREUVES_REELLES.md`.
+>
+> **Réserve globale, valable pour toutes les lignes ci-dessous :** la ZDR de Groq
+> n'étant pas prouvée, `LLM_ALLOW_REAL_DATA=false`. Les recettes ont donc été faites
+> sur des **organisations et des contenus synthétiques**. Une exigence « satisfaite »
+> l'est **fonctionnellement**, pas encore sur des données RH réelles.
+
+## 9. Exigences fonctionnelles
+
+| # | Exigence | État Phase 3 | Preuve / limite |
+|---|---|---|---|
+| **A1** | Lecture compréhensionlle de documents | **Partielle** | Agent `lecture_document` v3 : expériences, certifications, projets et outils, chacun avec citation et ligne recalculée par le serveur ; rattachement outil → compétence **décidé par le serveur**. Critère « 10 documents réels » non atteint : contenus synthétiques (ZDR) |
+| **A2** | Entretien conversationnel adaptatif | **Partielle** | Agent `interviewer` v1 : relance contextuelle ancrée sur la réponse, question unique, repli déterministe étiqueté, réponses conservées. Le **questionnaire, son ordre et son nombre** restent ceux du serveur : l'adaptation porte sur la relance, pas sur le parcours complet |
+| **A3** | Inférence d'écart argumentée | **Satisfaite (synthétique)** | Agent `analyst` v1, traitement par lots de 15, faits datés cités, cible imposée par le serveur, contrôle d'unicité, aucun niveau modifié. Divergence entretien/poste uniquement si le serveur la fournit |
+| **A4** | Génération personnalisée de curriculum | **Satisfaite (synthétique)** | Agent `trainer` v1 : plan composé depuis un catalogue d'ancres, objectif et **raison** par unité, validation du volume et des invariants par le serveur, repli déterministe si l'agent est indisponible |
+| **A5** | Analyse de cohérence des preuves de formation | **Non livrée** | `app/services/verification.py` reste une analyse **déterministe** de forme ; aucun agent ne vérifie la cohérence commande / sortie. L'exigence reste ouverte |
+| **A6** | Vérification d'exécution sur poste contrôlé | **Non livrée** | Aucun agent de terrain dans le V1. La preuve reste déclarative, et l'interface doit continuer de le dire |
+| **A7** | Correction serveur des drills | **Satisfaite** | Barème retiré de la réponse publique, score calculé et conservé côté serveur, test de non-régression (lot T0) |
+| **A8** | Gouvernance de la cartographie outil → compétence | **Partielle** | Catalogue **versionné**, propositions d'outils `PENDING` avec revue humaine (lot T8), mappings appliqués par le serveur. Le **signalement explicite des termes non mappés** au collaborateur n'est pas livré |
+| **A9** | Recalcul des écarts après progression | **Satisfaite** | `est_evalue` ne retient que `ASSESSED` / `CERTIFIED` ; `recalculer_priorite` est appelé après progression et date le recalcul (lot T1) |
+| **A10** | Retour pédagogique et rapport d'évaluation | **Partielle** | L'agent `examiner` compose les mises en situation et corrigés, l'agent `certifier` rédige le dossier de certification avec preuves citées et limites. Le **rapport pédagogique distinct, modifiable par l'évaluateur** n'est pas livré |
+
+## 10. Invariants non négociables
+
+| # | Invariant | État Phase 3 | Preuve |
+|---|---|---|---|
+| **I1** | Le serveur est l'autorité | **Tenue** | Tous les schémas d'agents produisent du **contenu** ; scores, seuils, niveaux, barèmes et attestations restent calculés et conservés par le serveur |
+| **I2** | Une déclaration n'est jamais une preuve | **Tenue** | Les extractions d'agent alimentent le profil en `DECLARED`, `observed = false` ; aucun niveau évalué n'est créé |
+| **I3** | Toute écriture est datée, sourcée et journalisée | **Tenue** | `agent_runs` (modèle, prompt, empreintes, tokens, coût, latence, statut), `origin` sur les parcours, audit applicatif |
+| **I4** | Aucune donnée n'est effacée par un calcul | **Tenue** | La purge volontaire et la conservation ne détruisent pas ce qui porte une preuve ; le retrait de consentement **annule** le travail, il n'efface pas l'historique |
+| **I5** | Périmètre filtré par rôle et consentement | **Tenue** | `ai_transfer` est un consentement distinct, vérifié **avant chaque job** ; retrait → `CANCELLED`, 0 requête |
+| **I6** | L'interface ne devine rien | **Tenue** | Les écrans lisent le serveur ; les productions d'agent portent leur origine (`agent`, `regle serveur`) |
+| **I7** | Le collaborateur peut lire et contester | **Tenue** | Chaque élément extrait porte sa citation et sa ligne ; l'écran « Origine des résultats » expose la source |
+| **I8** | Interface française qui ne promet pas ce que le code ne fait pas | **Partielle** | Les libellés et l'écran d'origine sont livrés ; **l'écran « génération IA temporairement indisponible » n'est pas rendu** (NOT READY) |
+| **I9** | Identification par identifiant technique | **Tenue** | Les travaux et productions portent `employee_id` ; le worker ne journalise jamais le nom |
+
+## 11. Exigences transverses
+
+| Exigence | État | Preuve / limite |
+|---|---|---|
+| Minimisation et pseudonymisation avant envoi | **Tenue** | Extraits nécessaires seulement, identité non transmise |
+| Consentement explicite nommant Groq et le transfert hors UE | **Tenue** | `ai_transfer`, distinct et révocable |
+| Aucun secret dans le code, les journaux ou les charges utiles | **Tenue** | Scanner de secrets en CI ; 0 violation sur 5 journaux de recette |
+| Sortie structurée, schéma strict | **Tenue** | Registre d'agents, `extra="forbid"`, schémas vérifiés à la déclaration |
+| Timeouts, retries bornés, 429 et pannes gérés | **Tenue** | `retry-after` transporté et borné ; coupe-circuit 5 échecs / 60 s ; quota quotidien distinct |
+| Coût et latence journalisés, plafond configurable | **Tenue** | Coût réel par exécution ; p50 1 415 ms, p95 4 046 ms sur la recette |
+| Mode sans agent pleinement fonctionnel | **Tenue** | Suite backend verte **sans clé Groq** ; repli déterministe étiqueté |
+| Rejouabilité | **Partielle** | Rejouabilité **serveur** prouvée (mêmes faits, même prompt, même schéma) ; `gpt-oss` ne garantit pas l'octet-pour-octet malgré `seed` et `temperature=0.0` |
+| Observabilité | **Tenue** | `agent_runs`, `/health`, quota, circuit, origine des résultats |
+
+## 12. Ce qui reste ouvert après la Phase 3
+
+1. **A5** — analyse de cohérence des preuves (avis, jamais décision).
+2. **A6** — agent de terrain sur poste contrôlé.
+3. **A10** — rapport pédagogique distinct et modifiable par l'évaluateur.
+4. **A2** — adaptation du **parcours** d'entretien, au-delà de la relance.
+5. **A8** — signalement des termes non mappés au collaborateur.
+6. **ZDR Groq** — condition d'exploitation sur données réelles.
+7. **Écran « génération IA indisponible »** — réversibilité visible côté interface.
