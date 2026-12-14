@@ -18,7 +18,8 @@ Les agents passent de **7 à 10**, les tables de **35 à 37**, les révisions Al
 |---|---|---|
 | Dépôt | `C:\Users\LENOVO\Desktop\workadapt-agent` | — |
 | Branche courante | `feature/collecteur-api` | `git rev-parse --abbrev-ref HEAD` |
-| HEAD au moment de cette révision | `b5b277a` — « feat(mvp): complete le MVP fonctionnel WorkAdapt AI et livre la documentation » ; la livraison « veille métier + formateur + tuteur » est le commit qui suit | `git rev-parse --short HEAD` |
+| HEAD au moment de cette révision | `b5b277a` — « feat(mvp): complete le MVP fonctionnel WorkAdapt AI et livre la documentation » | `git rev-parse --short HEAD` |
+| Livraison « veille métier + formateur + tuteur » | `1aa2376` — « feat(ia): ajoute la veille metier, le formateur et le tuteur conversationnel » (66 fichiers) | `git log --oneline` |
 | `main` | `575ee83` (intacte, non mergée) | `git rev-parse --short main` |
 | Avance | **40 commits** d'avance sur `main` | `git rev-list --count main..HEAD` |
 | Arbre de travail | **propre** avant rédaction ; la révision du 2026-12-14 porte les ~65 fichiers de la livraison nouvelle | `git status --porcelain` |
