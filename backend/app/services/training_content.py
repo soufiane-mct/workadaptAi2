@@ -497,6 +497,37 @@ def program_units(program: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+def program_unit(program: dict[str, Any], unit_id: str) -> dict[str, Any] | None:
+    """Objet unité **brut** du programme, par identifiant.
+
+    C'est l'unité telle que le serveur l'a écrite : elle porte tous les
+    champs du format — objectif, consignes, exercice, critères. Elle est
+    lue pour **contexte** : le tuteur et le formateur s'y appuient, et
+    aucun des deux ne la modifie.
+    """
+    format = program.get("format")
+    if format == TrainingFormat.MULTIMEDIA.value:
+        collection = program.get("episodes", [])
+    elif format == TrainingFormat.INTERACTIVE.value:
+        collection = program.get("drillSets", [])
+    elif format == TrainingFormat.PRACTICAL.value:
+        collection = program.get("labs", [])
+    elif format == TrainingFormat.PROJECT.value:
+        collection = program.get("milestones", [])
+    elif format == TrainingFormat.SIMULATION.value:
+        collection = program.get("scenarios", [])
+    elif format == TrainingFormat.AI_TUTORED.value:
+        collection = program.get("tutorSessions", [])
+    elif format == TrainingFormat.COLLABORATIVE.value:
+        collection = program.get("sprints", [])
+    else:
+        return None
+    for item in collection:
+        if isinstance(item, dict) and item.get("id") == unit_id:
+            return item
+    return None
+
+
 def unit_notions(program: dict[str, Any], unit_id: str) -> list[str]:
     """Notions attendues par une unité, telles que le curriculum les définit.
 

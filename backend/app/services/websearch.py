@@ -1,17 +1,28 @@
-"""Recherche web pour la veille technologique : Brave Search API, puis Tavily.
+"""Recherche web pour la veille technologique : registres publics, Brave, Tavily.
 
-Deux fournisseurs, dans un ordre **fixe** :
+Trois fournisseurs, dans un ordre **fixe** :
 
-1. **Brave Search API** — fournisseur principal ;
-2. **Tavily** — repli, sollicité seulement si Brave a échoué.
+1. **Registres publics** (`npm`, `pypi`, `GitHub`) — fournisseur **sans clé** ;
+2. **Brave Search API** — fournisseur principal de recherche ;
+3. **Tavily** — repli, sollicité seulement si Brave a échoué.
 
 Le fournisseur `browser_search` de Groq (Exa) est **exclu** du V1 : il
 ajouterait un tiers et un transfert de données supplémentaires.
 
+Pourquoi un fournisseur sans clé existe : la veille doit produire des
+**exigences de marché sourcées** même quand aucun budget de recherche n'a
+été acheté. Les registres publics sont des sources **réelles** — une
+version publiée, à une date de publication réelle, à une URL réelle — et
+elles ne demandent ni compte, ni secret, ni quota. Elles ne remplacent pas
+un moteur de recherche : elles ne devinent pas une adresse, elles publient
+l'état courant d'un paquet ou d'un dépôt. C'est exactement ce qu'il faut
+pour établir « quelle est la version du monde aujourd'hui ».
+
 Trois règles governent ce module :
 
-- **pas de clé, pas de recherche** — sans clé configurée, la recherche est
-  refusée *avant* tout appel réseau, et la veille le dit ;
+- **pas de clé, pas de recherche par mot-clé** — sans clé configurée, la
+  recherche par mot-clé est refusée *avant* tout appel réseau ; les
+  registres publics restent disponibles et le disent ;
 - **le budget est durable** — chaque recherche réellement émise est
   enregistrée, et le décompte mensuel et quotidien se lit dans ces
   enregistrements ;
@@ -22,6 +33,7 @@ Trois règles governent ce module :
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -33,6 +45,37 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models import WebSearchRun
 from app.models.enums import WebProvider, WebSearchStatus
+
+
+#: Préfixes des requêtes adressées aux registres publics.
+#:
+#: Le préfixe est **explicite** : le serveur choisit quelle source
+#: interroger pour quelle compétence. Un registre ne devine pas une
+#: adresse à partir d'un mot-clé ; il répond sur un paquet ou un dépôt
+#: nommé. C'est ce qui garantit que la source obtenue est réelle et
+#: reproductible, et non un résultat de moteur de recherche qu'on ne peut
+#: pas refaire.
+PREFIXES_REGISTRE = ("npm:", "pypi:", "github:")
+
+#: Expression d'un nom de paquet npm.
+#:
+#: npm accepte les paquets **portés** (`@angular/core`) : la portée est
+#: séparée par une barre oblique, et c'est la seule barre oblique admise.
+_NOM_NPM = re.compile(r"^(@[A-Za-z0-9][A-Za-z0-9._-]{0,60}/)?[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+
+#: Expression d'un nom de paquet PyPI.
+_NOM_PYPI = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+
+#: Expression d'un dépôt GitHub `propriétaire/dépôt`.
+_DEPOT_GITHUB = re.compile(r"^[A-Za-z0-9_.-]{1,80}/[A-Za-z0-9_.-]{1,100}$")
+
+#: En-têtes envoyés aux registres publics. L'agent de contact est exigé par
+#: l'API npm et par l'API GitHub ; il n'identifie personne.
+_ENTETES_REGISTRE = {
+    "Accept": "application/json",
+    "User-Agent": "workadapt-veille/1.0 (+https://workadapt.local)",
+}
+
 
 
 class RechercheBloquee(Exception):
@@ -75,6 +118,7 @@ class ResultatWeb:
             "date_publication": self.date_publication,
             "titre": self.titre,
             "type": "WEB",
+            "fournisseur": self.fournisseur,
         }
 
 
@@ -83,12 +127,44 @@ def fournisseur_disponible() -> WebProvider | None:
 
     `None` signifie : aucune recherche web n'est possible. C'est un état
     **normal** : le produit continue de fonctionner, et la veille le dit.
+
+    Les registres publics sont **toujours** disponibles : ils ne demandent
+    ni clé ni compte. C'est pourquoi une recherche par mot-clé reste
+    impossible sans Brave ni Tavily, alors que la consultation d'un
+    registre — elle — reste possible.
     """
     if settings.brave_api_key.strip():
         return WebProvider.BRAVE
     if settings.tavily_api_key.strip():
         return WebProvider.TAVILY
+    return WebProvider.REGISTRES
+
+
+def recherche_par_mot_cle_disponible() -> bool:
+    """Vrai si une recherche **par mot-clé** est possible.
+
+    C'est la distinction que l'interface doit faire : les registres
+    publics répondent sur un paquet ou un dépôt nommé, pas sur une
+    question ouverte. Les deux choses sont réelles ; elles ne se
+    confondent pas.
+    """
+    return bool(settings.brave_api_key.strip() or settings.tavily_api_key.strip())
+
+
+def _registre_gere(requete: str) -> str | None:
+    """Registre qu'une requête désigne, si elle en désigne un.
+
+    `npm:docker` → `npm` ; `pypi:fastapi` → `pypi` ;
+    `github:kubernetes/kubernetes` → `github`. Une requête sans préfixe
+    n'est adressée à aucun registre : elle n'est pas une erreur, elle
+    n'est simplement pas de ce fournisseur.
+    """
+    texte = (requete or "").strip()
+    for prefixe in PREFIXES_REGISTRE:
+        if texte.lower().startswith(prefixe):
+            return prefixe[:-1]
     return None
+
 
 
 def _debut_de_journee(instant: datetime | None = None) -> datetime:
@@ -128,6 +204,8 @@ def etat(session: Session) -> dict[str, Any]:
     return {
         "fournisseur": fournisseur.value if fournisseur else None,
         "disponible": fournisseur is not None,
+        "mot_cle_disponible": recherche_par_mot_cle_disponible(),
+        "registres_disponibles": True,
         "requetes_jour": compte["jour"],
         "requetes_mois": compte["mois"],
         "plafond_jour": settings.web_daily_request_budget,
@@ -236,6 +314,293 @@ def _resultats_tavily(donnees: Any, requete: str, maximum: int) -> list[Resultat
     return resultats
 
 
+def _source_registre(
+    *,
+    titre: str,
+    url: str,
+    publication: str | None,
+    extrait: str,
+    requete: str,
+) -> ResultatWeb:
+    """Construit un résultat de registre, daté.
+
+    La date de publication est celle **du registre** quand elle existe ;
+    sinon la date de consultation est employée, et `date_publication`
+    reste `None` : rien n'est inventé.
+    """
+    consultation = datetime.now(UTC).date().isoformat()
+    return ResultatWeb(
+        titre=titre[:255],
+        url=url,
+        date=publication or consultation,
+        date_publication=publication,
+        extrait=extrait.strip()[:2_000],
+        fournisseur=WebProvider.REGISTRES.value,
+        requete=requete,
+    )
+
+
+def _resultats_npm(client: httpx.Client, paquet: str, requete: str) -> list[ResultatWeb]:
+    """Version courante publiée d'un paquet npm, avec sa date de publication.
+
+    Le registre npm publie la date de dernière modification du paquet :
+    c'est elle qui est retenue comme date de publication. La page du
+    paquet est l'URL conservée — elle est vérifiable par un tiers.
+    """
+    if not _NOM_NPM.match(paquet):
+        return []
+    url = f"https://registry.npmjs.org/{paquet}"
+    reponse = client.get(
+        url,
+        headers={**_ENTETES_REGISTRE, "Accept": "application/vnd.npm.install-v1+json"},
+        timeout=settings.web_timeout_s,
+        follow_redirects=True,
+    )
+    if reponse.status_code != 200:
+        raise RechercheBloquee(
+            f"Le registre npm a refusé la requête ({reponse.status_code}).",
+            code="ERREUR_FOURNISSEUR",
+        )
+    donnees = reponse.json()
+    if not isinstance(donnees, dict):
+        return []
+    etiquettes = donnees.get("dist-tags")
+    version = ""
+    if isinstance(etiquettes, dict):
+        version = str(etiquettes.get("latest") or "").strip()
+    publication = _date_iso(donnees.get("modified"))
+    description = ""
+    versions = donnees.get("versions")
+    if isinstance(versions, dict) and isinstance(versions.get(version), dict):
+        description = str(versions[version].get("description") or "")
+    if not version:
+        return []
+    extrait = f"Version npm courante : {version}."
+    if description:
+        extrait += f" {description}"
+    return [
+        _source_registre(
+            titre=f"{paquet} {version} (npm)",
+            url=f"https://www.npmjs.com/package/{paquet}",
+            publication=publication,
+            extrait=extrait,
+            requete=requete,
+        )
+    ]
+
+
+def _resultats_pypi(client: httpx.Client, paquet: str, requete: str) -> list[ResultatWeb]:
+    """Version courante publiée sur PyPI, avec sa date de publication.
+
+    PyPI expose la date de **téléversement** de la version courante :
+    c'est la date de publication réelle du paquet.
+    """
+    if not _NOM_PYPI.match(paquet):
+        return []
+    url = f"https://pypi.org/pypi/{paquet}/json"
+    reponse = client.get(
+        url,
+        headers=_ENTETES_REGISTRE,
+        timeout=settings.web_timeout_s,
+        follow_redirects=True,
+    )
+    if reponse.status_code != 200:
+        raise RechercheBloquee(
+            f"Le registre PyPI a refusé la requête ({reponse.status_code}).",
+            code="ERREUR_FOURNISSEUR",
+        )
+    donnees = reponse.json()
+    if not isinstance(donnees, dict):
+        return []
+    info = donnees.get("info")
+    if not isinstance(info, dict):
+        return []
+    version = str(info.get("version") or "").strip()
+    if not version:
+        return []
+    publication = None
+    versions = donnees.get("releases")
+    if isinstance(versions, dict):
+        fichiers = versions.get(version)
+        if isinstance(fichiers, list) and fichiers:
+            premier = fichiers[0]
+            if isinstance(premier, dict):
+                publication = _date_iso(premier.get("upload_time_iso_8601"))
+    resume = str(info.get("summary") or "").strip()
+    extrait = f"Version PyPI courante : {version}."
+    if resume:
+        extrait += f" {resume}"
+    return [
+        _source_registre(
+            titre=f"{paquet} {version} (PyPI)",
+            url=f"https://pypi.org/project/{paquet}/",
+            publication=publication,
+            extrait=extrait,
+            requete=requete,
+        )
+    ]
+
+
+def _resultats_github_atom(client: httpx.Client, depot: str, requete: str) -> list[ResultatWeb]:
+    """Dernière version publiée d'un dépôt GitHub, lue dans son flux Atom.
+
+    L'API GitHub limite le débit des appels **anonymes** : une réponse trop
+    fréquente, elle refuse. Le flux Atom des versions (`releases.atom`) est
+    public, stable, et n'est pas soumis à cette limite : c'est donc le
+    **repli** du dépôt, et non sa source unique.
+
+    Le flux donne la version, son adresse et sa date de publication. La
+    page du dépôt, elle, n'est pas lue ici : elle ne fait que répéter ce
+    que le flux dit déjà.
+    """
+    if not _DEPOT_GITHUB.match(depot):
+        return []
+    url = f"https://github.com/{depot}/releases.atom"
+    reponse = client.get(
+        url,
+        headers=_ENTETES_REGISTRE,
+        timeout=settings.web_timeout_s,
+        follow_redirects=True,
+    )
+    if reponse.status_code != 200:
+        return []
+    corps = reponse.text
+    entree = corps.split("<entry>", 1)[-1].split("</entry>", 1)[0]
+    if not entree:
+        return []
+    version = ""
+    for balise in ("<title>", "<id>"):
+        if balise in entree:
+            version = entree.split(balise, 1)[1].split("</", 1)[0].strip()
+            if version:
+                break
+    adresse = ""
+    if "<link" in entree:
+        fragment = entree.split("<link", 1)[1]
+        if 'href="' in fragment:
+            adresse = fragment.split('href="', 1)[1].split('"', 1)[0].strip()
+    publication = ""
+    for balise in ("<updated>", "<published>"):
+        if balise in entree:
+            publication = entree.split(balise, 1)[1].split("</", 1)[0].strip()
+            if publication:
+                break
+    if not version:
+        return []
+    if not adresse:
+        adresse = f"https://github.com/{depot}/releases/latest"
+    return [
+        _source_registre(
+            titre=f"{depot} {version}",
+            url=adresse,
+            publication=_date_iso(publication),
+            extrait=f"Dernière version publiée : {version}.",
+            requete=requete,
+        )
+    ]
+
+
+def _resultats_github(client: httpx.Client, depot: str, requete: str) -> list[ResultatWeb]:
+    """Dernière version publiée d'un dépôt GitHub, et son état courant.
+
+    Deux sources sont produites : la **version publiée** (avec sa date de
+    publication) et la **page du dépôt** (avec sa dernière activité). Les
+    deux sont vérifiables et datées.
+
+    L'API GitHub est interrogée **d'abord**. Si elle refuse — c'est
+    notamment le cas quand le débit des appels anonymes est atteint — le
+    flux Atom du dépôt prend le relais : la veille ne perd pas sa source
+    pour autant, et elle reste **réellement** sourcée.
+    """
+    if not _DEPOT_GITHUB.match(depot):
+        return []
+    entetes = {**_ENTETES_REGISTRE, "Accept": "application/vnd.github+json"}
+    resultats: list[ResultatWeb] = []
+
+    reponse = client.get(
+        f"https://api.github.com/repos/{depot}/releases/latest",
+        headers=entetes,
+        timeout=settings.web_timeout_s,
+        follow_redirects=True,
+    )
+    if reponse.status_code == 200:
+        donnees = reponse.json()
+        if isinstance(donnees, dict):
+            version = str(donnees.get("tag_name") or donnees.get("name") or "").strip()
+            url = str(donnees.get("html_url") or f"https://github.com/{depot}/releases").strip()
+            publication = _date_iso(donnees.get("published_at"))
+            corps = str(donnees.get("body") or "").strip()
+            if version:
+                extrait = f"Dernière version publiée : {version}."
+                if corps:
+                    extrait += f" {corps[:800]}"
+                resultats.append(
+                    _source_registre(
+                        titre=f"{depot} {version}",
+                        url=url,
+                        publication=publication,
+                        extrait=extrait,
+                        requete=requete,
+                    )
+                )
+
+    reponse = client.get(
+        f"https://api.github.com/repos/{depot}",
+        headers=entetes,
+        timeout=settings.web_timeout_s,
+        follow_redirects=True,
+    )
+    if reponse.status_code == 200:
+        donnees = reponse.json()
+        if isinstance(donnees, dict):
+            description = str(donnees.get("description") or "").strip()
+            sujets = donnees.get("topics")
+            liste_sujets = ", ".join(str(s) for s in sujets) if isinstance(sujets, list) else ""
+            publication = _date_iso(donnees.get("pushed_at"))
+            extrait = ""
+            if description:
+                extrait += description
+            if liste_sujets:
+                extrait += (f" " if extrait else "") + f"Technologies déclarées : {liste_sujets}."
+            if extrait:
+                resultats.append(
+                    _source_registre(
+                        titre=f"{depot} — dépôt public",
+                        url=f"https://github.com/{depot}",
+                        publication=publication,
+                        extrait=extrait,
+                        requete=requete,
+                    )
+                )
+
+    if not resultats:
+        # L'API a refusé (débit anonyme atteint, dépôt sans version
+        # publiée) : le flux Atom du dépôt prend le relais. Il est public,
+        # et il donne la même information — la version publiée.
+        resultats = _resultats_github_atom(client, depot, requete)
+    return resultats
+
+
+def _resultats_registres(client: httpx.Client, requete: str, maximum: int) -> list[ResultatWeb]:
+    """Interroge le registre public désigné par la requête.
+
+    La requête doit porter son préfixe (`npm:`, `pypi:`, `github:`) :
+    c'est le serveur qui choisit la source, et une source choisie se
+    refait à l'identique.
+    """
+    registre = _registre_gere(requete)
+    if registre is None:
+        return []
+    cible = requete.split(":", 1)[1].strip()
+    if registre == "npm":
+        trouves = _resultats_npm(client, cible, requete)
+    elif registre == "pypi":
+        trouves = _resultats_pypi(client, cible, requete)
+    else:
+        trouves = _resultats_github(client, cible, requete)
+    return trouves[: max(1, maximum)]
+
+
 def _appeler(
     client: httpx.Client,
     provider: WebProvider,
@@ -243,6 +608,15 @@ def _appeler(
     maximum: int,
 ) -> list[ResultatWeb]:
     """Émet une recherche chez un fournisseur et normalise sa réponse."""
+    if provider == WebProvider.REGISTRES:
+        trouves = _resultats_registres(client, requete, maximum)
+        if not trouves:
+            raise RechercheBloquee(
+                "Le registre public désigné n'a rien renvoyé pour cette requête.",
+                code="AUCUN_RESULTAT",
+            )
+        return trouves
+
     if provider == WebProvider.BRAVE:
         reponse = client.get(
             settings.brave_base_url,
@@ -291,10 +665,11 @@ def chercher(
 
     Le flux est **fail-closed** :
 
-    - sans clé, rien n'est envoyé et une `RechercheBloquee` est levée ;
+    - une recherche par mot-clé sans clé est refusée *avant* tout appel
+      réseau, et la veille le dit ;
     - budget atteint, rien n'est envoyé non plus ;
     - un fournisseur en erreur est **essayé une fois**, puis le repli est
-      sollicité ; si les deux échouent, l'erreur est remontée et la
+      sollicité ; si tous échouent, l'erreur est remontée et la
       recherche est enregistrée en échec.
 
     Chaque tentative est enregistrée : le budget se lit dans ces lignes.
@@ -325,15 +700,33 @@ def chercher(
         )
     utiles = utiles[: max(1, settings.watch_max_queries_per_run)]
 
+    # Une requête **par mot-clé** sans clé de fournisseur est refusée
+    # *avant* tout appel réseau : elle ne peut pas aboutir, et le dire
+    # franchement vaut mieux qu'un appel inutile au compte du fournisseur.
+    # Les requêtes adressées à un registre public, elles, sont servies.
+    if not recherche_par_mot_cle_disponible():
+        for requete in utiles:
+            if _registre_gere(requete) is None:
+                raise RechercheBloquee(
+                    "Aucune recherche par mot-clé n'est possible : aucune clé "
+                    "de fournisseur n'est configurée.",
+                    code="CLE_ABSENTE",
+                )
+
     client_propre = client is None
     http = client or httpx.Client(timeout=settings.web_timeout_s)
     resultats: list[ResultatWeb] = []
     try:
         for requete in utiles:
-            for provider in (WebProvider.BRAVE, WebProvider.TAVILY):
+            for provider in (WebProvider.BRAVE, WebProvider.TAVILY, WebProvider.REGISTRES):
                 if provider == WebProvider.BRAVE and not settings.brave_api_key.strip():
                     continue
                 if provider == WebProvider.TAVILY and not settings.tavily_api_key.strip():
+                    continue
+                if provider == WebProvider.REGISTRES and _registre_gere(requete) is None:
+                    # Cette requête n'est adressée à aucun registre : ce
+                    # n'est pas un échec, c'est une requête d'un autre
+                    # type. Elle n'est pas journalisée comme une erreur.
                     continue
                 try:
                     trouves = _appeler(http, provider, requete, settings.web_results_per_query)

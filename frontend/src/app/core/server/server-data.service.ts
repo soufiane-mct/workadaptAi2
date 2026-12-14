@@ -19,6 +19,7 @@ import {
   InterviewSession,
   InterviewStep,
   Kpi,
+  MarketRequirement,
   OnboardingProfile,
   PendingAccounts,
   PurgeReport,
@@ -36,10 +37,17 @@ import {
   TrainingProgram,
   TrainingProgress,
   TrainingRequest,
+  TutorConversation,
   User,
   VeilleEtat,
 } from '../models';
-import { ServerApi, ServerCurriculumAgent, ServerStepEvidence } from './server.contract';
+import {
+  ServerApi,
+  ServerContentAgent,
+  ServerCurriculumAgent,
+  ServerStepEvidence,
+  ServerVeilleMetierEtat,
+} from './server.contract';
 import {
   toAgentCvStatus,
   toAgentsOverview,
@@ -57,6 +65,7 @@ import {
   toInterviewSession,
   toKpi,
   toMemberSkill,
+  toMarketRequirement,
   toNotification,
   toPendingAccounts,
   toPlatformDataSource,
@@ -74,6 +83,7 @@ import {
   toTeamReport,
   toTrainingNeed,
   toTrainingRequest,
+  toTutorConversation,
   toUser,
   toVeilleEtat,
 } from './server.mappers';
@@ -658,6 +668,30 @@ export class ServerDataService {
     await this.loadVeille();
   }
 
+  /* ------------------------------------------------------------------ *
+   * Veille métier — le marché réel, confronté aux compétences suivies
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Charge l'état de la veille métier.
+   *
+   * Elle porte sur le **marché** : chaque exigence affichée vient d'une
+   * source réellement consultée, et l'interface ne la recompose pas.
+   */
+  async loadVeilleMetier(): Promise<ServerVeilleMetierEtat> {
+    return this.api.adminVeilleMetier();
+  }
+
+  /**
+   * Exigences professionnelles du marché, pour un écart du collaborateur.
+   *
+   * Chaque exigence porte **sa source** : l'adresse, la date de
+   * publication, la date de consultation, et le modèle qui l'a formulée.
+   */
+  async gapMarketRequirements(gapId: string): Promise<MarketRequirement[]> {
+    return (await this.api.gapMarketRequirements(gapId)).map(toMarketRequirement);
+  }
+
   /** Notifications visibles par le rôle connecté. */
   async loadNotifications(): Promise<void> {
     this._notifications.set((await this.api.notifications()).map(toNotification));
@@ -705,6 +739,59 @@ export class ServerDataService {
    */
   async regenerateTrainingProgram(requestId: string): Promise<ServerCurriculumAgent> {
     return this.api.regenerateTrainingProgram(requestId);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Contenu pédagogique rédigé par un agent
+   * ------------------------------------------------------------------ */
+
+  /**
+   * État du contenu pédagogique rédigé pour un parcours.
+   *
+   * Un contenu en préparation est dit « en préparation » : il n'est
+   * jamais présenté comme rédigé.
+   */
+  async trainingAiContent(requestId: string): Promise<ServerContentAgent> {
+    return this.api.trainingAiContent(requestId);
+  }
+
+  /**
+   * Demande à l'agent formateur d'écrire le contenu du parcours.
+   *
+   * L'appel au modèle se fait dans le worker : le parcours déterministe
+   * reste appliqué tant que l'agent n'a rien produit.
+   */
+  async requestTrainingAiContent(requestId: string): Promise<ServerContentAgent> {
+    return this.api.requestTrainingAiContent(requestId);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Tuteur conversationnel
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Conversation du tuteur sur une unité.
+   *
+   * Elle est **conservée côté serveur** : elle survit à un rechargement de
+   * page, et le collaborateur la retrouve exactement là où il l'avait
+   * laissée.
+   */
+  async tutorConversation(requestId: string, unitId: string): Promise<TutorConversation> {
+    return toTutorConversation(await this.api.tutorConversation(requestId, unitId));
+  }
+
+  /**
+   * Envoie un message au tuteur.
+   *
+   * Le message est conservé immédiatement, avant l'appel au modèle : la
+   * conversation ne perd jamais un tour, même si la réponse échoue.
+   */
+  async sendTutorMessage(
+    requestId: string,
+    unitId: string,
+    message: string,
+  ): Promise<TutorConversation> {
+    return toTutorConversation(await this.api.sendTutorMessage(requestId, unitId, message));
   }
 
   /** Démarre un parcours approuvé. */

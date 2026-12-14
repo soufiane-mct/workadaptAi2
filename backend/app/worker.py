@@ -33,6 +33,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from pydantic import ValidationError
 
 from app.agents import applicateurs
 from app.core.config import settings
@@ -167,6 +168,56 @@ def _consentement_ia_valide(session: Session, employee_id: str | None) -> bool:
     return bool(consentement.ai_transfer)
 
 
+def _chemin_transfert_valide(
+    session: Session,
+    job: AgentJob,
+    agent: agent_registry.Agent,
+) -> tuple[bool, str | None]:
+    """Vérifie, **avant tout appel**, le chemin de transfert d'un travail.
+
+    Renvoie un couple `(autorisé, code_erreur)` : le code d'erreur est
+    `None` quand le transfert est autorisé.
+
+    Le chemin dépend de ce que **la charge utile déclare** :
+
+    1. **charge synthétique** (`donnees_reelles=False`) — elle n'est
+       admise que si l'organisation est **explicitement déclarée
+       synthétique** (`LLM_SYNTHETIC_ORGANIZATION_SLUGS`), ou si la charge
+       utile est **publique** : un agent déclaré `charge_publique` ne
+       travaille que sur le référentiel global des compétences et sur des
+       sources publiques, sans aucune donnée de collaborateur ni
+       d'organisation. Sinon, la déclaration est une **déclaration
+       abusive** : le travail est annulé, avec le code
+       `CHARGE_SYNTHETIQUE_REFUSEE` ;
+    2. **charge réelle** (`donnees_reelles=True`, ou absence de
+       déclaration) — le consentement explicite au transfert vers le
+       fournisseur IA est exigé, sinon le travail est annulé avec le code
+       `CONSENTEMENT_IA_RETIRE`.
+
+    Le **consentement du collaborateur** est exigé dans les deux cas, dès
+    qu'un collaborateur est rattaché au travail : il porte sur le
+    transfert lui-même, vers un tiers identifiable, et son retrait doit
+    toujours être respecté — y compris sur une installation synthétique.
+
+    C'est le **fail-closed** du garde-fou de confidentialité : une charge
+    utile ne peut pas s'auto-déclarer synthétique pour contourner le
+    consentement, et la re-vérification est faite **ici**, au dernier
+    moment, sur le travail réellement déposé.
+    """
+    payload = job.payload or {}
+    donnees_reelles = bool(payload.get("donnees_reelles", True))
+
+    if not donnees_reelles and not agent.charge_publique:
+        from app.core.tenant import organisation_synthetique
+
+        if not organisation_synthetique(session):
+            return False, "CHARGE_SYNTHETIQUE_REFUSEE"
+
+    if job.employee_id and not _consentement_ia_valide(session, job.employee_id):
+        return False, "CONSENTEMENT_IA_RETIRE"
+    return True, None
+
+
 def _reprendre_jobs_orphelins(session: Session, avant: datetime) -> int:
     """Remet en attente les jobs laissés en cours par un worker disparu.
 
@@ -237,9 +288,17 @@ def _valider(contenu: str, agent: agent_registry.Agent) -> dict[str, Any]:
 
     try:
         instance = agent.schema_sortie.model_validate(charge)
-    except Exception as erreur:
+    except ValidationError as erreur:
+        # Le détail porte le **chemin** du champ fautif et le **type**
+        # d'écart — jamais la valeur produite : celle-ci est le contenu
+        # rédigé, et elle n'a rien à faire dans un journal.
+        details = "; ".join(
+            f"{'.'.join(str(part) for part in item.get('loc', ()))} : {item.get('type')}"
+            for item in erreur.errors()[:5]
+        )
         raise SortieInvalide(
-            f"La sortie de l'agent ne respecte pas le schéma « {agent.nom} »."
+            f"La sortie de l'agent ne respecte pas le schéma « {agent.nom} »"
+            + (f" ({details})" if details else ".")
         ) from erreur
 
     return instance.model_dump(mode="json")
@@ -272,11 +331,12 @@ def _controler_citations(charge: dict[str, Any]) -> None:
 #: charge utile, clé de l'élément dans la sortie).
 #:
 #: Un agent qui compose un contenu doit **désigner** ce sur quoi il
-#: compose : une ancre du catalogue d'unités, un item du catalogue d'épreuve,
-#: une preuve du dossier. Le serveur refuse toute désignation qu'il n'a
-#: pas proposée lui-même.
+#: compose : une ancre du catalogue d'unités, une unité du parcours, un
+#: item du catalogue d'épreuve, une preuve du dossier. Le serveur refuse
+#: toute désignation qu'il n'a pas proposée lui-même.
 POLITIQUES_ANCRAGE: dict[str, tuple[str, str]] = {
     "ANCRE": ("ancres", "ancre"),
+    "UNITE": ("unites", "unite"),
     "ELEMENT": ("items", "element"),
     "PREUVE": ("preuves", "preuve"),
 }
@@ -462,6 +522,145 @@ def _controler_veille(charge: dict[str, Any], payload: dict[str, Any]) -> None:
                 )
 
 
+def _controler_veille_metier(charge: dict[str, Any], payload: dict[str, Any]) -> None:
+    """Refuse une exigence de marché qui n'est pas ancrée sur les sources reçues.
+
+    L'agent de veille métier énonce ce que le marché attend d'une
+    compétence. Le serveur est l'autorité sur les trois :
+
+    - la compétence visée doit être l'une des compétences **reçues** ;
+    - chaque source citée doit être l'une des sources **recevues**, et sa
+      date doit être **celle du serveur** — une date réécrite est une
+      source inventée ;
+    - chaque exigence doit porter **au moins une** source : une exigence
+      sans source n'est pas une exigence, c'est une opinion.
+
+    Une exigence qui viole une de ces règles fait rejeter **toute** la
+    production : c'est la production entière qui est douteuse, pas une
+    ligne.
+    """
+    competences = payload.get("competences")
+    if not isinstance(competences, list) or not competences:
+        raise SortieInvalide(
+            "Le travail ne porte aucun catalogue « competences » : impossible de "
+            "vérifier l’ancrage de la sortie."
+        )
+    connus = {
+        str(competence.get("code") or "").strip()
+        for competence in competences
+        if isinstance(competence, dict)
+    }
+
+    sources = payload.get("sources")
+    if not isinstance(sources, list) or not sources:
+        raise SortieInvalide(
+            "Le travail ne porte aucune source : impossible de vérifier l’ancrage de la sortie."
+        )
+    par_url = {
+        str(source.get("url") or "").strip(): source
+        for source in sources
+        if isinstance(source, dict) and source.get("url")
+    }
+
+    exigences = charge.get("exigences")
+    if not isinstance(exigences, list) or not exigences:
+        raise SortieInvalide("La sortie de l’agent « veille métier » ne porte aucune exigence.")
+
+    for exigence in exigences:
+        if not isinstance(exigence, dict):
+            continue
+        code = str(exigence.get("competence") or "").strip()
+        if code not in connus:
+            raise SortieInvalide(
+                "Une exigence désigne une compétence que le serveur n’a pas proposée."
+            )
+        citees = exigence.get("sources")
+        if not isinstance(citees, list) or not citees:
+            raise SortieInvalide(
+                "Une exigence ne cite aucune source : elle ne repose sur rien."
+            )
+        for cite in citees:
+            if not isinstance(cite, dict):
+                continue
+            url = str(cite.get("url") or "").strip()
+            source = par_url.get(url)
+            if source is None:
+                raise SortieInvalide(
+                    "Une exigence cite une source que le serveur n’a pas fournie."
+                )
+            if str(cite.get("date") or "").strip() != str(source.get("date") or "").strip():
+                raise SortieInvalide(
+                    "Une exigence annonce une date différente de celle de sa source."
+                )
+
+
+def _controler_exigences_marche(charge: dict[str, Any], payload: dict[str, Any]) -> None:
+    """Refuse une inférence qui cite une exigence de marché inconnue.
+
+    L'agent « analyste » peut comparer un écart aux exigences du marché.
+    Le serveur est l'autorité sur ce qu'est une exigence : chaque exigence
+    citée doit appartenir à la liste reçue pour cet écart.
+
+    Une exigence inventée — ou une exigence d'un autre écart — fait
+    rejeter l'inférence entière.
+    """
+    catalogue = payload.get("ecarts")
+    if not isinstance(catalogue, list) or not catalogue:
+        raise SortieInvalide(
+            "Le travail ne porte aucun catalogue « ecarts » : impossible de "
+            "vérifier l’ancrage de la sortie."
+        )
+    par_ecart = {
+        str(entree.get("id")): {
+            str(exigence.get("id")): exigence
+            for exigence in (entree.get("exigences_marche") or [])
+            if isinstance(exigence, dict)
+        }
+        for entree in catalogue
+        if isinstance(entree, dict)
+    }
+    inferences = charge.get("inferences")
+    if not isinstance(inferences, list):
+        return
+    for inference in inferences:
+        if not isinstance(inference, dict):
+            continue
+        identifiant = str(inference.get("ecart") or "").strip()
+        connues = par_ecart.get(identifiant)
+        if connues is None:
+            continue
+        citees = inference.get("exigences_marche")
+        citees_ids: set[str] = set()
+        if isinstance(citees, list):
+            for cite in citees:
+                if not isinstance(cite, dict):
+                    continue
+                exigence = str(cite.get("exigence") or "").strip()
+                if exigence not in connues:
+                    raise SortieInvalide(
+                        "Une inférence cite une exigence de marché que le serveur "
+                        "n’a pas proposée pour cet écart."
+                    )
+                citees_ids.add(exigence)
+        outils_connus = {
+            str(exigence.get("exigence") or "").strip()
+            for exigence in connues.values()
+            if str(exigence.get("nature") or "") == "OUTIL"
+        }
+        outils = inference.get("nouveaux_outils")
+        if isinstance(outils, list):
+            for outil in outils:
+                if str(outil or "").strip() not in outils_connus:
+                    raise SortieInvalide(
+                        "Une inférence annonce un outil que le marché n’a pas signalé."
+                    )
+        if inference.get("obsolescence") and not citees_ids:
+            raise SortieInvalide(
+                "Une inférence annonce une obsolescence sans citer l’exigence "
+                "qui l’établit."
+            )
+
+
 def _preparer_recherche_web(session: Session, job: AgentJob) -> None:
     """Exécute la **première passe** de la veille : la recherche web.
 
@@ -476,7 +675,7 @@ def _preparer_recherche_web(session: Session, job: AgentJob) -> None:
     est notée, et la passe continue sur les sources locales.
     """
     payload = job.payload or {}
-    if job.agent_name != "watch":
+    if job.agent_name not in ("watch", "veille_metier"):
         return
     requetes = [str(r).strip() for r in (payload.get("requetes_web") or []) if str(r).strip()]
     if not requetes:
@@ -492,7 +691,6 @@ def _preparer_recherche_web(session: Session, job: AgentJob) -> None:
         session.flush()
         journal.info("veille : recherche web bloquee (%s)", erreur.code)
         return
-
     sources = list(payload.get("sources") or [])
     for resultat in trouves:
         source = resultat.en_source()
@@ -623,16 +821,20 @@ def traiter_job(
         journal.info("job %s annule : consentement de collecte retire", job.id)
         return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
 
-    # 2. Le consentement IA est revérifié **de son côté** : c'est un
+    # 2. Le chemin de transfert est revérifié **de son côté** : c'est un
     #    accord distinct, sur un transfert distinct, vers un tiers distinct
     #    (Groq, hors UE). Un collaborateur qui collecte mais refuse le
-    #    transfert ne voit aucun appel partir.
-    if not _consentement_ia_valide(session, job.employee_id):
+    #    transfert ne voit aucun appel partir ; et une charge utile qui se
+    #    déclare synthétique sur une organisation qui ne l'est pas est
+    #    refusée : la déclaration est vérifiée ici, sur le travail
+    #    réellement déposé.
+    autorise_transfert, code_transfert = _chemin_transfert_valide(session, job, agent)
+    if not autorise_transfert:
         job.status = AgentJobStatus.CANCELLED
-        job.error_code = "CONSENTEMENT_IA_RETIRE"
+        job.error_code = code_transfert or "TRANSFERT_IA_REFUSE"
         session.flush()
         _signaler_incident(session, job, job.error_code)
-        journal.info("job %s annule : consentement de transfert IA retire", job.id)
+        journal.info("job %s annule : %s", job.id, job.error_code)
         return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
 
     # 3. Le quota du jour est vérifié **avant** l'appel : un quota atteint
@@ -660,6 +862,24 @@ def traiter_job(
 
     _prompter_conservée(session, agent)
     _preparer_recherche_web(session, job)
+
+    # Un travail de veille **sans source** n'a rien à faire demander au
+    # modèle : aucune production conforme ne peut sortir d'un lot vide,
+    # et l'appel serait un jeton dépensé pour rien. Le travail est clos,
+    # avec un motif explicite.
+    if agent.politique_citations == "MARCHE" and not (job.payload or {}).get("sources"):
+        job.status = AgentJobStatus.FAILED
+        job.error_code = "SOURCES_AUCUNE"
+        job.locked_by = None
+        job.locked_at = None
+        session.flush()
+        _signaler_incident(session, job, job.error_code)
+        journal.info(
+            "job %s clos : aucune source consultée, aucun appel au modèle",
+            job.id,
+        )
+        return ResultatJob(job_id=job.id, status=job.status, error_code=job.error_code)
+
     requete = _construire_requete(agent, job.payload)
 
     run = AgentRun(
@@ -727,7 +947,12 @@ def traiter_job(
         job.locked_at = None
         session.flush()
         _signaler_incident(session, job, erreur.code)
-        journal.warning("job %s en echec : %s", job.id, erreur.code)
+        journal.warning(
+            "job %s en echec : %s (%s)",
+            job.id,
+            erreur.code,
+            erreur,
+        )
         return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
 
     run.model = reponse.modele
@@ -752,13 +977,26 @@ def traiter_job(
             _controler_citations(charge)
         elif agent.politique_citations == "FAIT":
             # L'inférence d'écart doit s'appuyer sur les **faits** que le
-            # serveur a proposés, et annoncer la cible du serveur.
+            # serveur a proposés, annoncer la cible du serveur, et ne
+            # citer que les exigences de marché reçues pour cet écart.
             _controler_faits(charge, job.payload)
+            _controler_exigences_marche(charge, job.payload)
         elif agent.politique_citations == "SOURCE":
             # Une proposition de veille doit désigner un **candidat** observé
             # par le serveur et citer des **sources** reçues : ni outil
             # inventé, ni source inventée, ni date réécrite.
             _controler_veille(charge, job.payload)
+        elif agent.politique_citations == "MARCHE":
+            # Une exigence de marché doit désigner une compétence **reçue**
+            # et citer des **sources** reçues : ni compétence inventée, ni
+            # source inventée, ni exigence sans source.
+            _controler_veille_metier(charge, job.payload)
+        elif agent.politique_citations == "CONVERSATION":
+            # Une conversation ne s'ancre pas sur un catalogue : elle porte
+            # la question du collaborateur et la réponse du tuteur. Son
+            # ancrage est contrôlé ailleurs : l'unité visée doit exister
+            # dans le parcours, et c'est le service qui l'écrit.
+            pass
         else:
             _controler_ancrages(charge, job.payload, agent.politique_citations)
     except SortieInvalide as erreur:
@@ -772,7 +1010,15 @@ def traiter_job(
         job.locked_at = None
         session.flush()
         _signaler_incident(session, job, erreur.code)
-        journal.warning("job %s rejete : sortie non conforme", job.id)
+        # Le motif est journalisé : un travail rejeté doit pouvoir être
+        # diagnostiqué sans relire la production du modèle. Le message ne
+        # contient ni contenu envoyé, ni secret : il décrit la **situation**.
+        journal.warning(
+            "job %s rejete : sortie non conforme (%s) : %s",
+            job.id,
+            erreur.code,
+            erreur,
+        )
         return ResultatJob(job_id=job.id, status=job.status, error_code=erreur.code)
 
     run.status = AgentRunStatus.SUCCEEDED
@@ -975,6 +1221,60 @@ def declencher_analyse_quotidienne(session: Session, *, jour: date | None = None
     return total
 
 
+#: Horodatage de la **dernière** veille métier déposée.
+DERNIERE_VEILLE_METIER: datetime | None = None
+
+#: Intervalle minimal entre deux dépôts de veille métier, en secondes.
+#:
+#: La veille métier consulte des registres publics : chaque dépôt consomme
+#: des requêtes du budget de recherche. Le dépôt est donc **borné**, même
+#: si la boucle tourne toutes les secondes.
+INTERVALLE_VEILLE_METIER_S = 86_400
+
+
+def declencher_veille_metier(session: Session, *, jour: datetime | None = None) -> int:
+    """Dépose la veille métier, pour chaque organisation de la plateforme.
+
+    La veille métier est **distincte** de l'analyse quotidienne des écarts :
+    elle porte sur le **marché**, pas sur les personnes. Elle consulte les
+    registres publics, puis énonce les exigences professionnelles
+    courantes, compétence par compétence.
+
+    Elle est **bornée** : un dépôt par jour et par organisation. Le dépôt
+    lui-même est idempotent — la clé d'idempotence de la file absorbe un
+    second dépôt du même jour.
+
+    Elle renvoie le nombre de lots déposés.
+    """
+    global DERNIERE_VEILLE_METIER
+
+    maintenant = datetime.now(UTC)
+    if (
+        DERNIERE_VEILLE_METIER is not None
+        and (maintenant - DERNIERE_VEILLE_METIER).total_seconds() < INTERVALLE_VEILLE_METIER_S
+    ):
+        return 0
+    DERNIERE_VEILLE_METIER = maintenant
+
+    from app.agents import veille_metier
+    from app.core.tenant import contexte_organization, portee_plateforme
+    from app.models import Organization
+
+    moment = jour or maintenant
+    with portee_plateforme():
+        organisations = list(session.scalars(select(Organization.id)).all())
+
+    total = 0
+    for organisation_id in organisations:
+        with contexte_organization(organisation_id):
+            resultat = veille_metier.deposer_veille(session, jour=moment)
+            total += resultat.lots
+    session.commit()
+    if total:
+        journal.info("%d lot(s) de veille metier deposes", total)
+    return total
+
+
 def _rafraichir_catalogue(session: Session) -> None:
     """Relit le catalogue en base, sans jamais faire échouer la boucle.
 
@@ -1078,6 +1378,7 @@ def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) 
             _purger_compteurs_de_debit(session)
             _purger_conservation(session)
             declencher_analyse_quotidienne(session)
+            declencher_veille_metier(session)
             resultats = executer(session, max_jobs=max_jobs)
             if not resultats:
                 time.sleep(intervalle_s)

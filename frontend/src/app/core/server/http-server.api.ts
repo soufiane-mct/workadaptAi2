@@ -15,6 +15,7 @@ import {
   ServerCollectionEvent,
   ServerCollectionRun,
   ServerConsent,
+  ServerContentAgent,
   ServerCurriculumAgent,
   ServerDataSource,
   ServerDrillVerdict,
@@ -35,6 +36,7 @@ import {
   ServerPlatformDataSource,
   ServerProfile,
   ServerLoginResponse,
+  ServerMarketRequirement,
   ServerMfaEnrollement,
   ServerMfaState,
   ServerOrigins,
@@ -56,9 +58,11 @@ import {
   ServerTrainingNeed,
   ServerTrainingProgress,
   ServerTrainingRequest,
+  ServerTutorConversation,
   ServerUser,
   ServerVeilleDepot,
   ServerVeilleEtat,
+  ServerVeilleMetierEtat,
 } from './server.contract';
 import { ServerTokenStore } from './server-token.store';
 
@@ -243,6 +247,20 @@ export class HttpServerApi extends ServerApi {
   }
 
   /* ------------------------------------------------------------------ *
+   * Veille métier — le marché réel, confronté aux compétences suivies
+   * ------------------------------------------------------------------ */
+
+  /**
+   * État de la veille métier : exigences établies, sources et agent.
+   *
+   * Elle est distincte de la veille technologique : celle-ci observe les
+   * postes, celle-là consulte les registres publics.
+   */
+  adminVeilleMetier(): Promise<ServerVeilleMetierEtat> {
+    return this.get('/admin/veille-metier');
+  }
+
+  /* ------------------------------------------------------------------ *
    * Profil et compétences
    * ------------------------------------------------------------------ */
 
@@ -342,6 +360,16 @@ export class HttpServerApi extends ServerApi {
     return this.get('/profil/ecarts');
   }
 
+  /**
+   * Exigences professionnelles du marché, pour un écart du collaborateur.
+   *
+   * Chaque exigence porte **sa source** : l'adresse, la date de
+   * publication, la date de consultation, et le modèle qui l'a formulée.
+   */
+  gapMarketRequirements(gapId: string): Promise<ServerMarketRequirement[]> {
+    return this.get(`/profil/ecarts/${gapId}/exigences-marche`);
+  }
+
   skillHistory(): Promise<ServerSkillHistory[]> {
     return this.get('/profil/competences/historique');
   }
@@ -419,6 +447,62 @@ export class HttpServerApi extends ServerApi {
    */
   regenerateTrainingProgram(requestId: string): Promise<ServerCurriculumAgent> {
     return this.post(`/formations/demandes/${requestId}/programme/regenerer`, {});
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Contenu pédagogique rédigé par un agent
+   * ------------------------------------------------------------------ */
+
+  /**
+   * État du contenu pédagogique rédigé pour un parcours.
+   *
+   * Un contenu en préparation est dit « en préparation » : il n'est
+   * jamais présenté comme rédigé.
+   */
+  trainingAiContent(requestId: string): Promise<ServerContentAgent> {
+    return this.get(`/formations/demandes/${requestId}/contenu-ia`);
+  }
+
+  /**
+   * Demande à l'agent formateur d'écrire le contenu du parcours.
+   *
+   * L'appel au modèle se fait dans le worker : cette route ne fait
+   * qu'échanger la demande et renvoyer l'état du travail déposé.
+   */
+  requestTrainingAiContent(requestId: string): Promise<ServerContentAgent> {
+    return this.post(`/formations/demandes/${requestId}/contenu-ia`, {});
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Tuteur conversationnel
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Conversation du tuteur sur une unité.
+   *
+   * Elle est **conservée côté serveur** : elle survit à un rechargement de
+   * page, et le collaborateur la retrouve exactement là où il l'avait
+   * laissée.
+   */
+  tutorConversation(requestId: string, unitId: string): Promise<ServerTutorConversation> {
+    return this.get(`/formations/demandes/${requestId}/tuteur/${encodeURIComponent(unitId)}`);
+  }
+
+  /**
+   * Envoie un message au tuteur.
+   *
+   * Le message est conservé immédiatement, avant l'appel au modèle : la
+   * conversation ne perd jamais un tour, même si la réponse échoue.
+   */
+  sendTutorMessage(
+    requestId: string,
+    unitId: string,
+    message: string,
+  ): Promise<ServerTutorConversation> {
+    return this.post(
+      `/formations/demandes/${requestId}/tuteur/${encodeURIComponent(unitId)}`,
+      { message },
+    );
   }
 
   trainingProgress(requestId: string): Promise<ServerTrainingProgress> {

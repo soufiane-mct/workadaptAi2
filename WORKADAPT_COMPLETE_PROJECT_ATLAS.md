@@ -3,6 +3,13 @@
 **Investigation technique et fonctionnelle de l'application existante**
 Document read-only produit le 2026-12-13. Aucun code, aucune base, aucune migration, aucune dépendance n'a été modifié. Aucun appel LLM n'a été émis pendant cette investigation : toutes les mesures LLM citées proviennent de la recette T10 déjà exécutée.
 
+**Révision du 2026-12-14 — livraison « veille métier + formateur + tuteur ».** L'atlas a été remis à jour après l'intégration de deux capacités nouvelles :
+
+1. l'analyse d'écarts comparée à des **exigences de marché récupérées en direct** (URL, date de consultation, provenance obligatoires) ;
+2. un **contenu pédagogique rédigé par un modèle** pour les sept formats, et un **tuteur conversationnel** réel (dialogue serveur ↔ collaborateur).
+
+Les agents passent de **7 à 10**, les tables de **35 à 37**, les révisions Alembic de **18 à 20**, les opérations HTTP de **92 à 103**. Les compteurs et les matrices ci-dessous ont été recomptés sur le dépôt ; les mesures LLM historiques (T10) sont conservées telles quelles, et signalées comme telles.
+
 ---
 
 ## 0. État exact du dépôt et conventions de preuve
@@ -11,11 +18,11 @@ Document read-only produit le 2026-12-13. Aucun code, aucune base, aucune migrat
 |---|---|---|
 | Dépôt | `C:\Users\LENOVO\Desktop\workadapt-agent` | — |
 | Branche courante | `feature/collecteur-api` | `git rev-parse --abbrev-ref HEAD` |
-| HEAD | `7a0c7cd` — « feat(recette): la recette finale prouve les agents reels et declare ses limites » | `git rev-parse --short HEAD` |
+| HEAD au moment de cette révision | `b5b277a` — « feat(mvp): complete le MVP fonctionnel WorkAdapt AI et livre la documentation » ; la livraison « veille métier + formateur + tuteur » est le commit qui suit | `git rev-parse --short HEAD` |
 | `main` | `575ee83` (intacte, non mergée) | `git rev-parse --short main` |
-| Avance | **38 commits** d'avance sur `main` | `git rev-list --count main..HEAD` |
-| Arbre de travail | **propre** avant rédaction (seuls les deux fichiers de ce rapport ont été ajoutés ensuite) | `git status --porcelain` |
-| Total commits branche | 75 | `git rev-list --count HEAD` |
+| Avance | **40 commits** d'avance sur `main` | `git rev-list --count main..HEAD` |
+| Arbre de travail | **propre** avant rédaction ; la révision du 2026-12-14 porte les ~65 fichiers de la livraison nouvelle | `git status --porcelain` |
+| Total commits branche | 77 | `git rev-list --count HEAD` |
 
 **Conventions de preuve utilisées dans tout le document**
 
@@ -37,12 +44,12 @@ Document read-only produit le 2026-12-13. Aucun code, aucune base, aucune migrat
 |---|---|---|---|
 | 1 | Qu'est-ce que WorkAdapt AI ? | Une plateforme RH/skills B2B : collecte d'activité du poste (opt-in), fiche de compétences probantes, calcul d'écarts, parcours de formation personnalisés, évaluation, certification interne, veille technologique, pilotage RH agrégé. | **VF** modèles + services + 9 routeurs |
 | 2 | Quelles technologies ? | Angular 22.2 (standalone, signals, Vitest), FastAPI + SQLAlchemy 2 + Alembic + Pydantic v2 (Python 3.12.10), PostgreSQL 16 portable (port 5433), Groq (API compatible OpenAI), Node 26.13.1. | **VF** `package.json`, `pyproject.toml`, `backend/README.md` |
-| 3 | Combien d'aires frontend / modules backend / tables ? | 12 aires fonctionnelles (53 composants TS hors tests) ; 9 routeurs / **92 routes** + `/health`, 31 modules de service (+5 modules LLM), 8 modules d'agents ; **35 tables** PostgreSQL, 18 révisions Alembic. | **VF** comptages dépôt |
+| 3 | Combien d'aires frontend / modules backend / tables ? | 12 aires fonctionnelles (54 composants TS hors tests) ; 9 routeurs / **103 opérations HTTP** (90 chemins) + `/health`, 36 modules de service (+5 modules LLM), 12 modules d'agents ; **37 tables** PostgreSQL, 20 révisions Alembic. | **VF** comptages dépôt |
 | 4 | Quels rôles ? | `EMPLOYEE`, `MANAGER`, `RH`, `ADMIN` (+ état « rôle en attente de validation »). | **VF** `app/models/enums.py:11-14` |
-| 5 | Fonctionnalités principales | Onboarding + CV, entretien, collecte poste, compétences/écarts, formation 7 formats, évaluation 5 méthodes, certification, veille, notifications, audit, KPI/exports, administration des comptes. | **VF** |
-| 6 | Combien d'agents opérationnels ? | **7** : `lecture_document` (v3), `interviewer`, `trainer`, `examiner`, `certifier`, `analyst`, `watch`. | **VF** `agent_registry.lister()` |
+| 5 | Fonctionnalités principales | Onboarding + CV, entretien, collecte poste, compétences/écarts, **exigences de marché en direct**, formation 7 formats **avec contenu rédigé par un modèle**, **tuteur conversationnel**, évaluation 5 méthodes, certification, veille, notifications, audit, KPI/exports, administration des comptes. | **VF** |
+| 6 | Combien d'agents opérationnels ? | **10** : `lecture_document` (v3), `interviewer`, `trainer`, `examiner`, `certifier`, `analyst`, `watch`, `veille_metier`, `formateur`, `tuteur`. | **VF** `agent_registry.lister()` |
 | 7 | Fournisseur et modèles ? | Groq. `principal` = `openai/gpt-oss-120b` ; `quotidien` = `openai/gpt-oss-20b` ; `repli` = `qwen/qwen3.8-27b`. | **VF** `app/core/config.py` (`llm_models`) |
-| 8 | Quels workflow avec vrai LLM ? | Les 7 agents ont un chemin d'appel réel, mais **conditionnel** : consentement `ai_transfer`, et `llm_allow_real_data` pour les données réelles. En configuration par défaut (`false`), seules les charges déclarées synthétiques passent. | **VF** `llm/groq.py` garde fail-closed, `worker.py` |
+| 8 | Quels workflow avec vrai LLM ? | Les 10 agents ont un chemin d'appel réel, mais **conditionnel** : consentement `ai_transfer`, et `llm_allow_real_data` pour les données réelles. En configuration par défaut (`false`), seules les charges déclarées synthétiques passent. | **VF** `llm/groq.py` garde fail-closed, `worker.py` |
 | 9 | Ce qui marche de bout en bout ? | Inscription→validation de rôle→profil→CV→entretien→collecte→écarts→demande de formation→validation encadrant→apprentissage→évaluation→score→certificat→remédiation, **prouvé sur données synthétiques** (T10, `tests/test_parcours_complet.py`). | **VF** T10 + tests |
 | 10 | Ce qui est incomplet ? | Pas de PDF de certificat, pas de téléchargement de fichier d'export, page « Agents IA » statique, message d'indisponibilité IA non rendu côté épreuve, aucune intégration GitHub/Jira/M365, `tech_signals` inutilisée. | **VF** code |
 | 11 | Bugs et risques majeurs ? | Build par défaut = **démo** (piège de déploiement), ZDR Groq non prouvée (blocage données réelles), deux clients HTTP concurrents, `agent_message` non affiché, redémarrage worker non supervisé par défaut. | **VF** / **OBS** |
@@ -54,14 +61,15 @@ Document read-only produit le 2026-12-13. Aucun code, aucune base, aucune migrat
 
 | Zone | Statut | Preuve | Travail restant |
 |---|---|---|---|
-| Frontend | **IMPLEMENTED** | Angular 22.2, 12 aires, 53 composants, 59 fichiers de test / 383 tests verts (T10) | Build de déploiement à imposer ; page agents statique ; message IA à afficher |
-| Backend | **IMPLEMENTED** | FastAPI, 92 routes, 31 services, 791 tests verts (T10) | Supervision worker, pagination sur certaines listes (OBS) |
-| Base de données | **IMPLEMENTED** | 35 tables, 18 migrations, `alembic check` exigé par la CI | 1 table morte (`tech_signals`) ; intégrité multi-tenant à charge de tests |
+| Frontend | **IMPLEMENTED** | Angular 22.2, 12 aires, 54 composants, **64 fichiers de test / 407 tests verts** (révision 2026-12-14) | Build de déploiement à imposer ; page agents statique ; message IA à afficher |
+| Backend | **IMPLEMENTED** | FastAPI, 103 opérations HTTP, 36 services, **906 tests verts + 14 ignorés** (révision 2026-12-14) | Supervision worker, pagination sur certaines listes (OBS) |
+| Base de données | **IMPLEMENTED** | **37 tables**, **20 migrations**, `alembic check` exigé par la CI | 1 table morte (`tech_signals`) ; intégrité multi-tenant à charge de tests |
 | Authentification / RBAC | **IMPLEMENTED** | `require_role`, MFA TOTP ADMIN/RH, cookie httpOnly, rate-limit en base, garde de production | Rotation de secrets non automatisée (OBS) |
 | Collector | **IMPLEMENTED** (intégré) | `workadapt/` (client Python + uploader), `POST /collecte/evenements`, jeton de poste, consentement | Packaging/signature du binaire non vérifié (NV) |
-| Intégration LLM | **PARTIAL** | Groq réel prouvé en T10 (10 exécutions, 31 135 tokens, 0,00802781 USD) | ZDR non prouvée → données réelles bloquées |
-| Agents IA | **PARTIAL** | 7 agents, schémas stricts, citations contrôlées, repli déterministe | Message d'indisponibilité non visible sur l'épreuve ; pas de tableau de bord réel des jobs |
-| Formation | **IMPLEMENTED** | 7 formats, contenus déterministes riches, suivi d'unités, preuves d'étape | Tutorat IA = contenu statique structuré, pas de dialogue LLM |
+| Intégration LLM | **PARTIAL** | Groq réel prouvé en T10 (10 exécutions, 31 135 tokens, 0,00802781 USD) + 5/5 tests LLM réels verts le 2026-12-14 | ZDR non prouvée → données réelles bloquées |
+| Agents IA | **PARTIAL** | **10 agents**, schémas stricts, citations contrôlées, repli déterministe | Message d'indisponibilité non visible sur l'épreuve ; pas de tableau de bord réel des jobs |
+| Formation | **IMPLEMENTED** | 7 formats, contenus déterministes riches **+ contenu rédigé par le modèle « formateur »**, suivi d'unités, preuves d'étape | **Tuteur conversationnel réel ajouté le 2026-12-14** ; PDF et export signé toujours absents |
+| Exigences de marché | **IMPLEMENTED** | Veille marché quotidienne, registre keyless (npm/PyPI/GitHub) + Brave/Tavily si clés, URL + date + provenance obligatoires | Recherche par mot-clé général indisponible sans clé |
 | Évaluation | **IMPLEMENTED** | 5 méthodes, barème serveur, correction déterministe, rapport | — |
 | Certification | **PARTIAL** | Numérotation `WA-AAAA-NNNNNN`, conditions serveur, dossier agent | Pas de PDF, pas de vérification publique, pas d'expiration |
 | Veille technologique | **PARTIAL** | Chaîne Brave→Tavily + agent `watch` + publication humaine | Aucune clé configurée → chemin « signal local » uniquement |
@@ -93,19 +101,20 @@ flowchart TB
 
   subgraph Back["Backend FastAPI"]
     MW["Middleware tenant + garde de production"]
-    R["9 routeurs / 92 routes"]
-    SVC["31 services métier"]
-    AG["7 agents (dépôt de job uniquement)"]
+    R["9 routeurs / 103 opérations HTTP"]
+    SVC["36 services métier"]
+    AG["10 agents (dépôt de job uniquement)"]
     WK["worker python -m app.worker<br/>boucle 30 s"]
   end
 
   subgraph Data["PostgreSQL 16 (5433)"]
-    DB[("35 tables<br/>identité, profil, compétences,<br/>formation, évaluation, agents, ops")]
+    DB[("37 tables<br/>identité, profil, compétences,<br/>formation, marché, tuteur,<br/>évaluation, agents, ops")]
   end
 
   subgraph Ext["Services externes"]
     GROQ["Groq API<br/>gpt-oss-120b / gpt-oss-20b / qwen3.8-27b"]
     WEB["Brave Search (principal)<br/>Tavily (repli)"]
+    REG["Registres keyless<br/>npm / PyPI / GitHub"]
   end
 
   UI --> GUARD --> FACADE
@@ -118,6 +127,7 @@ flowchart TB
   WK -->|"lit agent_jobs"| DB
   WK -->|"appel structuré"| GROQ
   WK -->|"recherche"| WEB
+  WK -->|"registres"| REG
   GROQ -->|"JSON strict"| WK -->|"agent_runs + artefacts"| DB
 ```
 
@@ -132,7 +142,7 @@ flowchart TB
 | Communication | Deux couches HTTP **coexistantes** : `ServerApi`→`HttpServerApi` (utilisée par `ServerDataService` et la session) et `WorkAdaptApi`→`HttpWorkAdaptApi` (injectée directement par `profile`, `onboarding`, `collecte`) | **VF** |
 | Mode démo | `DemoWorkAdaptApi`, `mock-data.ts` (44 827 o), `knowledge.ts` (68 098 o), `demo-state.store.ts` | **VF** |
 | Mode serveur | `ServerDataService` (42 Ko) mappe les DTO via `server.mappers.ts` (validation runtime `oneOf`) | **VF** |
-| Tests | 59 fichiers `*.spec.ts`, **383 tests** verts (T10), harnais e2e CDP (`frontend/e2e/run.mjs`, `run-server.mjs`) | **VF** T10 §executions |
+| Tests | **64 fichiers `*.spec.ts`**, **407 tests** verts (révision 2026-12-14), harnais e2e CDP (`frontend/e2e/run.mjs`, `run-server.mjs`) | **VF** `npm run test:ci` |
 | Boutons non branchés | Téléchargement de fichier d'export RH (contenu affiché, pas de fichier) ; téléchargement simulé explicite en démo | **VF** `hr-reports.ts:406,437-448` |
 
 **Point de déploiement critique (VF).** `angular.json` a `defaultConfiguration: production`, et `environment.production.ts` déclare `apiMode: 'demo'`. Donc :
@@ -149,14 +159,14 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 |---|---|---|
 | Entrée | `app/main.py` : montage `/api/v1`, `/health`, middleware de contexte organisation | **VF** |
 | Routeurs | auth, admin, profile, collection, training, evaluation, equipe, notifications, pilotage | **VF** `api/v1/__init__.py:41-49` |
-| Services | 31 modules (`services/`), dont le socle LLM isolé dans `services/llm/` (base, groq, catalogue, quota, schema_generator) | **VF** |
-| Worker | `python -m app.worker` : boucle 30 s, jusqu'à 10 jobs, reprise des jobs orphelins, purge débit/rétention, déclenchement quotidien de l'analyse | **VF** `worker.py:1058-1081` |
+| Services | **36 modules** (`services/`), dont le socle LLM isolé dans `services/llm/` (base, groq, catalogue, quota, schema_generator) | **VF** |
+| Worker | `python -m app.worker` : boucle 30 s, jusqu'à 10 jobs, reprise des jobs orphelins, purge débit/rétention, déclenchement quotidien de l'analyse **et de la veille métier** | **VF** `worker.py` |
 | Multi-tenant | `TenantMixin`, `contexte_organization`, `TenantNonDefini` → 500 explicite ; filtrage SQL systématique | **VF** `main.py`, `core/tenant.py` |
 | Sécurité | `require_role`, `require_validated_account`, MFA TOTP (ADMIN/RH), rate-limit persistant en base, cookies httpOnly, `production_guard` (refuse de démarrer si secret de dev) | **VF** `api/deps.py`, `core/production_guard.py` |
 | Audit | 35 points d'écriture `audit.journaliser(...)` | **VF** comptage |
 | Notifications | In-app uniquement, en base, audience par rôle + périmètre équipe | **VF** `services/notifications.py` |
 
-### 2.4 Base de données — les 35 tables
+### 2.4 Base de données — les 37 tables
 
 | Groupe | Tables | Rôle | Observations |
 |---|---|---|---|
@@ -164,7 +174,9 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 | organization (1) | `organizations` | Tenant, slug, paramètres | `LLM_SYNTHETIC_ORGANIZATION_SLUGS` désigne les orgs synthétiques |
 | profile (3) | `employee_profiles`, `consents`, `consent_events` | Fiche, 3 consentements (collecte / partage encadrant / transfert IA), historique | Contrainte unique `(organization_id, employee_id)` |
 | skills (5) | `skills`, `skill_estimates`, `skill_estimate_history`, `skill_gaps`, `evidence` | Référentiel, niveaux estimés, historique, écarts, faits probants | `evidence.verified` distingue fait vérifié / simple trace |
+| market (1) | `market_requirements` | Exigences de marché récupérées en direct, comparées aux écarts | Unicité `(organization_id, skill_code, exigence_hash)` ; porte URL, date de consultation et provenance |
 | training (4) | `training_requests`, `programs`, `training_progress`, `step_evidence` | Demandes, curriculum (JSON), avancement, preuves d'unité | `programs` porte `origin` (`DETERMINISTE`/`AGENT`) et le run générateur |
+| tutor (1) | `tutor_turns` | Fil de conversation du tuteur, **conservé côté serveur** | Rang `sequence` calculé par le serveur ; unicité `(request_id, unit_id, sequence)` |
 | evaluation (4) | `evaluations`, `evaluation_records`, `certificates`, `remediations` | Épreuves, résultats scorés, certificats, remédiations | `evaluations.document` contient **barème et corrigés** (jamais exposés au client) |
 | collection (3) | `collection_runs`, `collection_events`, `data_sources` | Lots de synchronisation, événements normalisés, sources | Source par collaborateur |
 | catalogue (3) | `catalogue_versions`, `catalogue_proposals`, `web_search_runs` | Correspondance outil→compétence versionnée, propositions d'outils, budget de recherche web | Publication de proposition = décision humaine |
@@ -184,7 +196,8 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 | `workadapt/` (collecteur intégré) | Client Python : `collectors/activity.py`, 6 enrichers, `storage/store.py`, `sync/uploader.py` (lot 500 / 60 s, reprise sur curseur, 3 tentatives), `export.py`, `summary.py` | **VF** |
 | `workadapt-collector` (dépôt séparé) | Prototype ActivityWatch : `activitywatch_collector.py` lit `http://localhost:5600/api/0`, écrit du JSONL local, **aucun envoi serveur** | **VF** lecture + `grep upload` vide |
 | Groq | Fournisseur LLM unique | **VF** |
-| Brave / Tavily | Code complet, **aucune clé configurée** → `fournisseur_disponible()` renvoie `None` | **VF** `websearch.py:81-91`, T10 |
+| Brave / Tavily | Code complet, **aucune clé configurée** → la recherche par mot-clé général est refusée **avant tout appel réseau** (`CLE_ABSENTE`) | **VF** `websearch.py`, T10 |
+| Registres keyless (npm, PyPI, GitHub) | **Implémentés et éprouvés** : le fournisseur `REGISTRES` interroge les API publiques des registres (préfixes `npm:`, `pypi:`, `github:`) ; GitHub retombe sur le flux Atom des versions quand l'API refuse (limite anonyme) | **VF** `websearch.py`, `tests/llm/test_registres_reels.py` (5 tests réels verts) |
 | GitHub / GitLab / Jira / Microsoft 365 / LMS | **NOT IMPLEMENTED** — aucune occurrence dans le backend | **VF** `grep` |
 | E-mail / push | **NOT IMPLEMENTED** — notifications in-app seulement | **VF** |
 
@@ -196,7 +209,7 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 
 | Étage | Fichier | Ce qu'il fait réellement |
 |---|---|---|
-| Registre | `app/services/agent_registry.py` | 7 déclarations : nom, version, fichier de prompt, schéma de sortie strict, clé de modèle, `max_tokens`, politique de citations, `rejouable` |
+| Registre | `app/services/agent_registry.py` | **10 déclarations** : nom, version, fichier de prompt, schéma de sortie strict, clé de modèle, `max_tokens`, politique de citations, `rejouable`, `charge_publique` |
 | File | `agent_jobs` | Un job = agent + payload (minimisé) + `dedup_key` + `available_at` |
 | Worker | `app/worker.py` | Consentement → quota → appel → validation → artefact → applicateur, dans la même transaction |
 | Fournisseur | `app/services/llm/groq.py` | Endpoint OpenAI-compatible, `response_format: json_schema` strict, **circuit breaker** (5 échecs → 60 s), backoff, `retry-after` respecté, **garde fail-closed ZDR** |
@@ -206,30 +219,39 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 
 **Fait décisif (VF).** Le worker ne décide pas du sort du contenu : il produit un artefact validé, puis un **applicateur** (`app/agents/applicateurs.py`) l'applique au domaine — ou rien n'est appliqué. Les agents sans applicateur (lecture de document, relance d'entretien) laissent leur artefact en file, lu à la demande.
 
-### 3.2 Les 7 agents, un par un
+### 3.2 Les 10 agents, un par un
 
-| Information | `lecture_document` | `interviewer` | `trainer` | `examiner` | `certifier` | `analyst` | `watch` |
-|---|---|---|---|---|---|---|---|
-| **But** | Extraire des faits sourcés d'un CV | Formuler une question de relance | Composer un curriculum à partir d'ancres | Composer situations et corrigés d'épreuve | Rédiger le dossier de certification | Rédiger l'inférence d'un écart | Synthétiser une veille et proposer des outils |
-| **Source** | `app/agents/cv_reader.py` | `interviewer.py` | `trainer.py` | `examiner.py` | `certifier.py` | `analyst.py` | `watch.py` |
-| **Déclencheur** | `POST /profil/cv` → `cv_reader.deposer_lecture` (uniquement si `transfert_ia_autorise`) | `POST /profil/entretien/relance` | `POST /formations/demandes/{id}/programme/regenerer` (**explicite**, jamais à l'approbation) | `POST /evaluations/demandes/{id}/epreuves` (si consentement + ZDR + items ouverts) | `finaliser` → `_demander_dossier` **après** délivrance | Worker quotidien + `POST /pilotage/rh/analyse-quotidienne` (RH/ADMIN) | `POST /admin/veille/lancer` (ADMIN) |
-| **Entrée** | Lignes du CV filtrées par le référentiel, pseudonymisées | Réponse du collaborateur + thème + relance n° | Écarts, ancres du catalogue, format demandé | Contexte d'épreuve + catalogue d'items (sans clés ni points) | Faits et notes du parcours | Écarts ouverts regroupés en lots | Requêtes + résultats Brave/Tavily |
-| **Source de données** | Upload utilisateur + catalogue | Saisie utilisateur | DB (gap, programme) | DB (épreuve déterministe) | DB (évaluation, preuves) | DB | Web + DB |
-| **Modèle** | `principal` (gpt-oss-120b) | `quotidien` | `quotidien` | `quotidien` | `quotidien` | `quotidien` | `quotidien` |
-| **Prompt** | `prompts/lecture_document_v3.md` (v1, v2 conservés) | `interviewer_v1.md` | `trainer_v1.md` | `examiner_v1.md` | `certifier_v1.md` | `analyst_v1.md` | `watch_v1.md` |
-| **Sortie** | `LectureDocumentOut` (expériences, certifications, projets, outils + citation + ligne) | `RelanceInterviewOut` | `TrainerOutput` (unités, ordre, objectif, raison) | `ExaminerOutput` (situations + corrigés) | `CertifierOutput` | `AnalystOutput` | `WatchOutput` (outil, source datée, justification) |
-| **Validation** | Schéma strict + **citation retrouvée dans le texte** + numéro de ligne recalculé serveur | Schéma strict + ancrage sur la réponse | Couverture exacte des ancres, une raison par unité, durées recalculées serveur | Couverture exacte du catalogue, pas de doublon, corrigé obligatoire ; **barème jamais modifié** | Preuve citée obligatoire | Fait cité, cible citée et non recalculée | URL + date obligatoires ; publication interdite à l'agent |
-| **Persistance** | `agent_runs`, `agent_artifacts` (lu à la demande par l'UI) | `agent_runs` + réponse conservée | `programs` (remplacement) | `evaluations.document` (assemblage) | `agent_artifacts` + dossier attaché au certificat | `skill_gaps.inference` + `inference_origin=AGENT` | `catalogue_proposals` (PENDING) + `agent_runs` |
-| **Aval** | Fiche profil : éléments affichés avec citation | Affichage de la relance | Parcours affiché, puis formation | Épreuve servie une fois composée | Page certificat « dossier rédigé par un agent » | Fiche d'écart : texte + modèle + date | Revue humaine : approuver / refuser |
-| **Repli** | `cv_reader.py:284` — « Lecture du document indisponible… » | `interviewer.py:220` — relance déterministe étiquetée | `trainer.py:276` — parcours déterministe conservé | `examiner.py:265` — règles du serveur | `certifier.py:227` — certificat valable sans dossier | `analysis.repli_inference` — « Règle serveur : … » | `websearch` : `CLE_ABSENTE`, pas d'appel |
-| **Validation humaine** | Aucune (fait sourcé, pas de conclusion) | Aucune | **Encadrant** approuve le parcours | Aucune sur le barème (serveur) | Aucune sur le certificat (déjà délivré) | Aucune (texte explicatif) | **Admin** publie la proposition |
-| **Preuve T10** | 0 appel réel (bloqué par consentement/ZDR en données réelles) — chemin testé | 2 échecs réseau, 0 token (repli exercé) | 1 succès, 5 184 tokens | 1 succès, 2 920 tokens | 1 succès, 2 994 tokens | 3 succès, 16 177 tokens | 2 succès, 3 860 tokens |
+| Information | `lecture_document` | `interviewer` | `trainer` | `examiner` | `certifier` | `analyst` | `watch` | `veille_metier` | `formateur` | `tuteur` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **But** | Extraire des faits sourcés d'un CV | Formuler une question de relance | Composer un curriculum à partir d'ancres | Composer situations et corrigés d'épreuve | Rédiger le dossier de certification | Rédiger l'inférence d'un écart | Synthétiser une veille et proposer des outils | **Comparer un écart aux exigences de marché réelles** | **Rédiger le contenu pédagogique de chaque unité** | **Dialoguer avec le collaborateur sur une unité** |
+| **Source** | `app/agents/cv_reader.py` | `interviewer.py` | `trainer.py` | `examiner.py` | `certifier.py` | `analyst.py` | `watch.py` | `veille_metier.py` | `formateur.py` | `tuteur.py` |
+| **Déclencheur** | `POST /profil/cv` → `cv_reader.deposer_lecture` (uniquement si `transfert_ia_autorise`) | `POST /profil/entretien/relance` | `POST /formations/demandes/{id}/programme/regenerer` (**explicite**, jamais à l'approbation) | `POST /evaluations/demandes/{id}/epreuves` (si consentement + ZDR + items ouverts) | `finaliser` → `_demander_dossier` **après** délivrance | Worker quotidien + `POST /pilotage/rh/analyse-quotidienne` (RH/ADMIN) | `POST /admin/veille/lancer` (ADMIN) | Worker **quotidien** (86 400 s) + `GET /admin/veille-metier` | `POST /formations/demandes/{id}/contenu-ia` (collaborateur, consentement exigé) | `POST /formations/demandes/{id}/tuteur/{unit_id}` (collaborateur, consentement exigé) |
+| **Entrée** | Lignes du CV filtrées par le référentiel, pseudonymisées | Réponse du collaborateur + thème + relance n° | Écarts, ancres du catalogue, format demandé | Contexte d'épreuve + catalogue d'items (sans clés ni points) | Faits et notes du parcours | Écarts ouverts regroupés en lots | Requêtes + résultats Brave/Tavily | Résultats **récupérés en direct** (URL, date, provenance) | Catalogue d'unités du parcours + exigences de marché pertinentes | Tour précédent + message du collaborateur + unité |
+| **Source de données** | Upload utilisateur + catalogue | Saisie utilisateur | DB (gap, programme) | DB (épreuve déterministe) | DB (évaluation, preuves) | DB | Web + DB | **Registres / web + DB** | DB (programme, marché) | DB (conversation) |
+| **Modèle** | `principal` (gpt-oss-120b) | `quotidien` | `quotidien` | `quotidien` | `quotidien` | `quotidien` | `quotidien` | `quotidien` | `quotidien` | `principal` |
+| **Prompt** | `prompts/lecture_document_v3.md` (v1, v2 conservés) | `interviewer_v1.md` | `trainer_v1.md` | `examiner_v1.md` | `certifier_v1.md` | `analyst_v1.md` | `watch_v1.md` | `veille_metier_v1.md` | `formateur_v1.md` | `tuteur_v1.md` |
+| **Sortie** | `LectureDocumentOut` (expériences, certifications, projets, outils + citation + ligne) | `RelanceInterviewOut` | `TrainerOutput` (unités, ordre, objectif, raison) | `ExaminerOutput` (situations + corrigés) | `CertifierOutput` | `AnalystOutput` | `WatchOutput` (outil, source datée, justification) | `VeilleMetierOut` (exigences + sources + date) | `FormateurOut` (contenu des unités d'un **lot**) | `TuteurOut` (réponse, indices, exercice, compréhension) |
+| **Validation** | Schéma strict + **citation retrouvée dans le texte** + numéro de ligne recalculé serveur | Schéma strict + ancrage sur la réponse | Couverture exacte des ancres, une raison par unité, durées recalculées serveur | Couverture exacte du catalogue, pas de doublon, corrigé obligatoire ; **barème jamais modifié** | Preuve citée obligatoire | Fait cité, cible citée et non recalculée | URL + date obligatoires ; publication interdite à l'agent | **Source réelle obligatoire** (politique `MARCHE`) ; travail sans source clos `SOURCES_AUCUNE` **sans appel modèle** | Schéma strict + couverture exacte du lot ; **bornes de longueur appliquées par le serveur** | Schéma strict ; politique `CONVERSATION` (ancrage sur l'unité) |
+| **Persistance** | `agent_runs`, `agent_artifacts` (lu à la demande par l'UI) | `agent_runs` + réponse conservée | `programs` (remplacement) | `evaluations.document` (assemblage) | `agent_artifacts` + dossier attaché au certificat | `skill_gaps.inference` + `inference_origin=AGENT` | `catalogue_proposals` (PENDING) + `agent_runs` | **`market_requirements`** + `skill_gaps.inference_market` | `programs` (bloc `ia` **ajouté**, structure intacte) + `agent_artifacts` | **`tutor_turns`** (fil conservé) |
+| **Aval** | Fiche profil : éléments affichés avec citation | Affichage de la relance | Parcours affiché, puis formation | Épreuve servie une fois composée | Page certificat « dossier rédigé par un agent » | Fiche d'écart : texte + modèle + date | Revue humaine : approuver / refuser | Fiche d'écart : **exigences de marché + sources** | Les 7 espaces de formation affichent le contenu rédigé | Fil de conversation, **relu depuis le serveur** |
+| **Repli** | `cv_reader.py` — « Lecture du document indisponible… » | `interviewer.py` — relance déterministe étiquetée | `trainer.py` — parcours déterministe conservé | `examiner.py` — règles du serveur | `certifier.py` — certificat valable sans dossier | `analysis.repli_inference` — « Règle serveur : … » | `websearch` : `CLE_ABSENTE`, pas d'appel | **Aucune source → `SOURCES_AUCUNE`**, le parcours reste déterministe | **Parcours déterministe conservé** ; aucun lot partiel n'est appliqué | **Aucune réponse simulée** : le fil reste serveur |
+| **Validation humaine** | Aucune (fait sourcé, pas de conclusion) | Aucune | **Encadrant** approuve le parcours | Aucune sur le barème (serveur) | Aucune sur le certificat (déjà délivré) | Aucune (texte explicatif) | **Admin** publie la proposition | Aucune (exigences sourcées, l'agent ne décide pas) | Aucune (le texte est ajouté au parcours, pas décidé) | Aucune (dialogue, pas de décision) |
+| **Preuve T10** | 0 appel réel (bloqué par consentement/ZDR en données réelles) — chemin testé | 2 échecs réseau, 0 token (repli exercé) | 1 succès, 5 184 tokens | 1 succès, 2 920 tokens | 1 succès, 2 994 tokens | 3 succès, 16 177 tokens | 2 succès, 3 860 tokens | **4 tests réels verts** (registres + Groq) le 2026-12-14 | **5/5 tests LLM réels verts** (lots échelonnés, plafond TPM respecté) | **inclus dans les 5 tests réels** (conversation servie par le serveur) |
 
 Précisions **VF** complémentaires :
 
-- `rejouable=False` pour `lecture_document` et `interviewer` (sortie liée à un document/une réponse unique) ; `True` pour les 5 autres.
-- Politique de citations : `DOCUMENT`, `ANCRE`, `ELEMENT`, `PREUVE`, `FAIT`, `SOURCE` selon l'agent — c'est le contrôle anti-hallucination principal.
-- `max_tokens` : 2 048 (lecture document, entretien, certificat) ; 4 096 (formateur, examinateur, analyste, veille).
+- `rejouable=False` pour `lecture_document` et `interviewer` (sortie liée à un document/une réponse unique) ; `True` pour les 8 autres.
+- Politique de citations : `DOCUMENT`, `ANCRE`, `ELEMENT`, `PREUVE`, `FAIT`, `SOURCE`, **`MARCHE`**, **`UNITE`**, **`CONVERSATION`** — c'est le contrôle anti-hallucination principal.
+- `max_tokens` : 2 048 (lecture document, entretien, certificat, **tuteur**) ; 2 560 (**formateur**) ; 4 096 (examinateur, analyste, veille, **veille métier**).
+- `charge_publique=True` pour `veille_metier` seul : sa charge ne porte aucune donnée de collaborateur, elle n'est donc pas soumise à la garde de l'organisation synthétique.
+
+### 3.2 bis Les trois agents ajoutés le 2026-12-14
+
+| Agent | Ce qu'il produit | Ce qui garantit la sincérité |
+|---|---|---|
+| `veille_metier` | Des **exigences de marché** comparables aux écarts du collaborateur | Chaque exigence porte une **source réelle** (URL), une **date de consultation** et une **provenance**. Le travail est clos `SOURCES_AUCUNE` **sans appel modèle** quand aucune source n'a été récupérée. La charge est **publique** : aucune donnée personnelle n'y entre |
+| `formateur` | Le **contenu pédagogique** de chaque unité du parcours, pour les **sept formats** | Le parcours **déterministe reste la authority** : durée, étapes, seuils, critères, mode de validation ne bougent pas. Le contenu est **ajouté** (bloc `ia`), jamais substitué. Les bornes de longueur sont **appliquées par le serveur**, pas par le modèle |
+| `tuteur` | La **réponse du tuteur** à un message du collaborateur | Le fil est **conservé côté serveur** (`tutor_turns`, rang calculé par le serveur) ; l'interface relit le serveur, elle ne recompose rien. En mode démonstration, **aucune réponse n'est simulée** |
 
 ### 3.3 Classification honnête des 18 fonctionnalités demandées
 
@@ -243,9 +265,9 @@ Précisions **VF** complémentaires :
 | 6 | Matching compétences | **BACKEND_RULES** + **DATABASE_CONTENT** | `analysis.pack_de`, `cible_de`, `skill_suivie` |
 | 7 | Calcul des écarts | **BACKEND_RULES** | `analysis` : `deficit = target - current`, `priorite_de`, `EXPOSITION` sans déficit |
 | 8 | Recommandations de formation | **BACKEND_RULES** | `analysis.formats_recommandes(code)` |
-| 9 | Génération de parcours personnalisé | **BACKEND_RULES** (contenu) + **REAL_LLM** optionnel (ordonnancement) | `training_content.py` ; agent `trainer` remplace **l'ordre/les raisons**, jamais le barème |
-| 10 | Leçons et exercices | **STATIC_CONTENT / DATABASE_CONTENT** — générés par gabarits à partir de `knowledge.json` (83 463 o) | `training_content.py` (7 builders) |
-| 11 | Génération de quiz | **STATIC_CONTENT** (tables de questions du pack, corrigées côté serveur) | `training_content.build_interactive_program`, `examination` |
+| 9 | Génération de parcours personnalisé | **BACKEND_RULES** (structure) + **REAL_LLM** (ordre/raisons : `trainer`) + **REAL_LLM** (contenu pédagogique : `formateur`) | `training_content.py` ; `trainer` remplace **l'ordre/les raisons**, jamais le barème ; `formateur` **ajoute** le texte |
+| 10 | Leçons et exercices | **DATABASE_CONTENT / STATIC_CONTENT** (gabarits `knowledge.json`) **+ REAL_LLM** (`formateur` : contenu personnalisé par unité, 7 formats) | `training_content.py` (7 builders) ; `app/agents/formateur.py` |
+| 11 | Génération de quiz | **STATIC_CONTENT** (tables de questions du pack, corrigées côté serveur) + contenu `formateur` optionnel | `training_content.build_interactive_program`, `examination` |
 | 12 | Génération d'épreuve | **BACKEND_RULES** (épreuve déterministe) + **REAL_LLM** optionnel pour les situations ouvertes | `examination.py` ; agent `examiner` |
 | 13 | Correction / scoring | **BACKEND_RULES** — moyenne pondérée /100, échecs bloquants | `services/evaluation.py` (`correct_*`, `correct`) |
 | 14 | Feedback IA | **BACKEND_RULES** — feedback par critère, pas d'appel LLM | `evaluation.py` (commentaires de correction) |
@@ -254,7 +276,7 @@ Précisions **VF** complémentaires :
 | 17 | Découverte de nouvelle technologie | **REAL_LLM + HUMAN_GATE** — l'agent propose, l'admin publie | `catalogue_proposals.py` |
 | 18 | Notifications et rapports | **BACKEND_RULES** ; exports CSV réels, PDF **NI**, notifications in-app seulement | `notifications.py`, `pilotage.generer_export` |
 
-**Ce qui n'est pas de l'IA malgré le nom :** « tuteur IA » (`AI_TUTORED`) est un **contenu structuré** (prompts socratiques, niveaux d'explication, teach-back) écrit par gabarit — aucun échange LLM en direct. « Agents » = travaux asynchrones à sortie schématisée, pas des boucles autonomes.
+**Ce qui n'est pas de l'IA malgré le nom (révision 2026-12-14).** Le « tuteur IA » (`AI_TUTORED`) n'est **plus** un simple contenu structuré : il dispose désormais d'un **vrai dialogue** avec le modèle, dont le fil est conservé par le serveur (`tutor_turns`) et dont l'interface relit la source de vérité. Ce qui reste **simulé**, et le reste honnêtement : le format **collaboratif** (revue par les pairs sans second utilisateur réel), le **multimédia** (épisodes décrits, aucun média hébergé) et le **mode démonstration** du frontend (le tuteur y est explicitement absent, plutôt que simulé). « Agents » = travaux asynchrones à sortie schématisée, pas des boucles autonomes.
 
 ### 3.4 Sécurité des appels sortants (VF)
 
@@ -263,6 +285,15 @@ Précisions **VF** complémentaires :
 3. Troisième verrou **dans le fournisseur** : `groq.completer` lève `DONNEES_REELLES_BLOQUEES` si `donnees_reelles && !llm_allow_real_data` — avant tout réseau.
 4. Retrait de consentement : job → `CANCELLED` / `CONSENTEMENT_IA_RETIRE`, **0 requête réseau** (prouvé T10 `reversibilite`).
 5. Minimisation : le CV complet ne part jamais ; seules les lignes portant un terme du référentiel, pseudonymisées (`cv_reader`).
+
+**Le chemin à deux voies (révision 2026-12-14).** `profile.chemin_transfert_ia(session, employee_id)` renvoie deux choses : l'**autorisation** et la **nature de la charge**. Le consentement `ai_transfer` du collaborateur est **toujours** exigé. Ce qui change, c'est la charge :
+
+| Organisation | Condition | Charge transmise | Code de refus |
+|---|---|---|---|
+| **Synthétique déclarée** (`LLM_SYNTHETIC_ORGANIZATION_SLUGS`) | consentement `ai_transfer` | Charge **synthétique** (déclarée telle quelle) | — |
+| **Autre organisation** | consentement `ai_transfer` **et** `llm_allow_real_data` | Charge **réelle** | `DONNEES_REELLES_BLOQUEES` |
+
+Le worker re-vérifie ce chemin avant chaque appel (`_chemin_transfert_valide`) : une charge synthétique envoyée vers une organisation non synthétique est refusée (`CHARGE_SYNTHETIQUE_REFUSEE`), un travail personnel sans consentement est annulé (`CONSENTEMENT_IA_RETIRE`), et une **charge publique** (veille métier) passe toujours. Les endpoints `contenu-ia` et `tuteur` répondent **409** avec deux messages distincts — consentement manquant d'un côté, ZDR non prouvée de l'autre.
 
 **Mesures T10 (VF, réutilisées sans nouvel appel)**
 
@@ -345,10 +376,11 @@ flowchart LR
 | Question | Réponse | Preuve |
 |---|---|---|
 | Comment un écart devient-il une recommandation ? | Écart `VERIFIE` uniquement (un `EXPOSITION` lève `UnknownGap`) → formats recommandés → demande | **VF** `training.creer_demande` |
-| Contenu généré par Groq ? | **Non.** Le parcours est écrit par gabarits déterministes sur le pack de connaissances du domaine ; l'agent ne peut que **choisir et ordonner** des unités existantes, avec une raison par unité | **VF** `curriculum.py` docstring + `trainer` |
-| Modules, leçons, explications, exercices | Générés par `training_content.py` : plan d'étude, critères de fin, notions, labs, scénarios, quiz, décisions, livrables | **VF** |
-| 7 formats réellement expériencés ? | Oui, 7 espaces dédiés : `multimedia`, `interactive`, `practical`, `project`, `simulation`, `ai-tutored`, `collaborative` | **VF** `features/training/*-workspace.ts` |
-| Limites honnêtes des formats | **Multimédia** : épisodes décrits (vidéo/article/podcast) avec restitution à cocher — pas de média réellement hébergé. **Tuteur IA** : prompts socratiques figés, pas de dialogue LLM. **Collaboratif** : rôles, critères et revue par les pairs **simulés**, pas de second utilisateur réel. **Simulation/projet/pratique** : vraies étapes avec preuves et verdicts serveur | **VF** code + `training_content.py:1134+` |
+| Contenu généré par Groq ? | **Oui, depuis le 2026-12-14 — mais le contenu ne remplace jamais le parcours.** La **structure** (durée, étapes, seuils, critères, mode de validation) reste écrite par les gabarits déterministes ; l'agent `trainer` ne fait que **choisir et ordonner** les unités, l'agent `formateur` **ajoute** le texte rédigé (résumé, notions, consignes, exemples, exercices…) **pour les sept formats**. Le bloc `ia` est versionné comme toute modification du parcours | **VF** `curriculum.py`, `app/agents/formateur.py`, `app/services/curriculum.py` |
+| Modules, leçons, explications, exercices | Générés par `training_content.py` : plan d'étude, critères de fin, notions, labs, scénarios, quiz, décisions, livrables — puis **personnalisés** par `formateur` | **VF** |
+| 7 formats réellement expériencés ? | Oui, 7 espaces dédiés : `multimedia`, `interactive`, `practical`, `project`, `simulation`, `ai-tutored`, `collaborative` — **tous** affichent le contenu rédigé par l'agent quand il existe | **VF** `features/training/*-workspace.ts`, `ia-content.ts` |
+| Tuteur conversationnel | **Réel** : `POST /formations/demandes/{id}/tuteur/{unit_id}` dépose un travail, le modèle répond, le fil est **conservé par le serveur** (`tutor_turns`, rang calculé serveur) et l'interface le relit (sonde 2 s, 90 tentatives maximum). En mode démonstration, **aucune réponse n'est inventée** | **VF** `app/agents/tuteur.py`, `app/services/tutor.py`, `app/api/v1/training.py` |
+| Limites honnêtes des formats | **Multimédia** : épisodes décrits (vidéo/article/podcast) avec restitution à cocher — pas de média réellement hébergé. **Collaboratif** : rôles, critères et revue par les pairs **simulés**, pas de second utilisateur réel. **Simulation/projet/pratique** : vraies étapes avec preuves et verdicts serveur. **Tuteur** : réel, mais **conditionnel** au consentement et au quota du fournisseur | **VF** code + `training_content.py` |
 | Stockage et affichage | `programs.document` (JSON), `training_progress` (unités, notes), `step_evidence` | **VF** |
 
 ### 5.3 Évaluation
@@ -421,6 +453,9 @@ sequenceDiagram
 | File de jobs | Oui (`agent_jobs`, index statut+disponibilité) | Oui, si `python -m app.worker` est lancé |
 | Boucle worker | 30 s, 10 jobs, purge, reprise orphelins | **Oui seulement si le processus est supervisé** — aucun service Windows créé pour le worker (VF) |
 | Analyse quotidienne | Déclenchée par la boucle (1×/jour, intervalle minimal) **et** `POST /pilotage/rh/analyse-quotidienne` | Oui avec worker ; sinon seulement sur clic RH |
+| **Veille métier** | Déclenchée par la boucle (1×/jour, 86 400 s) ; résultat lu par `GET /admin/veille-metier` | Oui avec worker |
+| **Contenu pédagogique (formateur)** | À la demande du collaborateur : `POST /formations/demandes/{id}/contenu-ia`, puis traitement par lots | Oui avec worker |
+| **Tuteur conversationnel** | À la demande : `POST /formations/demandes/{id}/tuteur/{unit_id}`, puis traitement par le worker | Oui avec worker |
 | Veille | Sur demande admin uniquement | Non automatique |
 | Purge rétention | À chaque boucle | Oui avec worker |
 | Enrichissement catalogue | À chaque boucle (`_rafraichir_catalogue`) | Oui avec worker |
@@ -471,7 +506,7 @@ sequenceDiagram
 | 7 | Téléchargement de fichier d'export non branché | `hr-reports.ts:406,437-448` | L'utilisateur voit le CSV à l'écran mais pas de fichier | Mineure | Générer un `Blob` côté client depuis `content` |
 | 8 | Certificat sans PDF ni vérification publique | `certificate-detail.ts` | Valeur probante limitée hors entreprise | Mineure/Majeure selon usage | PDF signé + page de vérification par numéro |
 | 9 | Worker non supervisé par défaut | `worker.py`, `scripts/install_windows.ps1` (concerne le **collecteur**) | Jobs en attente indéfiniment si le processus meurt | **Majeure (exploitation)** | Service Windows/mode supervisor pour le worker |
-| 10 | Formats « collaboratif » et « tuteur IA » surestiment l'interaction | `training_content.py:1134+`, `collaborative-workspace.ts` | Risque de déception en démo client | Mineure | Nommer « simulation de revue » et « tuteur scripté » |
+| 10 | Formats « collaboratif » surestiment l'interaction ; le « tuteur IA » l'a surestimé **jusqu'au 2026-12-14** | `training_content.py`, `collaborative-workspace.ts` | Le tuteur est désormais **réel** (dialogue serveur ↔ collaborateur, fil conservé) ; le collaboratif reste une revue **simulée** | Mineure | Nommer « simulation de revue » pour le format collaboratif |
 | 11 | `DATABASE_CONTENT` massif (knowledge.json 83 Ko) non versionné sémantiquement | `app/data/knowledge.json` | Mise à jour de contenu = commit de code | Mineure | Passer le référentiel en table versionnée |
 | 12 | Absence d'intégrations SI (GitHub, Jira, M365) | — | Argument commercial non couvert | Majeure (produit) | Décider : hors périmètre V1 ou connecteur prioritaire |
 
@@ -534,6 +569,8 @@ npm run build:deploiement   # build client réel (ne pas utiliser `npm run build
 |---|---|---|
 | `LLM_API_KEY` (équivalent Groq) | Clé fournisseur | vide → mode dégradé assumé |
 | `LLM_MODELS` | Table des 3 modèles | `principal`, `quotidien`, `repli` |
+| `LLM_REASONING_EFFORT` | Effort de raisonnement, **par modèle** (`openai/gpt-oss-120b`/`20b` → `low`) | `{"openai/gpt-oss-120b": "low", "openai/gpt-oss-20b": "low"}` |
+| `LLM_MINUTE_TOKEN_BUDGET` | Plafond de tokens **par minute** du compte ; une requête trop large est refusée **avant** le réseau (`DEMANDE_TROP_LARGE`) | `8000` |
 | `LLM_ALLOW_REAL_DATA` | Autorise les données réelles | **`false`** |
 | `LLM_SYNTHETIC_ORGANIZATION_SLUGS` | Orgs dont les charges sont déclarées synthétiques | vide |
 | `BRAVE_API_KEY`, `TAVILY_API_KEY` | Recherche web | vides |
@@ -582,7 +619,10 @@ Légende : ✅ oui · ◐ partiel · ✖ non · n/a sans objet.
 | Compétences et niveaux | ✅ | ✅ | ✅ | n/a | `test_est_evalue`, `test_analyse_competences` | **E2E vérifié** | — |
 | Écarts + priorité + exposition | ✅ | ✅ | ✅ | ◐ (inférence agent optionnelle) | `test_priorite_ecart` | **E2E vérifié** | — |
 | Recommandation de formation | ✅ | ✅ | ✅ | n/a | `test_training` | **E2E vérifié** | — |
-| 7 formats de formation | ✅ | ✅ | ✅ | ✖ | `test_training`, 7 workspaces | **E2E vérifié** | Nommer les simulations |
+| 7 formats de formation | ✅ | ✅ | ✅ | ◐ (contenu rédigé par `formateur`) | `test_training`, 7 workspaces, `ia-content.spec.ts` | **E2E vérifié** | Nommer la simulation collaborative |
+| **Exigences de marché en direct** | ✅ (panneau fiche d'écart + panneau admin) | ✅ | ✅ (`market_requirements`) | ◐ (registres keyless ; Brave/Tavily sans clé) | `test_market.py`, `test_api_ia_marche.py`, `test_registres_reels.py` | **Implémenté** | Clés Brave/Tavily pour la recherche généraliste |
+| **Contenu pédagogique rédigé par le modèle** | ✅ (7 espaces) | ✅ | ✅ (`programs.ia`) | ◐ (synthétique seulement : ZDR non prouvée) | `test_formateur.py` (23), `test_ia_reelle.py` (5 réels) | **Implémenté** | ZDR pour les données réelles |
+| **Tuteur conversationnel** | ✅ (fil relu depuis le serveur) | ✅ | ✅ (`tutor_turns`) | ◐ (synthétique seulement : ZDR non prouvée) | `test_tuteur.py` (15), `tutor-serveur.spec.ts` | **Implémenté** | ZDR pour les données réelles |
 | Validation encadrant | ✅ | ✅ | ✅ | n/a | `test_encadrement` | **E2E vérifié** | — |
 | Régénération par agent formateur | ✅ | ✅ | ✅ | ◐ | `curriculum-agent.spec.ts`, T10 | **Intégré** | — |
 | Épreuves 5 méthodes | ✅ | ✅ | ✅ | ◐ | `test_evaluation`, `test_drill_serveur` | **E2E vérifié** | — |
@@ -604,10 +644,10 @@ Légende : ✅ oui · ◐ partiel · ✖ non · n/a sans objet.
 
 | Question de maturité | Réponse |
 |---|---|
-| **Implémenté ?** | Oui pour l'essentiel du parcours (25 fonctionnalités sur 28 sans mention NI) |
+| **Implémenté ?** | Oui pour l'essentiel du parcours (30 fonctionnalités sur 33 sans mention NI) |
 | **Intégré ?** | Oui : frontend ↔ API ↔ base, sur données synthétiques |
-| **Testé ?** | Oui : 791 tests backend, 383 frontend, e2e CDP |
-| **Vérifié de bout en bout ?** | Oui, **sur données synthétiques** (T10 + `test_parcours_complet`) |
+| **Testé ?** | Oui : **906 tests backend verts** (+14 ignorés, dont les tests LLM réels hors quota), **407 tests frontend**, e2e CDP |
+| **Vérifié de bout en bout ?** | Oui, **sur données synthétiques** (T10 + `test_parcours_complet`), et **avec de vrais appels LLM** pour les trois agents nouveaux (5/5 tests réels verts le 2026-12-14) |
 | **Bloqué pour données RH réelles ?** | Oui : ZDR non prouvée → `LLM_ALLOW_REAL_DATA=false` |
 | **Prêt pour démonstration synthétique ?** | **Oui**, avec la réserve du build (`build:deploiement`) |
 | **Prêt pour pilote contrôlé ?** | **Non** en l'état : 3 des 5 blocages T10 sont bloquants pour un pilote réel |
@@ -651,19 +691,19 @@ Légende : ✅ oui · ◐ partiel · ✖ non · n/a sans objet.
 
 | Élément | Nombre | Commande / source |
 |---|---|---|
-| Tables | 35 | `grep __tablename__` |
-| Migrations Alembic | 18 | `migrations/versions/*.py` |
+| Tables | **37** | `grep __tablename__` |
+| Migrations Alembic | **20** | `migrations/versions/*.py` |
 | Modules de modèles | 12 | `app/models/*.py` |
 | Modules de schémas | 10 | `app/schemas/*.py` |
 | Routeurs | 9 | `app/api/v1/*.py` |
-| Routes HTTP | 92 (+ `/health`) | `grep @router.` |
-| Modules de service | 31 (+5 LLM) | `app/services/` |
-| Modules d'agents | 8 (7 agents + base/applicateurs) | `app/agents/` |
-| Fichiers de prompt | 9 (7 actifs + 2 versions archivées) | `app/services/prompts/` |
-| Tests backend | 50 fichiers / **791 tests** | T10 |
-| Tests frontend | 59 fichiers / **383 tests** | T10 |
+| Opérations HTTP | **103** (90 chemins) (+ `/health`) | `app.openapi()` |
+| Modules de service | **36** (+5 LLM) | `app/services/` |
+| Modules d'agents | **12** (10 agents + base/applicateurs) | `app/agents/` |
+| Fichiers de prompt | **12** (10 actifs + 2 versions archivées) | `app/services/prompts/` |
+| Tests backend | 60 fichiers / **906 tests verts + 14 ignorés** | `pytest` (révision 2026-12-14) |
+| Tests frontend | **64** fichiers / **407 tests** | `npm run test:ci` (révision 2026-12-14) |
 | Aires frontend | 12 | `src/app/features/` |
-| Composants frontend (hors tests) | 53 | comptage |
+| Composants frontend (hors tests) | **54** | comptage |
 | Contenus statiques | `mock-data.ts` 44 827 o, `knowledge.ts` 68 098 o, `knowledge.json` 83 463 o | tailles |
 
 **Éléments explicitement NON VERIFIED dans ce document**
@@ -678,4 +718,4 @@ Légende : ✅ oui · ◐ partiel · ✖ non · n/a sans objet.
 
 ---
 
-*Fin du rapport. Aucune modification applicative n'a été effectuée. Plan d'action : `WORKADAPT_FINAL_ACTION_PLAN.md`.*
+*Fin du rapport — révision du 2026-12-14 : le socle décrit aux sections 1 à 9 a été **complété** par la livraison « veille métier + formateur + tuteur » (10 agents, 37 tables, 103 opérations HTTP, 906 tests backend verts, 407 tests frontend). Plan d'action : `WORKADAPT_FINAL_ACTION_PLAN.md`.*

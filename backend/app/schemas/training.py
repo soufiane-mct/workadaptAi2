@@ -199,6 +199,84 @@ class CurriculumAgentOut(BaseModel):
     plan: dict[str, Any] | None = None
 
 
+class TutorMessageIn(BaseModel):
+    """Message du collaborateur au tuteur.
+
+    Le message est **conservé** avant d'être traité : la conversation ne
+    perd jamais un tour, même si la réponse du tuteur échoue.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    #: Ce que le collaborateur écrit. La longueur minimale évite les
+    #: messages vides, qui ne pourraient rien apprendre au tuteur.
+    message: str = Field(min_length=3, max_length=4000)
+
+
+class TutorExerciseOut(BaseModel):
+    """Exercice supplémentaire proposé par le tuteur."""
+
+    prompt: str
+    attendus: list[str] = Field(default_factory=list)
+    indices: list[str] = Field(default_factory=list)
+
+
+class TutorTurnOut(BaseModel):
+    """Tour de conversation, tel qu'il est affiché."""
+
+    id: str
+    unit_id: str
+    role: str
+    contenu: str
+    indices: list[str] = Field(default_factory=list)
+    exercice_supplementaire: dict[str, Any] | None = None
+    #: Signal de compréhension : ce n'est **pas** un niveau.
+    comprehension: str | None = None
+    agent_run_id: str | None = None
+    at: datetime | None = None
+
+
+class TutorConversationOut(BaseModel):
+    """Conversation du tuteur sur une unité, et état de l'agent.
+
+    L'état de l'agent est renvoyé avec la conversation : l'interface sait
+    ainsi qu'une réponse est en préparation, sans avoir à le deviner.
+    """
+
+    request_id: UUID
+    unit_id: str
+    #: Tours de la conversation, du plus ancien au plus récent.
+    tours: list[TutorTurnOut] = Field(default_factory=list)
+    #: Contexte de l'unité : objectif et notions.
+    unite: dict[str, Any] = Field(default_factory=dict)
+    #: État de l'agent tuteur.
+    agent: dict[str, Any] = Field(default_factory=dict)
+    #: Message lisible, destiné à l'interface.
+    message: str = ""
+
+
+class ContentAgentOut(BaseModel):
+    """État de l'agent « formateur » (contenu) pour une demande.
+
+    Un travail en attente est dit « en attente » : il n'est jamais présenté
+    comme un contenu. Un contenu indisponible laisse le parcours
+    déterministe en place, et le collaborateur voit pourquoi.
+    """
+
+    #: État de l'agent (`NON_DEMANDE`, `EN_ATTENTE`, `EN_COURS`, `PRET`, …).
+    statut: str
+    #: Message lisible, en français.
+    message: str
+    #: Code d'erreur, sans contenu ni donnée personnelle.
+    code_erreur: str | None = None
+    #: Identifiant du travail, pour la traçabilité.
+    job_id: str | None = None
+    #: Date de fin du travail, si le travail est terminé.
+    termine_le: str | None = None
+    #: Contenu produit, s'il a été validé par le serveur.
+    contenu: dict[str, Any] | None = None
+
+
 class TrainingProgressOut(BaseModel):
     """Progression réelle du collaborateur sur un parcours."""
 

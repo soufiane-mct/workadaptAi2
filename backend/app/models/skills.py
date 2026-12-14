@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     SmallInteger,
     String,
     Text,
@@ -222,6 +223,17 @@ class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
         nullable=True,
         comment="Divergence détectée par le serveur entre déclaration et observation",
     )
+    #: Exigences du **marché** citées par l'inférence, avec leur portée.
+    #:
+    #: Elles sont conservées **à part** des faits : un fait vient du fil
+    #: permanent du collaborateur, une exigence vient du marché. Les
+    #: confondre serait mentir sur la provenance de l'analyse.
+    inference_market: Mapped[list[Any]] = mapped_column(
+        JSONType,
+        nullable=False,
+        default=list,
+        comment="Exigences du marché citées par l’inférence, avec leur portée",
+    )
     #: Version du catalogue des outils **en vigueur** quand l'écart a été
     #: analysé.
     #:
@@ -233,6 +245,127 @@ class SkillGap(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
         index=True,
         comment="Version du catalogue des outils utilisée par l'analyse",
     )
+
+
+class MarketRequirement(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
+    """Exigence professionnelle du marché, établie sur une source réelle.
+
+    Cette table est le **résultat sourcé** de la veille métier : elle dit
+    ce que le monde attend aujourd'hui d'une compétence, et **d'où** cette
+    attente est tirée.
+
+    Trois invariants la rendent trustworthy :
+
+    1. **la source est obligatoire** — une exigence sans URL n'est pas
+       une exigence, c'est une opinion : elle n'est pas enregistrée ;
+    2. **les dates sont distinctes** — `source_date` est la date de
+       *publication* de la source, `retrieved_at` est la date de
+       *consultation*. Les deux sont conservées : une exigence ancienne
+       mais nouvellement constatée n'est pas la même chose qu'une
+       exigence publiée hier ;
+    3. **la provenance est traçable** — l'exécution d'agent qui a produit
+       l'exigence est conservée, et le modèle réellement utilisé est
+       écrit.
+
+    La table ne dit **jamais** quel collaborateur est concerné : elle est
+    organisée par compétence. C'est l'écart, qui est individuel, qui
+    rapproche l'exigence du collaborateur.
+    """
+
+    __tablename__ = "market_requirements"
+    __table_args__ = (
+        CheckConstraint("importance IN ('CRITIQUE', 'IMPORTANTE', 'EMERGENTE')", name="market_importance"),
+        CheckConstraint(
+            "nature IN ('TECHNOLOGIE', 'CADRE', 'OUTIL', 'PRATIQUE', 'EXIGENCE')",
+            name="market_nature",
+        ),
+        # Une exigence est unique **par entreprise** : chaque organisation
+        # tient son propre référentiel de marché, sans être gênée par celui
+        # d'une autre. L'unicité porte donc sur le triplet
+        # (organisation, compétence, empreinte).
+        Index(
+            "uq_market_requirements_hash",
+            "organization_id",
+            "skill_code",
+            "exigence_hash",
+            unique=True,
+        ),
+    )
+
+    #: Code de la compétence concernée.
+    skill_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    #: Libellé de la compétence, au moment de la veille.
+    competence_label: Mapped[str] = mapped_column(String(160), nullable=False)
+    #: L'exigence elle-même, formulée par l'agent à partir des sources.
+    exigence: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Nature de l'exigence : technologie, cadre, outil, pratique, exigence.
+    nature: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        server_default="EXIGENCE",
+        default="EXIGENCE",
+        comment="Nature de l'exigence : TECHNOLOGIE, CADRE, OUTIL, PRATIQUE, EXIGENCE",
+    )
+    #: Degré d'importance selon le marché : critique, importante, émergente.
+    importance: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        server_default="IMPORTANTE",
+        default="IMPORTANTE",
+        comment="Importance selon le marché : CRITIQUE, IMPORTANTE, EMERGENTE",
+    )
+    #: Pourquoi cette exigence compte : ce que le collaborateur perd à
+    #: l'ignorer.
+    explicite: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="",
+        comment="Pourquoi cette exigence compte",
+    )
+    #: URL de la source — elle est **obligatoire**.
+    source_url: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
+    #: Titre de la source.
+    source_title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    #: Date de **publication** de la source.
+    source_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Date de publication de la source",
+    )
+    #: Date de **consultation** de la source.
+    retrieved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+        comment="Date de consultation de la source",
+    )
+    #: Fournisseur ayant fourni la source (registres, Brave, Tavily).
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="REGISTRES")
+    #: Modèle réellement utilisé pour formuler l'exigence.
+    model: Mapped[str | None] = mapped_column(
+        String(120),
+        nullable=True,
+        comment="Modèle réellement utilisé pour produire l'exigence",
+    )
+    #: Exécution d'agent à l'origine de l'exigence.
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Exécution d'agent ayant produit l'exigence",
+    )
+    #: Empreinte du contenu de l'exigence : c'est la clé de **doublon**.
+    #:
+    #: Une exigence dont le contenu n'a pas bougé n'est pas réenregistrée
+    #: : la veille quotidienne ne gonfle pas la base, elle la **rafraîchit**.
+    exigence_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    #: Date à laquelle cette exigence a été observée pour la dernière fois.
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
 
 
 class Evidence(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
 import { MultimediaProgram, StepEvidence } from '../../core/models';
 import { StepVerdict } from './step-verdict';
+import { IaContent } from './ia-content';
 import { WorkspaceBase } from './workspace-base';
 
 interface MultimediaUnitState {
@@ -10,7 +11,7 @@ interface MultimediaUnitState {
 
 @Component({
   selector: 'wa-multimedia-workspace',
-  imports: [StepVerdict],
+  imports: [IaContent, StepVerdict],
   template: `
     <div class="ws-body">
       <aside class="ws-panel">
@@ -67,6 +68,10 @@ interface MultimediaUnitState {
               <span class="material-symbols-outlined">lightbulb</span>
               <span><strong>Pourquoi cet épisode :</strong> {{ raison }}</span>
             </p>
+          }
+
+          @if (ep.ia) {
+            <wa-ia-content [content]="ep.ia" />
           }
 
           <section class="ws-panel">

@@ -6,6 +6,7 @@ import {
   StepEvidence,
 } from '../../core/models';
 import { StepVerdict } from './step-verdict';
+import { IaContent } from './ia-content';
 import { WorkspaceBase } from './workspace-base';
 
 interface SimulationAnswer {
@@ -22,7 +23,7 @@ interface SimulationUnitState {
 
 @Component({
   selector: 'wa-simulation-workspace',
-  imports: [StepVerdict],
+  imports: [IaContent, StepVerdict],
   template: `
     <div class="sim">
       <aside class="ws-panel sim__side">
@@ -74,6 +75,10 @@ interface SimulationUnitState {
               <span class="material-symbols-outlined">lightbulb</span>
               <span><strong>Pourquoi ce scénario :</strong> {{ raison }}</span>
             </p>
+          }
+
+          @if (current.ia) {
+            <wa-ia-content [content]="current.ia" />
           }
 
           <section class="ws-panel">

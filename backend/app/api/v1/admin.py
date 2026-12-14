@@ -27,8 +27,9 @@ from app.schemas.veille import (
     VeilleDepotOut,
     VeilleEtatOut,
     VeilleLancementIn,
+    VeilleMetierEtatOut,
 )
-from app.services import catalogue_proposals, websearch
+from app.services import catalogue_proposals, market, websearch
 from app.services import agent_status
 from app.services import equipe as equipe_service
 from app.services.accounts import (
@@ -321,6 +322,53 @@ def etat_de_la_veille(
         agent=watch.etat(session),
         propositions_liste=[_proposition_out(p) for p in propositions],
         competences=[CompetenceSuivieOut(**competence) for competence in etat["competences"]],
+    )
+
+
+@router.get("/veille-metier", response_model=VeilleMetierEtatOut)
+def etat_de_la_veille_metier(
+    session: Session = Depends(get_db),
+    current_user: User = Depends(_admin_only),
+) -> VeilleMetierEtatOut:
+    """État de la veille métier : exigences établies, sources et agent.
+
+    La veille métier porte sur le **marché**, pas sur les personnes : elle
+    n'énonce que ce que les sources établissent, et elle ne modifie ni
+    niveau, ni cible, ni parcours.
+
+    Chaque exigence affichée porte sa **source** : l'adresse, la date de
+    publication, la date de consultation, et le modèle qui l'a formulée.
+    """
+    del current_user
+    from app.agents import veille_metier
+
+    etat = veille_metier.etat(session)
+    exigences: list[Any] = []
+    for competence in etat.get("competences") or []:
+        code = str(competence.get("code") or "")
+        exigences.extend(market.exigences_pour_competence(session, code))
+    return VeilleMetierEtatOut(
+        agent=etat,
+        marche=etat.get("marche") or {},
+        exigences=[
+            {
+                "id": ligne.exigence_hash,
+                "skill_code": ligne.skill_code,
+                "competence_label": ligne.competence_label,
+                "exigence": ligne.exigence,
+                "nature": ligne.nature,
+                "importance": ligne.importance,
+                "explicite": ligne.explicite,
+                "source_url": ligne.source_url,
+                "source_title": ligne.source_title,
+                "source_date": ligne.source_date.isoformat() if ligne.source_date else None,
+                "retrieved_at": ligne.retrieved_at.isoformat() if ligne.retrieved_at else None,
+                "provider": ligne.provider,
+                "model": ligne.model,
+            }
+            for ligne in exigences
+        ],
+        recherche_web=RechercheWebEtatOut(**websearch.etat(session)),
     )
 
 

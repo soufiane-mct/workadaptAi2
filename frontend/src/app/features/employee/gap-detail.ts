@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import {
   COLLECTION_SOURCE_LABELS,
   FORMAT_LABELS,
   GAP_LIFECYCLE_LABELS,
+  MarketRequirement,
   SKILL_SOURCE_LABELS,
   SkillGap,
   TrainingFormat,
@@ -164,6 +165,66 @@ import { DataService } from '../../core/data/data.service';
                   }
                 </div>
               }
+
+              @if ((g.inferenceMarket ?? []).length > 0) {
+                <h4 class="sub">Exigences du marché citées</h4>
+                <div class="list">
+                  @for (exigence of g.inferenceMarket; track exigence.id) {
+                    <div class="row" style="align-items: flex-start">
+                      <span class="icon-round material-symbols-outlined">public</span>
+                      <div class="row__main">
+                        <p>{{ exigence.portee }}</p>
+                        <small class="wa-small wa-muted">
+                          {{ exigence.exigence }}
+                          @if (exigence.sourceUrl) {
+                            — <a [href]="exigence.sourceUrl" target="_blank" rel="noopener">source</a>
+                            @if (exigence.sourceDate) {
+                              ({{ day(exigence.sourceDate) }})
+                            }
+                          }
+                        </small>
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
+            </section>
+
+            <section class="panel">
+              <h2>Exigences professionnelles du marché</h2>
+              <p class="panel__sub">
+                Ce que le monde attend aujourd’hui de cette compétence. Chaque exigence porte sa
+                source : l’adresse, la date de publication, la date de consultation, et le modèle
+                qui l’a formulée. Rien n’est déduit ni estimé par le serveur.
+              </p>
+              @if (marche().length === 0) {
+                <p class="empty">
+                  Aucune exigence de marché n’a encore été établie pour cette compétence. La veille
+                  métier consulte les registres publics une fois par jour.
+                </p>
+              }
+              <div class="list">
+                @for (exigence of marche(); track exigence.id) {
+                  <div class="row" style="align-items: flex-start">
+                    <span class="icon-round material-symbols-outlined">public</span>
+                    <div class="row__main">
+                      <strong>{{ exigence.exigence }}</strong>
+                      <p>{{ exigence.explicite }}</p>
+                      <small class="wa-small wa-muted">
+                        <a [href]="exigence.sourceUrl" target="_blank" rel="noopener">
+                          {{ exigence.sourceTitle || exigence.sourceUrl }}
+                        </a>
+                        · publiée le {{ exigence.sourceDate ? day(exigence.sourceDate) : 'date inconnue' }}
+                        · consultée le {{ exigence.retrievedAt ? day(exigence.retrievedAt) : '—' }}
+                        @if (exigence.model) {
+                          · modèle {{ exigence.model }}
+                        }
+                      </small>
+                    </div>
+                    <span class="wa-chip wa-chip--info">{{ exigence.importance }}</span>
+                  </div>
+                }
+              </div>
             </section>
 
             <section class="panel">
@@ -320,6 +381,16 @@ export class GapDetailPage {
 
   readonly selectedFormat = signal<TrainingFormat>('PRACTICAL');
 
+  /**
+   * Exigences professionnelles du marché, pour cet écart.
+   *
+   * Elles sont lues **depuis le serveur** : la veille métier consulte les
+   * registres publics, et chaque exigence porte sa source. La liste vide
+   * est un état normal — elle veut dire que rien n'a encore été établi,
+   * pas que le serveur a négligé de répondre.
+   */
+  readonly marche = signal<MarketRequirement[]>([]);
+
   readonly history = computed(() => {
     const gap = this.gap();
     return gap ? this.data.historyFor(gap.skillCode) : [];
@@ -338,6 +409,33 @@ export class GapDetailPage {
         this.selectedFormat.set(gap.recommendedFormats[0]);
       }
     });
+    // Les exigences de marché sont lues dès que l'écart est connu : elles
+    // ne changent pas pendant la lecture de la fiche.
+    effect(() => {
+      const gap = this.gap();
+      if (gap) {
+        void this.chargerMarche(gap.id);
+      }
+    });
+  }
+
+  /**
+   * Charge les exigences du marché de l'écart affiché.
+   *
+   * Un échec de lecture laisse la liste vide : l'interface ne montre
+   * alors aucune exigence, plutôt qu'une exigence sans source.
+   */
+  private async chargerMarche(gapId: string): Promise<void> {
+    try {
+      const exigences = await this.data.gapMarketRequirements(gapId);
+      if (this.gapId() === gapId) {
+        this.marche.set(exigences);
+      }
+    } catch {
+      if (this.gapId() === gapId) {
+        this.marche.set([]);
+      }
+    }
   }
 
   canGenerate(): boolean {

@@ -181,6 +181,7 @@ def ecarts_du_collaborateur(session: Session, employee_id: str) -> list[GapOut]:
                 inference_model=ecart.inference_model,
                 inference_at=ecart.inference_at,
                 inference_sources=list(ecart.inference_sources or []),
+                inference_market=list(ecart.inference_market or []),
                 inference_divergence=(
                     dict(ecart.inference_divergence) if ecart.inference_divergence else None
                 ),

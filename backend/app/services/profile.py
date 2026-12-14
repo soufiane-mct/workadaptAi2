@@ -119,6 +119,44 @@ def transfert_ia_autorise(session: Session, employee_id: str) -> bool:
     return consentement_ia(session, employee_id)
 
 
+def chemin_transfert_ia(session: Session, employee_id: str) -> tuple[bool, bool]:
+    """Chemin de transfert retenu pour un appel IA, et son caractère.
+
+    Renvoie un couple `(autorisé, données_réelles)` :
+
+    - **organisation déclarée synthétique** — l'appel est autorisé, et la
+      charge utile est déclarée synthétique : les données de cette
+      organisation sont, par déclaration explicite, des données
+      inventées. C'est le chemin qui permet d'exercer les agents sur une
+      installation de démonstration, sans que rien de réel ne sorte du
+      serveur. La **rétention zéro** n'y est pas exigée : elle protège des
+      données personnelles, et il n'y en a pas ;
+    - **autre organisation** — l'appel n'est autorisé que si le
+      collaborateur a consenti au transfert **et** que la rétention zéro
+      du compte fournisseur est prouvée. La charge utile est alors réelle,
+      et le garde-fou « fail-closed » du fournisseur s'applique.
+
+    Dans les deux cas, le **consentement du collaborateur** est exigé : il
+    porte sur le transfert lui-même, vers un tiers identifiable, et il
+    reste la décision du collaborateur — y compris sur une installation
+    synthétique. C'est lui qui permet de **retirer** son accord à tout
+    moment, et ce retrait est toujours respecté.
+
+    La décision est prise **côté serveur** : le navigateur ne choisit
+    jamais le chemin, et ne peut pas déclarer lui-même qu'une charge utile
+    est synthétique.
+    """
+    from app.core.tenant import organisation_synthetique
+
+    if not consentement_ia(session, employee_id):
+        # Sans accord, rien ne part : la charge utile est présumée réelle,
+        # et le refus est explicite.
+        return False, True
+    if organisation_synthetique(session):
+        return True, False
+    return transfert_ia_autorise(session, employee_id), True
+
+
 def _revoquer_jetons(session: Session, employee_id: str) -> int:
     """Révoque les jetons de synchronisation des postes d'un collaborateur.
 

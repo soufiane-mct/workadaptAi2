@@ -53,6 +53,7 @@ from app.models.organization import Organization
 from app.models.profile import Consent, ConsentEvent, EmployeeProfile
 from app.models.skills import (
     Evidence,
+    MarketRequirement,
     Skill,
     SkillEstimate,
     SkillEstimateHistory,
@@ -63,6 +64,7 @@ from app.models.training import (
     StepEvidence,
     TrainingProgress,
     TrainingRequest,
+    TutorTurn,
 )
 
 __all__ = [
@@ -100,6 +102,7 @@ __all__ = [
     "GapLifecycle",
     "GapPriority",
     "KpiSnapshot",
+    "MarketRequirement",
     "Notification",
     "Organization",
     "Program",
@@ -123,6 +126,7 @@ __all__ = [
     "TrainingProgress",
     "TrainingRequest",
     "TrainingRequestStatus",
+    "TutorTurn",
     "User",
     "WebProvider",
     "WebSearchRun",

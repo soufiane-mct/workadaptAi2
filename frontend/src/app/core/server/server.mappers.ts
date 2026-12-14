@@ -40,6 +40,7 @@ import {
   InferenceOrigin,
   Kpi,
   KpiUnit,
+  MarketRequirement,
   OnboardingProfile,
   PastTraining,
   PendingAccounts,
@@ -66,13 +67,14 @@ import {
   TrainingProgramOrigin,
   TrainingRequest,
   TrainingRequestStatus,
+  TutorConversation,
+  TutorTurn,
   UnitProgress,
   User,
   VeilleDepot,
   VeilleEtat,
   VeilleSource,
-} from '../models';
-import {
+} from '../models';import {
   ServerAgentCvStatus,
   ServerAgentsOverview,
   ServerAuditEntry,
@@ -90,6 +92,7 @@ import {
   ServerGap,
   ServerInterviewRelance,
   ServerKpi,
+  ServerMarketRequirement,
   ServerNotification,
   ServerPendingAccounts,
   ServerPlatformDataSource,
@@ -107,6 +110,7 @@ import {
   ServerTrainingNeed,
   ServerTrainingProgress,
   ServerTrainingRequest,
+  ServerTutorConversation,
   ServerUser,
   ServerVeilleDepot,
   ServerVeilleEtat,
@@ -581,6 +585,16 @@ export function toGap(dto: ServerGap, employeeId: string): SkillGap {
       id: source.id,
       portee: source.portee,
     })),
+    // Les exigences du **marché** sont conservées à part des faits : un
+    // fait vient du poste du collaborateur, une exigence vient du marché.
+    inferenceMarket: (dto.inference_market ?? []).map((source) => ({
+      id: source.id,
+      portee: source.portee,
+      exigence: source.exigence ?? '',
+      sourceUrl: source.source_url ?? '',
+      sourceDate: source.source_date ?? null,
+      importance: source.importance ?? '',
+    })),
     inferenceDivergence: dto.inference_divergence
       ? { nature: dto.inference_divergence.nature, texte: dto.inference_divergence.texte }
       : null,
@@ -750,7 +764,78 @@ export function toProgram(dto: {
 }
 
 /**
- * Convertit l'origine d'un parcours.
+ * Convertit une exigence du marché, avec sa provenance complète.
+ *
+ * Les deux dates sont conservées : la date de **publication** de la source
+ * et la date de **consultation** ne disent pas la même chose.
+ */
+export function toMarketRequirement(dto: ServerMarketRequirement): MarketRequirement {
+  return {
+    id: dto.id,
+    skillCode: dto.skill_code,
+    competenceLabel: dto.competence_label,
+    exigence: dto.exigence,
+    nature: dto.nature,
+    importance: dto.importance,
+    explicite: dto.explicite,
+    sourceUrl: dto.source_url,
+    sourceTitle: dto.source_title,
+    sourceDate: dto.source_date ?? null,
+    retrievedAt: dto.retrieved_at ?? null,
+    provider: dto.provider,
+    model: dto.model ?? null,
+  };
+}
+
+/**
+ * Convertit un tour de conversation.
+ *
+ * Le rôle vient du serveur : l'interface ne le devine pas à partir du
+ * texte. Un rôle inconnu retombe sur « collaborateur », qui est la valeur
+ * prudente — mieux vaut afficher un tour comme le sien que comme celui du
+ * tuteur.
+ */
+function toTutorTurn(dto: ServerTutorConversation['tours'][number]): TutorTurn {
+  return {
+    id: dto.id,
+    unitId: dto.unit_id,
+    role: dto.role === 'TUTEUR' ? 'TUTEUR' : 'COLLABORATEUR',
+    contenu: dto.contenu,
+    indices: dto.indices ?? [],
+    exerciceSupplementaire: dto.exercice_supplementaire
+      ? {
+          prompt: dto.exercice_supplementaire.prompt,
+          attendus: dto.exercice_supplementaire.attendus ?? [],
+          indices: dto.exercice_supplementaire.indices ?? [],
+        }
+      : null,
+    // Le signal de compréhension est **ce que le tuteur a compris**, jamais
+    // un niveau : l'interface ne le présente pas comme une évaluation.
+    comprehension: dto.comprehension ?? null,
+    agentRunId: dto.agent_run_id ?? null,
+    at: dto.at ?? null,
+  };
+}
+
+/**
+ * Convertit une conversation de tutorat.
+ *
+ * L'ordre des tours vient du serveur : c'est lui qui conserve la
+ * conversation, et l'interface ne la réordonne pas.
+ */
+export function toTutorConversation(dto: ServerTutorConversation): TutorConversation {
+  return {
+    requestId: dto.request_id,
+    unitId: dto.unit_id,
+    tours: (dto.tours ?? []).map(toTutorTurn),
+    unite: dto.unite ?? {},
+    agent: dto.agent ?? {},
+    message: dto.message ?? '',
+  };
+}
+
+/**
+ * Origine d'un parcours, et modèle qui l'a composé.
  *
  * Le libellé vient du serveur : il est la seule source de vérité pour la
  * formulation affichée, et il nomme le modèle réellement utilisé.

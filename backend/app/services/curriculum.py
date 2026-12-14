@@ -227,6 +227,155 @@ def valider_plan(
     return unites
 
 
+#: Correspondance entre les champs du contenu produit par l'agent
+#: « formateur » et les clés du bloc `ia` porté par chaque unité.
+#:
+#: Les clés sont en `camelCase` : le parcours est un contrat frontend, et
+#: les deux côtés speak the same language.
+CHAMPS_CONTENU_IA: tuple[tuple[str, str], ...] = (
+    ("resume", "resume"),
+    ("notions", "notions"),
+    ("consignes", "consignes"),
+    ("exemples", "exemples"),
+    ("questions", "questions"),
+    ("indices", "indices"),
+    ("criteres", "criteres"),
+    ("signaux", "signaux"),
+    ("prompts", "prompts"),
+    ("niveaux_explication", "niveauxExplication"),
+    ("exercice", "exercice"),
+    ("attentes_exercice", "attentesExercice"),
+    ("objectif_equipe", "objectifEquipe"),
+    ("tache_individuelle", "tacheIndividuelle"),
+    ("livrable", "livrable"),
+)
+
+
+def _contenu_ia(brut: dict[str, Any]) -> dict[str, Any]:
+    """Bloc de contenu personnalisé d'une unité, normalisé.
+
+    Les champs absents ou vides ne sont pas écrits : une liste vide n'est
+    pas la même chose qu'une information absente, et l'interface doit
+    pouvoir distinguer les deux.
+    """
+    resultat: dict[str, Any] = {}
+    for source, cible in CHAMPS_CONTENU_IA:
+        valeur = brut.get(source)
+        if valeur is None:
+            continue
+        if isinstance(valeur, list):
+            nettoye = [str(item).strip() for item in valeur if str(item).strip()]
+            if not nettoye:
+                continue
+            resultat[cible] = nettoye
+            continue
+        texte = str(valeur).strip()
+        if texte:
+            resultat[cible] = texte
+    return resultat
+
+
+def assembler_contenu_ia(
+    programme: dict[str, Any],
+    contenu: dict[str, Any],
+    *,
+    model: str | None = None,
+    run_id: str | None = None,
+) -> dict[str, Any]:
+    """Assemble le contenu personnalisé dans le parcours canonique.
+
+    Le parcours de départ est le parcours **déterministe** : il porte déjà
+    les durées, les seuils, les critères de validation, les questions et
+    les corrections. L'agent n'y touche pas : il y **ajoute** un contenu,
+    et c'est la seule chose qu'il fait.
+
+    Trois invariants sont vérifiés ici, côté serveur :
+
+    1. chaque unité produite désigne une unité **du parcours** ;
+    2. chaque unité du parcours est couverte — un contenu partiel est
+       refusé dans son intégralité ;
+    3. aucune unité n'est produite deux fois.
+
+    Le résultat conserve le programme d'origine et ajoute, à chaque unité,
+    un bloc `ia` qui porte le texte rédigé pour ce collaborateur. Les
+    durées, les seuils et les critères restent **exactement** ceux du
+    serveur : l'agent n'a aucun droit sur eux. L'intitulé, le résumé et
+    les objectifs du parcours restent eux aussi ceux du serveur : l'agent
+    personnalise le **contenu**, il ne renomme pas le chemin.
+    """
+    cle = collection_unites(programme)
+    if not cle:
+        raise CurriculumInvalide(
+            "Le format du parcours ne porte aucune collection d'unités.",
+            code="FORMAT_INCONNU",
+        )
+
+    brutes = {str(unite.get("id")): unite for unite in programme.get(cle, []) if isinstance(unite, dict)}
+    produits = [unite for unite in (contenu.get("unites") or []) if isinstance(unite, dict)]
+    if not produits:
+        raise CurriculumInvalide(
+            "Le contenu proposé ne contient aucune unité.",
+            code="CONTENU_VIDE",
+        )
+
+    vus: set[str] = set()
+    for unite in produits:
+        identifiant = str(unite.get("unite") or "").strip()
+        if identifiant not in brutes:
+            raise CurriculumInvalide(
+                "Le contenu cite une unité absente du parcours.",
+                code="UNITE_INCONNUE",
+            )
+        if identifiant in vus:
+            raise CurriculumInvalide(
+                "Le contenu cite deux fois la même unité.",
+                code="UNITE_DOUBLONNEE",
+            )
+        vus.add(identifiant)
+        raison = str(unite.get("raison") or "").strip()
+        if len(raison) < 10:
+            raise CurriculumInvalide(
+                "Une unité du contenu ne porte pas de raison suffisante.",
+                code="RAISON_MANQUANTE",
+            )
+
+    manquantes = [identifiant for identifiant in brutes if identifiant not in vus]
+    if manquantes:
+        raise CurriculumInvalide(
+            "Le contenu ne couvre pas toutes les unités du parcours.",
+            code="UNITE_MANQUANTE",
+        )
+
+    par_unite = {str(unite.get("unite")): unite for unite in produits}
+    nouvelles: list[dict[str, Any]] = []
+    for unite in programme.get(cle, []):
+        if not isinstance(unite, dict):
+            continue
+        copie = dict(unite)
+        produit = par_unite.get(str(unite.get("id")))
+        if produit is not None:
+            bloc = _contenu_ia(dict(produit.get("contenu") or {}))
+            if bloc:
+                copie["ia"] = bloc
+            copie["reason"] = str(produit.get("raison") or "").strip()
+            copie["generatedBy"] = "agent"
+        nouvelles.append(copie)
+
+    #: Le parcours garde ses **décisions** : durée totale, seuils, critères
+    #: de fin, plan d'étude, intitulé, résumé et objectifs. Seul le contenu
+    #: des unités change.
+    return {
+        **programme,
+        cle: nouvelles,
+        "iaContent": {
+            "model": model,
+            "runId": run_id,
+            "at": training_content.iso_timestamp(),
+            "origin": "AGENT",
+        },
+    }
+
+
 def assembler_programme(
     programme: dict[str, Any],
     plan: dict[str, Any],

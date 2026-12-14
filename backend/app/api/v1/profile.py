@@ -28,8 +28,8 @@ from app.schemas.profile import (
     RelanceOut,
     SkillHistoryOut,
 )
-from app.schemas.skills import GapOut, SkillsOverview
-from app.services import analysis, collection, cv, interview
+from app.schemas.skills import GapOut, MarketRequirementOut, SkillsOverview
+from app.services import analysis, collection, cv, interview, market
 from app.services.origines import contenus_du_collaborateur
 from app.services.origines import resume as resume_origines
 from app.services.profile import (
@@ -400,6 +400,39 @@ def lire_ecarts(
 ) -> list[GapOut]:
     """Écarts actionnables du collaborateur connecté."""
     return ecarts_du_collaborateur(session, employee_id)
+
+
+@router.get("/ecarts/{gap_id}/exigences-marche", response_model=list[MarketRequirementOut])
+def lire_exigences_marche(
+    gap_id: UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> list[MarketRequirementOut]:
+    """Exigences professionnelles du marché, pour un écart du collaborateur.
+
+    Chaque exigence porte **sa source** : l'adresse, la date de
+    publication, la date de consultation, et le modèle qui l'a formulée.
+
+    La liste est **vide** quand la veille métier n'a rien établi pour cette
+    compétence : c'est un état normal, et l'interface le dit. Une exigence
+    n'est jamais déduite, reconstituée ou estimée par le serveur.
+    """
+    from app.services import training
+
+    try:
+        gap = training.gap_du_collaborateur(session, employee_id, gap_id)
+    except training.UnknownGap as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Écart introuvable.",
+        ) from error
+    skill = session.get(Skill, gap.skill_id)
+    if skill is None:
+        return []
+    return [
+        MarketRequirementOut(**exigence)
+        for exigence in market.exigences_pour_ecart(session, skill.code)
+    ]
 
 
 @router.get("/origines", response_model=OriginsOut)

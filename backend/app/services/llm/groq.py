@@ -218,6 +218,7 @@ class GroqFournisseur:
 
     def _appeler(self, requete: RequeteLLM, identifiant: str) -> ReponseLLM:
         """Un appel, avec reprises bornées."""
+        self._verifier_taille(requete)
         charge = self._charge(requete, identifiant)
         tentatives = 0
         while True:
@@ -274,6 +275,24 @@ class GroqFournisseur:
                     f"Le modele LLM « {identifiant} » n'est pas accessible sur ce compte."
                 )
 
+            if reponse.status_code == 413 and self._est_quota_tokens(reponse):
+                # Le compte a atteint son plafond de tokens **par minute** :
+                # la requête est bonne, c'est le débit qui est épuisé. Le
+                # travail n'est pas perdu : il repart au tour suivant, une
+                # fois la minute reconstituée.
+                self.breaker.enregistrer_echec()
+                delai = self._delai_retry_after(reponse)
+                journal.warning(
+                    "quota de tokens par minute atteint (%s), reprise dans %.0fs",
+                    identifiant,
+                    delai,
+                )
+                raise QuotaDepasse(
+                    "Le quota de tokens par minute du fournisseur est atteint ; "
+                    f"une nouvelle tentative est possible dans {delai:.0f}s.",
+                    delai_s=delai,
+                )
+
             if reponse.status_code >= 500:
                 self.breaker.enregistrer_echec()
                 if tentatives > self.max_retries:
@@ -284,11 +303,35 @@ class GroqFournisseur:
                 self._attendre(tentatives)
                 continue
 
+            if reponse.status_code == 400 and self._est_sortie_invalide(reponse):
+                # La **requête** est bonne : c'est la **génération** qui
+                # n'a pas produit un document conforme au schéma. Le
+                # fournisseur le dit lui-même (« Please adjust your
+                # prompt ») : rejouer le même lot avec la même consigne
+                # produit une autre génération, souvent conforme. Le
+                # travail n'est donc pas perdu.
+                if tentatives > self.max_retries:
+                    raise ErreurLLM(
+                        "Le fournisseur LLM n'a pas produit de document conforme "
+                        "au schéma demandé.",
+                        code="REQUETE_REFUSEE",
+                    )
+                journal.warning(
+                    "sortie du fournisseur non conforme au schema, nouvelle "
+                    "tentative (%d/%d)",
+                    tentatives,
+                    self.max_retries,
+                )
+                self._attendre(tentatives)
+                continue
+
             # 4xx autre que 429 : la requête est mauvaise, rejouer ne
             # servirait à rien.
             self.breaker.enregistrer_echec()
+            motif = self._motif_refus(reponse)
             raise ErreurLLM(
-                f"Le fournisseur LLM a refuse la requete ({reponse.status_code}).",
+                f"Le fournisseur LLM a refuse la requete ({reponse.status_code})"
+                + (f" : {motif}" if motif else "."),
                 code="REQUETE_REFUSEE",
             )
 
@@ -302,6 +345,15 @@ class GroqFournisseur:
         }
         if requete.seed is not None:
             charge["seed"] = requete.seed
+        effort = settings.llm_reasoning_effort_table.get(identifiant)
+        if effort:
+            # Les modèles de raisonnement consomment le budget de tokens
+            # **avant** de répondre : sans réglage, un lot structuré peut
+            # être entièrement consommé par le raisonnement, et la réponse
+            # arrive tronquée — ou pas du tout. Le paramètre n'est envoyé
+            # qu'aux modèles qui le déclarent dans la table de
+            # configuration.
+            charge["reasoning_effort"] = effort
         if requete.schema is not None:
             charge["response_format"] = {
                 "type": "json_schema",
@@ -312,6 +364,53 @@ class GroqFournisseur:
                 },
             }
         return charge
+
+    # -- Taille de la requête ------------------------------------------------
+
+    @staticmethod
+    def _tokens_estimes(requete: RequeteLLM) -> int:
+        """Nombre de tokens **estimés** pour l'entrée de la requête.
+
+        L'estimation est **prudente** : elle survole volontairement le
+        nombre réel de tokens, pour que la vérification de taille refuse
+        une requête *avant* le réseau, plutôt que de la laisser refusée
+        par le fournisseur avec un message opaque.
+
+        Le ratio retenu est de trois caractères par token : le français
+        technique et le JSON en produisent un peu plus que la moyenne
+        anglaise. Un surplus de tokens ne coûte qu'un appel refusé de
+        plus ; un déficit ferait échouer la génération.
+        """
+        total = 0
+        for message in requete.messages:
+            total += len(str(message.get("content") or ""))
+        if requete.schema is not None:
+            total += len(json.dumps(requete.schema, ensure_ascii=False))
+        return int(total / 3.0) + 64
+
+    def _verifier_taille(self, requete: RequeteLLM) -> None:
+        """Refuse une requête qui ne peut pas passer le plafond du compte.
+
+        Le palier gratuit compte **les tokens d'entrée et les tokens de
+        sortie demandés** dans le plafond de tokens par minute : une
+        requête qui demande trop de tokens de sortie est refusée par le
+        fournisseur, avec un message que le collaborateur ne verrait
+        jamais.
+
+        Le serveur le refuse **avant** l'appel, avec un code explicite :
+        c'est à l'agent de réduire son lot, pas au fournisseur de décider.
+        """
+        plafond = int(settings.llm_minute_token_budget)
+        estimes = self._tokens_estimes(requete)
+        if estimes + int(requete.max_tokens) <= plafond:
+            return
+        raise ErreurLLM(
+            "La requête dépasse le plafond de tokens par minute du compte : "
+            f"environ {estimes} tokens d'entrée et {requete.max_tokens} "
+            f"tokens de sortie demandés, pour un plafond de {plafond}. "
+            "Le lot de travail est trop grand : il doit être réduit.",
+            code="DEMANDE_TROP_LARGE",
+        )
 
     def _entetes(self) -> dict[str, str]:
         """En-têtes de la requête, clé comprise.
@@ -376,6 +475,80 @@ class GroqFournisseur:
         # Repli : un délai fixe et borné. On ne boucle pas indéfiniment
         # sur un quota épuisé.
         return 60.0
+
+    @staticmethod
+    def _est_sortie_invalide(reponse: httpx.Response) -> bool:
+        """Vrai si le refus 400 porte sur la **sortie**, pas la requête.
+
+        Groq répond `400` avec le code `json_validate_failed` quand la
+        génération n'a pas produit un document conforme au schéma
+        demandé. La requête est alors parfaitement acceptable : c'est la
+        réponse qui ne l'est pas. Rejouer le même lot est donc utile — un
+        400 dû à une requête malformée, lui, échouera encore.
+        """
+        try:
+            corps = reponse.json()
+        except ValueError:
+            return False
+        if not isinstance(corps, dict):
+            return False
+        erreur = corps.get("error")
+        if not isinstance(erreur, dict):
+            return False
+        code = str(erreur.get("code") or "").strip().lower()
+        if code in ("json_validate_failed", "failed_generation"):
+            return True
+        message = str(erreur.get("message") or "").strip().lower()
+        return "validate json" in message or "failed to validate" in message
+
+    @staticmethod
+    def _motif_refus(reponse: httpx.Response) -> str:
+        """Motif **technique** du refus, sans le contenu produit.
+
+        Le fournisseur explique *pourquoi* il refuse : un type de
+        validation, un code d'erreur, un paramètre en cause. Ces
+        informations sont techniques et ne disent rien du contenu
+        rédigé : elles peuvent donc être journalisées, contrairement à la
+        production elle-même, qui n'est jamais recopiée.
+        """
+        try:
+            corps = reponse.json()
+        except ValueError:
+            return ""
+        if not isinstance(corps, dict):
+            return ""
+        erreur = corps.get("error")
+        if not isinstance(erreur, dict):
+            return ""
+        morceaux = [
+            str(erreur.get("type") or "").strip(),
+            str(erreur.get("code") or "").strip(),
+        ]
+        morceaux = [morceau for morceau in morceaux if morceau]
+        return " / ".join(morceaux)[:200]
+
+    @staticmethod
+    def _est_quota_tokens(reponse: httpx.Response) -> bool:
+        """Vrai si le refus 413 porte sur le **débit de tokens**.
+
+        Groq répond `413` quand la requête dépasse le plafond de tokens
+        par minute du compte. Le corps de la réponse le dit : c'est ce qui
+        distingue un quota épuisé — la requête est bonne, elle attendra —
+        d'une requête mal formée — qui ne repassera jamais.
+        """
+        try:
+            corps = reponse.json()
+        except ValueError:
+            return False
+        if not isinstance(corps, dict):
+            return False
+        erreur = corps.get("error")
+        if not isinstance(erreur, dict):
+            return False
+        if str(erreur.get("type") or "").strip().lower() == "tokens":
+            return True
+        code = str(erreur.get("code") or "").strip().lower()
+        return "token" in code
 
     def _attendre(self, tentative: int) -> None:
         """Attente exponentielle bornée entre deux tentatives."""

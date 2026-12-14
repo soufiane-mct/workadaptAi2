@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
 import { Milestone, ProjectProgram, StepEvidence } from '../../core/models';
 import { StepVerdict } from './step-verdict';
+import { IaContent } from './ia-content';
 import { WorkspaceBase } from './workspace-base';
 
 @Component({
   selector: 'wa-project-workspace',
-  imports: [StepVerdict],
+  imports: [IaContent, StepVerdict],
   template: `
     <div class="project">
       <section class="board">
@@ -56,6 +57,10 @@ import { WorkspaceBase } from './workspace-base';
                 <span class="material-symbols-outlined">lightbulb</span>
                 <span><strong>Pourquoi ce jalon :</strong> {{ raison }}</span>
               </p>
+            }
+
+            @if (current.ia) {
+              <wa-ia-content [content]="current.ia" />
             }
 
             <h3 class="sub">Tâches du jalon</h3>

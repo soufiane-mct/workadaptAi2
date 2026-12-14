@@ -451,6 +451,64 @@ export interface InferenceDivergence {
   texte: string;
 }
 
+/**
+ * Une exigence du **marché** citée par l'inférence, avec sa source.
+ *
+ * Elle est conservée **à part** des faits : un fait vient du poste du
+ * collaborateur, une exigence vient du marché. Les confondre serait
+ * mentir sur la provenance de l'analyse.
+ */
+export interface InferenceMarketSource {
+  /** Identifiant de l'exigence, tel que le serveur l'a fourni. */
+  id: string;
+  /** Ce que cette exigence implique pour cet écart. */
+  portee: string;
+  /** L'exigence elle-même, reformulée par le serveur depuis sa source. */
+  exigence: string;
+  /** URL de la source qui l'établit. */
+  sourceUrl: string;
+  /** Date de publication de la source, quand elle est connue. */
+  sourceDate?: string | null;
+  /** Importance selon le marché. */
+  importance: string;
+}
+
+/**
+ * Exigence professionnelle du marché, avec sa provenance complète.
+ *
+ * Les deux dates sont conservées — la date de **publication** de la source
+ * et la date de **consultation** — parce qu'elles ne disent pas la même
+ * chose.
+ */
+export interface MarketRequirement {
+  /** Identifiant stable de l'exigence : c'est lui que l'analyse cite. */
+  id: string;
+  /** Code de la compétence concernée. */
+  skillCode: string;
+  /** Libellé de la compétence. */
+  competenceLabel: string;
+  /** L'exigence elle-même. */
+  exigence: string;
+  /** Nature : technologie, cadre, outil, pratique, exigence. */
+  nature: string;
+  /** Importance : critique, importante, émergente. */
+  importance: string;
+  /** Pourquoi cette exigence compte. */
+  explicite: string;
+  /** URL de la source — elle est obligatoire. */
+  sourceUrl: string;
+  /** Titre de la source. */
+  sourceTitle: string;
+  /** Date de publication de la source, quand elle est connue. */
+  sourceDate?: string | null;
+  /** Date de consultation de la source. */
+  retrievedAt?: string | null;
+  /** Fournisseur ayant fourni la source. */
+  provider: string;
+  /** Modèle réellement utilisé pour formuler l'exigence. */
+  model?: string | null;
+}
+
 export interface SkillGap {
   /** Employé propriétaire de l'écart. */
   employeeId: string;
@@ -486,6 +544,14 @@ export interface SkillGap {
   inferenceAt?: string | null;
   /** Faits **cités** par l'inférence, avec leur portée. */
   inferenceSources?: InferenceSource[];
+  /**
+   * Exigences du **marché** citées par l'inférence, avec leur portée et
+   * leur source.
+   *
+   * Absentes d'une analyse produite avant la veille métier : l'interface
+   * ne comble jamais le vide.
+   */
+  inferenceMarket?: InferenceMarketSource[];
   /** Divergence détectée par le serveur, quand il y en a une. */
   inferenceDivergence?: InferenceDivergence | null;
   /**
@@ -683,6 +749,67 @@ export interface ComplementaryActivity {
  */
 export type ProgramOrigin = 'DETERMINISTE' | 'AGENT';
 
+/**
+ * Contenu pédagogique rédigé par un agent pour une unité.
+ *
+ * Ce contenu est **ajouté** au parcours déterministe : il ne le remplace
+ * pas. Les durées, les seuils de maîtrise, les critères de validation et
+ * le volume restent ceux du serveur — un agent n'a aucun droit sur eux.
+ *
+ * Un champ absent est un champ qui **ne concernait pas** le format
+ * demandé : il n'est pas un champ vide, et l'interface ne comble jamais le
+ * vide.
+ */
+export interface UnitIaContent {
+  /** Ce que le collaborateur va faire dans cette unité, formulé pour lui. */
+  resume?: string;
+  /** Notions clés, reformulées. */
+  notions?: string[];
+  /** Consignes ou étapes, à l'impératif. */
+  consignes?: string[];
+  /** Exemples concrets, tirés du métier. */
+  exemples?: string[];
+  /** Questions à poser au collaborateur. */
+  questions?: string[];
+  /** Indices progressifs. */
+  indices?: string[];
+  /** Critères de réussite attendus. */
+  criteres?: string[];
+  /** Signaux observables dans une situation. */
+  signaux?: string[];
+  /** Relances socratiques. */
+  prompts?: string[];
+  /** Explications graduées, de la plus simple à la plus exigeante. */
+  niveauxExplication?: string[];
+  /** Énoncé de l'exercice. */
+  exercice?: string;
+  /** Ce qui est attendu dans la réponse à l'exercice. */
+  attentesExercice?: string[];
+  /** Objectif collectif de l'itération. */
+  objectifEquipe?: string;
+  /** Contribution individuelle attendue. */
+  tacheIndividuelle?: string;
+  /** Livrable à produire. */
+  livrable?: string;
+}
+
+/**
+ * Métadonnées du contenu rédigé par un agent.
+ *
+ * Elles disent **qui** a écrit le contenu, **quand**, et avec **quel
+ * modèle** : l'interface ne les déduit jamais du texte affiché.
+ */
+export interface ProgramAiContent {
+  /** Modèle réellement utilisé. */
+  model: string | null;
+  /** Exécution d'agent à l'origine du contenu. */
+  runId: string | null;
+  /** Date de production du contenu. */
+  at: string;
+  /** Origine du contenu : toujours un agent. */
+  origin: 'AGENT';
+}
+
 interface ProgramBase {
   id: string;
   requestId: string;
@@ -715,6 +842,13 @@ interface ProgramBase {
   generatorRunId?: string;
   /** Modèle **réellement** utilisé par l'agent, si le parcours est composé. */
   generatorModel?: string;
+  /**
+   * Contenu rédigé par l'agent pour les unités du parcours.
+   *
+   * Absent d'un parcours écrit par les règles du serveur : l'interface ne
+   * montre un contenu d'agent que lorsqu'il existe réellement.
+   */
+  iaContent?: ProgramAiContent;
 }
 
 /**
@@ -766,6 +900,13 @@ export interface MultimediaEpisode {
    * du serveur : l'interface ne fabrique jamais de justification.
    */
   reason?: string;
+  /**
+   * Contenu pédagogique rédigé par un agent pour cette unité.
+   *
+   * Absent d'un parcours écrit par les règles du serveur : l'interface ne
+   * montre un contenu d'agent que lorsqu'il existe réellement.
+   */
+  ia?: UnitIaContent;
 }
 
 export interface MultimediaProgram extends ProgramBase {
@@ -787,6 +928,13 @@ export interface DrillSet {
   estimatedMinutes: number;
   /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
   reason?: string;
+  /**
+   * Contenu pédagogique rédigé par un agent pour cette unité.
+   *
+   * Absent d'un parcours écrit par les règles du serveur : l'interface ne
+   * montre un contenu d'agent que lorsqu'il existe réellement.
+   */
+  ia?: UnitIaContent;
 }
 
 export interface InteractiveProgram extends ProgramBase {
@@ -810,6 +958,13 @@ export interface Lab {
   estimatedMinutes: number;
   /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
   reason?: string;
+  /**
+   * Contenu pédagogique rédigé par un agent pour cette unité.
+   *
+   * Absent d'un parcours écrit par les règles du serveur : l'interface ne
+   * montre un contenu d'agent que lorsqu'il existe réellement.
+   */
+  ia?: UnitIaContent;
 }
 
 export interface PracticalProgram extends ProgramBase {
@@ -830,6 +985,13 @@ export interface Milestone {
   estimatedMinutes: number;
   /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
   reason?: string;
+  /**
+   * Contenu pédagogique rédigé par un agent pour cette unité.
+   *
+   * Absent d'un parcours écrit par les règles du serveur : l'interface ne
+   * montre un contenu d'agent que lorsqu'il existe réellement.
+   */
+  ia?: UnitIaContent;
 }
 
 export interface ProjectProgram extends ProgramBase {
@@ -857,6 +1019,13 @@ export interface SimulationScenario {
   estimatedMinutes: number;
   /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
   reason?: string;
+  /**
+   * Contenu pédagogique rédigé par un agent pour cette unité.
+   *
+   * Absent d'un parcours écrit par les règles du serveur : l'interface ne
+   * montre un contenu d'agent que lorsqu'il existe réellement.
+   */
+  ia?: UnitIaContent;
 }
 
 export interface SimulationProgram extends ProgramBase {
@@ -879,6 +1048,47 @@ export interface TutorSession {
   estimatedMinutes: number;
   /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
   reason?: string;
+  /**
+   * Contenu pédagogique rédigé par un agent pour cette unité.
+   *
+   * Absent d'un parcours écrit par les règles du serveur : l'interface ne
+   * montre un contenu d'agent que lorsqu'il existe réellement.
+   */
+  ia?: UnitIaContent;
+}
+
+/** Un tour de conversation avec le tuteur. */
+export interface TutorTurn {
+  id: string;
+  unitId: string;
+  role: 'COLLABORATEUR' | 'TUTEUR';
+  contenu: string;
+  indices: string[];
+  /** Exercice supplémentaire proposé par le tuteur. */
+  exerciceSupplementaire: { prompt: string; attendus: string[]; indices: string[] } | null;
+  /**
+   * Signal de compréhension : ce que le tuteur a compris de la réponse.
+   *
+   * Ce n'est **pas** un niveau : la maîtrise se prouve par une
+   * évaluation, et l'évaluation appartient au serveur.
+   */
+  comprehension: string | null;
+  agentRunId: string | null;
+  at: string | null;
+}
+
+/** Conversation du tuteur sur une unité, et état de l'agent. */
+export interface TutorConversation {
+  requestId: string;
+  unitId: string;
+  /** Tours de la conversation, du plus ancien au plus récent. */
+  tours: TutorTurn[];
+  /** Contexte de l'unité : objectif et notions. */
+  unite: Record<string, unknown>;
+  /** État de l'agent tuteur. */
+  agent: Record<string, unknown>;
+  /** Message lisible, destiné à l'interface. */
+  message: string;
 }
 
 export interface AiTutoredProgram extends ProgramBase {
@@ -901,6 +1111,13 @@ export interface TeamSprint {
   estimatedMinutes: number;
   /** Raison de présence de l'unité (agent formateur, validée par le serveur). */
   reason?: string;
+  /**
+   * Contenu pédagogique rédigé par un agent pour cette unité.
+   *
+   * Absent d'un parcours écrit par les règles du serveur : l'interface ne
+   * montre un contenu d'agent que lorsqu'il existe réellement.
+   */
+  ia?: UnitIaContent;
 }
 
 export interface CollaborativeProgram extends ProgramBase {

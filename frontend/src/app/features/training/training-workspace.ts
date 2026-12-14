@@ -106,6 +106,25 @@ export class TrainingWorkspace {
   /** Une recomposition est-elle en cours de demande ? */
   readonly recomposing = signal(false);
 
+  /**
+   * Un contenu pédagogique peut être rédigé tant que le parcours n'est
+   * pas commencé.
+   *
+   * Un parcours en cours n'est jamais réécrit : la progression créditée
+   * porterait alors sur un autre contenu.
+   */
+  readonly canWriteContent = computed(() => {
+    const status = this.request()?.status;
+    return (
+      status === 'PENDING' || status === 'CHANGES_REQUESTED' || status === 'APPROVED'
+    );
+  });
+
+  /** Message affiché après une demande de contenu. */
+  readonly contentMessage = signal('');
+  /** Une demande de contenu est-elle en cours ? */
+  readonly writingContent = signal(false);
+
   readonly canSubmitCapstone = computed(
     () =>
       this.completion().missingUnits.length === 0 &&
@@ -141,6 +160,21 @@ export class TrainingWorkspace {
     const result = await this.data.regenerateTrainingProgram(this.requestId());
     this.recomposeMessage.set(result.message);
     this.recomposing.set(false);
+  }
+
+  /**
+   * Demande à l'agent formateur de rédiger le contenu des unités.
+   *
+   * L'appel au modèle se fait **côté serveur**, dans le worker : le
+   * navigateur ne joint aucun modèle et n'appelle aucun fournisseur.
+   * Tant que l'agent n'a rien produit, le parcours écrit par les règles
+   * du serveur reste appliqué.
+   */
+  async writeContent(): Promise<void> {
+    this.writingContent.set(true);
+    const result = await this.data.requestTrainingAiContent(this.requestId());
+    this.contentMessage.set(result.message);
+    this.writingContent.set(false);
   }
 
   async submitCapstone(): Promise<void> {

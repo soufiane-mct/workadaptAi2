@@ -8,11 +8,12 @@ import {
   StepEvidence,
 } from '../../core/models';
 import { StepVerdict } from './step-verdict';
+import { IaContent } from './ia-content';
 import { WorkspaceBase } from './workspace-base';
 
 @Component({
   selector: 'wa-interactive-workspace',
-  imports: [StepVerdict],
+  imports: [IaContent, StepVerdict],
   template: `
     <div class="ws-body">
       <aside class="ws-panel">
@@ -64,6 +65,10 @@ import { WorkspaceBase } from './workspace-base';
               <span class="material-symbols-outlined">lightbulb</span>
               <span><strong>Pourquoi ce deck :</strong> {{ raison }}</span>
             </p>
+          }
+
+          @if (current.ia) {
+            <wa-ia-content [content]="current.ia" />
           }
 
           <section class="ws-panel">

@@ -78,6 +78,33 @@
         </section>
       }
 
+      @if (canWriteContent()) {
+        <section class="ws-panel">
+          <h2>Contenu personnalisé</h2>
+          <p class="ws-panel__sub">
+            Un agent formateur peut **rédiger** le contenu de chaque unité pour vous :
+            consignes, exemples, questions, exercices et corrections attendues. Les durées, les
+            seuils de maîtrise et les critères de validation restent ceux du serveur — seul le
+            texte change. Le parcours écrit par les règles du serveur reste appliqué tant que
+            l’agent n’a rien produit de valide.
+          </p>
+          <div class="ws-actions">
+            <button
+              class="btn"
+              type="button"
+              [disabled]="writingContent()"
+              (click)="writeContent()"
+            >
+              <span class="material-symbols-outlined">edit_note</span>
+              {{ writingContent() ? 'Demande envoyée…' : 'Demander un contenu personnalisé' }}
+            </button>
+          </div>
+          @if (contentMessage()) {
+            <p class="wa-small" style="margin: 10px 0 0">{{ contentMessage() }}</p>
+          }
+        </section>
+      }
+
       @if (canStart()) {
         <section class="ws-panel start">
           <div>

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
 import { CollaborativeProgram, StepEvidence, TeamSprint } from '../../core/models';
 import { StepVerdict } from './step-verdict';
+import { IaContent } from './ia-content';
 import { WorkspaceBase } from './workspace-base';
 
 interface CollaborativeUnitState {
@@ -11,7 +12,7 @@ interface CollaborativeUnitState {
 
 @Component({
   selector: 'wa-collaborative-workspace',
-  imports: [StepVerdict],
+  imports: [IaContent, StepVerdict],
   template: `
     <div class="coop">
       <section class="ws-panel sprint-bar">
@@ -57,6 +58,10 @@ interface CollaborativeUnitState {
                   <span class="material-symbols-outlined">lightbulb</span>
                   <span><strong>Pourquoi ce sprint :</strong> {{ raison }}</span>
                 </p>
+              }
+
+              @if (current.ia) {
+                <wa-ia-content [content]="current.ia" />
               }
 
               <h3 class="sub">Rôles et responsabilités</h3>

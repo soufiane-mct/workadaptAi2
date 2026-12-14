@@ -243,7 +243,20 @@ def deposer_analyse_quotidienne(
         if inference.en_cache(gap, empreinte):
             resultat.ecarts_en_cache += 1
             continue
-        catalogue.append(inference.catalogue_ecart(skill, gap, faits, divergence, empreinte))
+        #: Les exigences du **marché** connues pour cette compétence sont
+        #: jointes au catalogue : l'agent peut alors comparer l'écart à ce
+        #: que le monde attend aujourd'hui, et le serveur vérifie chaque
+        #: exigence citée.
+        catalogue.append(
+            inference.catalogue_ecart(
+                skill,
+                gap,
+                faits,
+                divergence,
+                empreinte,
+                inference.exigences_de_marche(session, skill.code),
+            )
+        )
         cibles[empreinte] = str(gap.id)
 
     resultat.ecarts_a_analyser = len(catalogue)

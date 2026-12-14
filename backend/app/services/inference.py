@@ -182,15 +182,20 @@ def hash_ecart(
     target_level: int,
     faits: list[FaitEcart],
     divergence: str | None,
+    exigences: list[str] | None = None,
 ) -> str:
     """Empreinte du **contenu** d'un écart.
 
     C'est la clé de cache de l'analyse quotidienne : à contenu identique —
-    même compétence, mêmes niveaux, mêmes faits, même divergence — l'inférence
-    n'est pas régénérée. À contenu modifié, elle l'est.
+    même compétence, mêmes niveaux, mêmes faits, même divergence, mêmes
+    exigences de marché — l'inférence n'est pas régénérée. À contenu
+    modifié, elle l'est.
 
     L'empreinte porte les **identifiants** des faits, pas leur libellé : un
-    libellé qui change ne doit pas faire régénérer une inférence.
+    libellé qui change ne doit pas faire régénérer une inférence. Elle
+    porte de même les **identifiants** des exigences de marché : quand le
+    marché change, l'analyse doit être refaite — c'est tout l'intérêt de la
+    veille.
     """
     charge = {
         "competence": str(code),
@@ -198,9 +203,36 @@ def hash_ecart(
         "cible": int(target_level),
         "faits": sorted(f"{fait.source}:{fait.id}" for fait in faits),
         "divergence": divergence or "",
+        "exigences": sorted(str(identifiant) for identifiant in (exigences or [])),
     }
     brut = json.dumps(charge, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(brut.encode("utf-8")).hexdigest()
+
+
+def exigences_de_marche(session: Session, code: str) -> list[dict[str, Any]]:
+    """Exigences de marché connues pour une compétence, prêtes pour l'agent.
+
+    Chaque exigence porte son **identifiant**, son texte, sa nature, son
+    importance et **sa source** : l'agent cite l'identifiant, et le
+    serveur vérifie ensuite que cet identifiant fait bien partie de ce
+    qu'il a proposé.
+    """
+    from app.services import market
+
+    resultats: list[dict[str, Any]] = []
+    for ligne in market.exigences_pour_competence(session, code):
+        resultats.append(
+            {
+                "id": ligne.exigence_hash,
+                "exigence": ligne.exigence,
+                "nature": ligne.nature,
+                "importance": ligne.importance,
+                "source_url": ligne.source_url,
+                "source_title": ligne.source_title,
+                "source_date": ligne.source_date.isoformat() if ligne.source_date else None,
+            }
+        )
+    return resultats
 
 
 def cible_ecart(
@@ -221,12 +253,14 @@ def cible_ecart(
         )
     faits = faits_du_gap(session, gap, skill.code)
     divergence = divergence_de(faits)
+    exigences = exigences_de_marche(session, skill.code)
     empreinte = hash_ecart(
         code=skill.code,
         current_level=gap.current_level,
         target_level=gap.target_level,
         faits=faits,
         divergence=divergence,
+        exigences=[str(exigence["id"]) for exigence in exigences],
     )
     return skill, faits, divergence, empreinte
 
@@ -237,12 +271,19 @@ def catalogue_ecart(
     faits: list[FaitEcart],
     divergence: str | None,
     empreinte: str,
+    exigences: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Entrée du catalogue transmise au modèle.
 
     Elle ne contient **rien** de personnel : ni matricule, ni nom, ni e-mail.
-    Elle porte la compétence, les niveaux, les faits datés et la divergence
-    que le serveur a détectée.
+    Elle porte la compétence, les niveaux, les faits datés, la divergence
+    que le serveur a détectée, et les **exigences du marché** connues pour
+    cette compétence, avec leurs sources.
+
+    Les exigences sont transmises pour que l'agent puisse **comparer** : il
+    peut dire ce que le marché attend de cette compétence et ce que le
+    collaborateur ne satisfait pas encore. Il ne peut pas en inventer : le
+    serveur vérifie chaque identifiant cité.
     """
     return {
         "id": empreinte,
@@ -263,6 +304,7 @@ def catalogue_ecart(
             for fait in faits
         ],
         "divergence": divergence,
+        "exigences_marche": list(exigences or []),
     }
 
 
@@ -275,7 +317,12 @@ def valider_inference(inference: dict[str, Any], cible: dict[str, Any]) -> dict[
     2. la cible annoncée est **celle du serveur** ;
     3. au moins un fait est cité ;
     4. chaque fait cité appartient bien à cet écart ;
-    5. la divergence annoncée n'est pas inventée.
+    5. la divergence annoncée n'est pas inventée ;
+    6. chaque exigence de marché citée fait partie de celles que le
+       serveur a proposées pour cet écart ;
+    7. chaque nouvel outil cité est un outil que le marché a signalé ;
+    8. une obsolescence n'est annoncée que si elle s'appuie sur une
+       exigence sourcée.
     """
     ecart = str(inference.get("ecart") or "").strip()
     if ecart != str(cible.get("id") or ""):
@@ -314,6 +361,72 @@ def valider_inference(inference: dict[str, Any], cible: dict[str, Any]) -> dict[
             code="DIVERGENCE_INVENTEE",
         )
 
+    #: Les exigences de marché sont **citées**, pas reformulées : le
+    #: serveur ne connaît que celles qu'il a proposées.
+    exigences_connues = {
+        str(exigence.get("id")): exigence
+        for exigence in (cible.get("exigences_marche") or [])
+        if isinstance(exigence, dict)
+    }
+    exigences = inference.get("exigences_marche")
+    cites_exigences: list[dict[str, str]] = []
+    if exigences is not None:
+        if not isinstance(exigences, list):
+            raise InferenceRefusee(
+                "Les exigences de marché citées ne sont pas une liste.",
+                code="EXIGENCE_INCONNUE",
+            )
+        for cite in exigences:
+            identifiant = str((cite or {}).get("exigence") or "").strip()
+            if identifiant not in exigences_connues:
+                raise InferenceRefusee(
+                    "L'inférence cite une exigence de marché que le serveur "
+                    "n'a pas proposée.",
+                    code="EXIGENCE_INCONNUE",
+                )
+            cites_exigences.append(
+                {
+                    "id": identifiant,
+                    "portee": str((cite or {}).get("portee") or "").strip(),
+                    "exigence": str(exigences_connues[identifiant].get("exigence") or ""),
+                    "source_url": str(exigences_connues[identifiant].get("source_url") or ""),
+                    "source_date": exigences_connues[identifiant].get("source_date"),
+                    "importance": str(exigences_connues[identifiant].get("importance") or ""),
+                }
+            )
+
+    #: Les nouveaux outils sont ceux que le marché a **signalés** : un
+    #: outil que le serveur n'a pas vu dans ses sources n'existe pas.
+    outils_connus = {
+        str(exigence.get("exigence") or "").strip()
+        for exigence in exigences_connues.values()
+        if str(exigence.get("nature") or "") == "OUTIL"
+    }
+    nouveaux_outils: list[str] = []
+    outils = inference.get("nouveaux_outils")
+    if outils is not None:
+        if not isinstance(outils, list):
+            raise InferenceRefusee(
+                "Les nouveaux outils annoncés ne sont pas une liste.",
+                code="OUTIL_INCONNU",
+            )
+        for outil in outils:
+            nom = str(outil or "").strip()
+            if nom not in outils_connus:
+                raise InferenceRefusee(
+                    "L'inférence annonce un outil que le marché n'a pas signalé.",
+                    code="OUTIL_INCONNU",
+                )
+            nouveaux_outils.append(nom)
+
+    obsolescence = str(inference.get("obsolescence") or "").strip() or None
+    if obsolescence and not cites_exigences:
+        raise InferenceRefusee(
+            "L'inférence annonce une obsolescence sans citer l'exigence qui "
+            "l'établit.",
+            code="OBSOLESCENCE_INVENTEE",
+        )
+
     return {
         "texte": str(inference.get("texte") or "").strip(),
         "faits": [
@@ -324,6 +437,9 @@ def valider_inference(inference: dict[str, Any], cible: dict[str, Any]) -> dict[
             for cite in cites
         ],
         "divergence": str(divergence).strip() if divergence else None,
+        "exigences_marche": cites_exigences,
+        "nouveaux_outils": nouveaux_outils,
+        "obsolescence": obsolescence,
     }
 
 
@@ -390,6 +506,17 @@ def appliquer(
             "portee": cite["portee"],
         }
         for cite in inference["faits"]
+    ]
+    gap.inference_market = [
+        {
+            "id": cite["id"],
+            "portee": cite["portee"],
+            "exigence": cite["exigence"],
+            "source_url": cite["source_url"],
+            "source_date": cite["source_date"],
+            "importance": cite["importance"],
+        }
+        for cite in inference.get("exigences_marche") or []
     ]
     gap.inference_divergence = (
         {

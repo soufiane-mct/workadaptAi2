@@ -274,6 +274,18 @@ export interface ServerGap {
   inference_at?: string | null;
   /** Faits **cités** par l'inférence, avec leur portée. */
   inference_sources?: { id: string; portee: string }[];
+  /**
+   * Exigences du **marché** citées par l'inférence, avec leur portée et
+   * leur source.
+   */
+  inference_market?: {
+    id: string;
+    portee: string;
+    exigence?: string;
+    source_url?: string;
+    source_date?: string | null;
+    importance?: string;
+  }[];
   /** Divergence détectée par le serveur entre déclaration et observation. */
   inference_divergence?: { nature: string; texte: string } | null;
   /** Version du catalogue des outils utilisée par l'analyse. */
@@ -397,6 +409,87 @@ export interface ServerVeilleDepot {
   jobs: string[];
   bloque: string | null;
   message: string | null;
+}
+
+/**
+ * Exigence professionnelle du marché, avec sa provenance complète.
+ *
+ * Les deux dates sont conservées — la date de **publication** de la source
+ * et la date de **consultation** — parce qu'elles ne disent pas la même
+ * chose. Une exigence sans source n'est jamais renvoyée : le serveur ne
+ * l'écrit pas.
+ */
+export interface ServerMarketRequirement {
+  id: string;
+  skill_code: string;
+  competence_label: string;
+  exigence: string;
+  nature: string;
+  importance: string;
+  explicite: string;
+  source_url: string;
+  source_title: string;
+  source_date: string | null;
+  retrieved_at: string | null;
+  provider: string;
+  model: string | null;
+}
+
+/** Un tour de conversation avec le tuteur, tel que le serveur le sert. */
+export interface ServerTutorTurn {
+  id: string;
+  unit_id: string;
+  role: string;
+  contenu: string;
+  indices: string[];
+  exercice_supplementaire: {
+    prompt: string;
+    attendus: string[];
+    indices: string[];
+  } | null;
+  /** Signal de compréhension : ce n'est **pas** un niveau. */
+  comprehension: string | null;
+  agent_run_id: string | null;
+  at: string | null;
+}
+
+/** Conversation du tuteur sur une unité, et état de l'agent. */
+export interface ServerTutorConversation {
+  request_id: string;
+  unit_id: string;
+  tours: ServerTutorTurn[];
+  unite: Record<string, unknown>;
+  agent: Record<string, unknown>;
+  message: string;
+}
+
+/**
+ * État de l'agent « formateur » (contenu) pour une demande.
+ *
+ * Un travail en attente est dit « en attente » : il n'est jamais présenté
+ * comme un contenu. Un contenu indisponible laisse le parcours
+ * déterministe en place.
+ */
+export interface ServerContentAgent {
+  statut: 'NON_DEMANDE' | 'EN_ATTENTE' | 'EN_COURS' | 'PRET' | 'INDISPONIBLE';
+  message: string;
+  code_erreur: string | null;
+  job_id: string | null;
+  termine_le: string | null;
+  contenu: Record<string, unknown> | null;
+}
+
+/**
+ * État de la veille métier : exigences établies, sources et agent.
+ *
+ * La veille métier porte sur le **marché**, pas sur les personnes : elle
+ * n'énonce que ce que les sources établissent.
+ */
+export interface ServerVeilleMetierEtat {
+  agent: Record<string, unknown>;
+  marche: Record<string, unknown>;
+  exigences: ServerMarketRequirement[];
+  recherche_web: ServerRechercheWebEtat;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1024,6 +1117,15 @@ export abstract class ServerApi {
    */
   abstract launchVeille(input: { requetes_web: string[] }): Promise<ServerVeilleDepot>;
 
+  /**
+   * État de la **veille métier** : ce que le marché attend aujourd'hui,
+   * avec les sources qui l'établissent.
+   *
+   * Elle est distincte de la veille technologique : celle-ci observe les
+   * postes, celle-là consulte les registres publics.
+   */
+  abstract adminVeilleMetier(): Promise<ServerVeilleMetierEtat>;
+
   /* Profil et compétences */
   abstract profile(): Promise<ServerProfile>;
 
@@ -1088,6 +1190,14 @@ export abstract class ServerApi {
    * serveur** ou composé par un **modèle** — et, dans ce cas, lequel, à
    * quelle date et dans quelle version.
    */
+  /**
+   * Exigences professionnelles du marché, pour un écart du collaborateur.
+   *
+   * Chaque exigence porte **sa source** : l'adresse, la date de
+   * publication, la date de consultation, et le modèle qui l'a formulée.
+   */
+  abstract gapMarketRequirements(gapId: string): Promise<ServerMarketRequirement[]>;
+
   abstract origins(): Promise<ServerOrigins>;
 
   /* Collecte */
@@ -1122,6 +1232,43 @@ export abstract class ServerApi {
    * qu'échanger la demande et renvoyer un statut.
    */
   abstract regenerateTrainingProgram(requestId: string): Promise<ServerCurriculumAgent>;
+
+  /**
+   * État du contenu pédagogique rédigé par l'agent pour un parcours.
+   *
+   * Un contenu en préparation est dit « en préparation » : il n'est
+   * jamais présenté comme rédigé.
+   */
+  abstract trainingAiContent(requestId: string): Promise<ServerContentAgent>;
+
+  /**
+   * Demande à l'agent formateur d'écrire le contenu du parcours.
+   *
+   * L'appel au modèle se fait dans le worker : cette méthode ne fait
+   * qu'échanger la demande et renvoyer l'état du travail déposé.
+   */
+  abstract requestTrainingAiContent(requestId: string): Promise<ServerContentAgent>;
+
+  /**
+   * Conversation du tuteur sur une unité.
+   *
+   * Elle est **conservée côté serveur** : elle survit à un rechargement de
+   * page, et le collaborateur la retrouve exactement là où il l'avait
+   * laissée.
+   */
+  abstract tutorConversation(requestId: string, unitId: string): Promise<ServerTutorConversation>;
+
+  /**
+   * Envoie un message au tuteur.
+   *
+   * Le message est conservé immédiatement, avant l'appel au modèle : la
+   * conversation ne perd jamais un tour, même si la réponse échoue.
+   */
+  abstract sendTutorMessage(
+    requestId: string,
+    unitId: string,
+    message: string,
+  ): Promise<ServerTutorConversation>;
 
   abstract trainingProgress(requestId: string): Promise<ServerTrainingProgress>;
 

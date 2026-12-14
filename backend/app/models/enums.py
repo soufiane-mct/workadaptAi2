@@ -212,10 +212,18 @@ class ProposalOrigin(StrEnum):
 
 
 class WebProvider(StrEnum):
-    """Fournisseur de recherche web."""
+    """Fournisseur de recherche web.
+
+    `REGISTRES` est le fournisseur **sans clé** : les registres publics
+    (npm, PyPI, GitHub) sont interrogeables sans compte ni secret. Il
+    n'est pas un moteur de recherche — il ne devine pas une adresse — mais
+    il apporte des **versions courantes datées** de technologies réelles,
+    ce qui suffit à établir l'état actuel du marché pour une compétence.
+    """
 
     BRAVE = "BRAVE"
     TAVILY = "TAVILY"
+    REGISTRES = "REGISTRES"
 
 
 class WebSearchStatus(StrEnum):

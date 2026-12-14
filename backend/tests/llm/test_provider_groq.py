@@ -292,6 +292,235 @@ def test_un_4xx_non_quota_n_est_pas_rejoue() -> None:
 
 
 # --------------------------------------------------------------------------
+# Le plafond de tokens par minute
+#
+# Le palier gratuit compte les tokens d'entrée **et** de sortie dans un
+# plafond par minute. Une requête trop large est refusée par le
+# fournisseur avec un `413` : le serveur doit la reconnaître comme un
+# quota — et non comme une panne — pour que le travail reparte au tour
+# suivant au lieu d'être perdu.
+# --------------------------------------------------------------------------
+
+
+def test_un_413_sur_les_tokens_est_un_quota_et_non_une_panne() -> None:
+    """Un `413` « tokens » est un quota : le travail attend, il ne meurt pas."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        return _reponse(
+            413,
+            corps={
+                "error": {
+                    "message": "Request too large ... Limit 8000, Requested 12825",
+                    "type": "tokens",
+                    "code": "rate_limit_exceeded",
+                }
+            },
+            entetes={"retry-after": "17"},
+        )
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(QuotaDepasse) as erreur:
+        fournisseur.completer(_requete())
+
+    assert erreur.value.code == "QUOTA_ATTEINT"
+    assert erreur.value.delai_s == pytest.approx(17.0)
+    assert appels == 1, "un quota atteint ne doit pas être rejoué dans la seconde"
+
+
+def test_un_413_sans_mention_de_tokens_est_refuse() -> None:
+    """Un `413` qui ne parle pas de tokens reste un refus dur."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        return _reponse(
+            413,
+            corps={"error": {"message": "Payload too large", "type": "request"}},
+        )
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(_requete())
+
+    assert erreur.value.code == "REQUETE_REFUSEE"
+    assert appels == 1
+
+
+def test_une_requete_trop_large_est_refusee_avant_le_reseau() -> None:
+    """Le plafond est vérifié **avant** l'appel : rien ne part à la décharge.
+
+    Le fournisseur compte les tokens d'entrée et les tokens de sortie
+    demandés dans le même plafond. Une requête qui dépasse ce plafond
+    serait refusée par lui ; le serveur le voit **avant**, et le dit avec
+    un code explicite : le lot est trop grand, il doit être réduit.
+    """
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:  # pragma: no cover
+        nonlocal appels
+        appels += 1
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(
+            _requete(
+                messages=[{"role": "user", "content": "x" * 60_000}],
+                max_tokens=4_096,
+            )
+        )
+
+    assert erreur.value.code == "DEMANDE_TROP_LARGE"
+    assert appels == 0, "aucun octet ne doit partir"
+
+
+def test_une_requete_qui_tient_dans_le_plafond_part_normalement() -> None:
+    """Une requête modeste n'est pas refusée par la vérification de taille."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire)
+    reponse = fournisseur.completer(_requete(max_tokens=1_024))
+
+    assert appels == 1
+    assert reponse.tokens_sortie == 40
+
+
+# --------------------------------------------------------------------------
+# Génération non conforme
+#
+# Groq répond `400` quand la génération ne produit pas un document
+# conforme au schéma demandé. La requête est alors bonne : c'est la
+# réponse qui ne l'est pas. Rejouer le lot est utile.
+# --------------------------------------------------------------------------
+
+
+def test_un_400_sur_une_sortie_non_conforme_est_rejoue() -> None:
+    """Une génération non conforme est rejouée, puis peut réussir."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        if appels == 1:
+            return _reponse(
+                400,
+                corps={
+                    "error": {
+                        "message": "Failed to validate JSON. Please adjust your prompt.",
+                        "type": "invalid_request_error",
+                        "code": "json_validate_failed",
+                    }
+                },
+            )
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire, max_retries=2)
+    reponse = fournisseur.completer(_requete())
+
+    assert appels == 2
+    assert reponse.tokens_sortie == 40
+
+
+def test_un_400_de_requete_malformee_n_est_pas_rejoue() -> None:
+    """Un 400 qui ne vient pas de la sortie n'est pas rejoué."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        return _reponse(
+            400,
+            corps={
+                "error": {
+                    "message": "Unsupported parameter: 'foo'.",
+                    "type": "invalid_request_error",
+                    "code": "invalid_parameter",
+                }
+            },
+        )
+
+    fournisseur = _fournisseur(gestionnaire, max_retries=2)
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(_requete())
+
+    assert erreur.value.code == "REQUETE_REFUSEE"
+    assert appels == 1
+
+
+def test_le_motif_du_refus_est_technique_et_sans_contenu() -> None:
+    """Le motif d'un refus est le type et le code : jamais le contenu produit."""
+    appels = 0
+
+    def gestionnaire(_requete: httpx.Request) -> httpx.Response:
+        nonlocal appels
+        appels += 1
+        return _reponse(
+            400,
+            corps={
+                "error": {
+                    "message": "Unsupported parameter",
+                    "type": "invalid_request_error",
+                    "code": "invalid_parameter",
+                    "failed_generation": "un contenu que le collaborateur a écrit",
+                }
+            },
+        )
+
+    fournisseur = _fournisseur(gestionnaire)
+    with pytest.raises(ErreurLLM) as erreur:
+        fournisseur.completer(_requete())
+
+    assert "invalid_request_error" in str(erreur.value)
+    assert "invalid_parameter" in str(erreur.value)
+    assert "un contenu que le collaborateur a écrit" not in str(erreur.value)
+
+
+# --------------------------------------------------------------------------
+# L'effort de raisonnement
+#
+# Les modèles de raisonnement consomment le budget de tokens **avant** de
+# répondre : sans réglage, un lot structuré peut être entièrement
+# consommé par le raisonnement. Le paramètre est piloté par modèle, et
+# n'est envoyé qu'aux modèles qui le déclarent.
+# --------------------------------------------------------------------------
+
+
+def test_l_effort_de_raisonnement_est_envoye_par_modele(monkeypatch) -> None:
+    """Le paramètre va au modèle qui le déclare, et à lui seul."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(
+        settings,
+        "llm_reasoning_effort",
+        '{"openai/gpt-oss-120b": "low"}',
+    )
+    capture: dict = {}
+
+    def gestionnaire(requete: httpx.Request) -> httpx.Response:
+        capture["charge"] = json.loads(requete.content)
+        return _reponse(200)
+
+    fournisseur = _fournisseur(gestionnaire)
+    fournisseur.completer(_requete(modele="openai/gpt-oss-120b"))
+
+    assert capture["charge"]["reasoning_effort"] == "low"
+
+    capture.clear()
+    fournisseur.completer(_requete(modele="qwen/qwen3.8-27b"))
+
+    assert "reasoning_effort" not in capture["charge"]
+
+
+# --------------------------------------------------------------------------
 # Modèle indisponible et repli
 # --------------------------------------------------------------------------
 

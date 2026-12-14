@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import {
   CatalogueProposal,
+  MarketRequirement,
   PROPOSAL_ORIGIN_LABELS,
   PROPOSAL_STATUS_LABELS,
   ProposalStatus,
@@ -294,6 +295,92 @@ import { apiErrorMessage } from '../../core/api/api.contract';
             </div>
           }
         </section>
+
+        <section class="panel">
+          <div class="toolbar" style="margin-bottom: 12px">
+            <h2 style="margin: 0">Veille métier — le marché réel</h2>
+            <div class="toolbar__spacer"></div>
+            <button class="btn" type="button" [disabled]="busy()" (click)="chargerMarche()">
+              <span class="material-symbols-outlined">refresh</span>
+              Actualiser le marché
+            </button>
+          </div>
+          <p class="panel__sub">
+            La veille marché est distincte de la veille technologique : celle-ci observe les
+            postes, celle-là consulte les registres publics (npm, PyPI, GitHub) et énonce ce
+            que le monde attend aujourd’hui de chaque compétence suivie. Chaque exigence porte
+            sa source, sa date de publication, sa date de consultation et le modèle qui l’a
+            formulée. Elle ne modifie ni niveau, ni cible, ni parcours.
+          </p>
+
+          @if (marche().length === 0) {
+            <p class="empty">
+              Aucune exigence de marché n’a encore été établie. La veille s’exécute une fois par
+              jour et par organisation ; elle peut aussi être bloquée par un quota de recherche.
+              Rien n’est simulé en remplacement.
+            </p>
+          } @else {
+            <div class="stat-grid">
+              <div class="stat">
+                <span>Exigences établies</span>
+                <strong>{{ marche().length }}</strong>
+                <small>{{ competencesMarche() }} compétence(s) couverte(s)</small>
+              </div>
+              <div class="stat">
+                <span>Sources distinctes</span>
+                <strong>{{ sourcesMarche() }}</strong>
+                <small>URL réellement consultées</small>
+              </div>
+              <div class="stat">
+                <span>Dernière détection</span>
+                <strong style="font-size: 15px">{{ derniereMarche() }}</strong>
+                <small>Date de la veille</small>
+              </div>
+              <div class="stat">
+                <span>Agent de veille métier</span>
+                <strong>{{ marcheStatut() }}</strong>
+                <small>{{ marcheMessage() }}</small>
+              </div>
+            </div>
+
+            <div class="list" style="margin-top: 14px">
+              @for (exigence of marche(); track exigence.id) {
+                <article class="proposal">
+                  <div class="proposal__head">
+                    <div>
+                      <strong>{{ exigence.exigence }}</strong>
+                      <small class="wa-muted">
+                        {{ exigence.competenceLabel }} · {{ exigence.nature }} ·
+                        {{ exigence.importance }}
+                      </small>
+                    </div>
+                    <div class="chips">
+                      <span class="wa-chip wa-chip--info">{{ exigence.provider }}</span>
+                      @if (exigence.model) {
+                        <span class="wa-chip wa-chip--neutral">{{ exigence.model }}</span>
+                      }
+                    </div>
+                  </div>
+                  <p class="proposal__justification">{{ exigence.explicite }}</p>
+                  <div class="proposal__sources">
+                    <span class="proposal__sources-title">Source</span>
+                    <ul>
+                      <li>
+                        <a [href]="exigence.sourceUrl" target="_blank" rel="noopener noreferrer">
+                          {{ exigence.sourceTitle || exigence.sourceUrl }}
+                        </a>
+                        <span class="wa-muted">
+                          · publiée le {{ exigence.sourceDate ? jour(exigence.sourceDate) : 'date inconnue' }}
+                          · consultée le {{ exigence.retrievedAt ? jour(exigence.retrievedAt) : '—' }}
+                        </span>
+                      </li>
+                    </ul>
+                  </div>
+                </article>
+              }
+            </div>
+          }
+        </section>
       }
     </div>
   `,
@@ -428,12 +515,93 @@ export class VeillePage {
     return toutes.filter((proposition) => proposition.statut === this.filtre());
   });
 
+  /**
+   * Exigences professionnelles du marché, lues depuis le serveur.
+   *
+   * Elles sont vides tant que la veille métier n'a rien établi : c'est un
+   * état normal, et l'interface le dit. Aucune exigence n'est reconstituée
+   * côté navigateur.
+   */
+  readonly marche = signal<MarketRequirement[]>([]);
+  readonly marcheAgent = signal<Record<string, unknown>>({});
+  readonly marcheCompteurs = signal<Record<string, unknown>>({});
+
+  readonly competencesMarche = computed(
+    () => new Set(this.marche().map((exigence) => exigence.skillCode)).size,
+  );
+  readonly sourcesMarche = computed(
+    () => new Set(this.marche().map((exigence) => exigence.sourceUrl)).size,
+  );
+  readonly marcheStatut = computed(() => {
+    const statut = this.marcheAgent()['statut'];
+    return typeof statut === 'string' ? statut : '—';
+  });
+  readonly marcheMessage = computed(() => {
+    const message = this.marcheAgent()['message'];
+    return typeof message === 'string' ? message : '';
+  });
+  readonly derniereMarche = computed(() => {
+    const date = this.marcheCompteurs()['derniere_detection'];
+    return typeof date === 'string' ? this.jour(date) : '—';
+  });
+
   readonly messageOk = computed(() => this.error().length === 0 && this.message().length > 0);
 
   constructor() {
     if (this.serverMode) {
       void this.refresh();
+      void this.chargerMarche();
     }
+  }
+
+  /**
+   * Charge l'état de la veille métier.
+   *
+   * Un échec de lecture laisse les compteurs vides : l'interface ne
+   * montre alors aucune exigence, plutôt qu'une exigence sans source.
+   */
+  async chargerMarche(): Promise<void> {
+    this.busy.set(true);
+    try {
+      const etat = await this.data.loadVeilleMetier();
+      if (!etat) {
+        this.marche.set([]);
+        return;
+      }
+      this.marche.set(
+        (etat.exigences ?? []).map((exigence) => ({
+          id: exigence.id,
+          skillCode: exigence.skill_code,
+          competenceLabel: exigence.competence_label,
+          exigence: exigence.exigence,
+          nature: exigence.nature,
+          importance: exigence.importance,
+          explicite: exigence.explicite,
+          sourceUrl: exigence.source_url,
+          sourceTitle: exigence.source_title,
+          sourceDate: exigence.source_date,
+          retrievedAt: exigence.retrieved_at,
+          provider: exigence.provider,
+          model: exigence.model,
+        })),
+      );
+      this.marcheAgent.set(etat.agent ?? {});
+      this.marcheCompteurs.set(etat.marche ?? {});
+    } catch (error) {
+      this.error.set(apiErrorMessage(error));
+      this.marche.set([]);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Date lisible, en français. */
+  jour(value: string): string {
+    return new Date(value).toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
   }
 
   pendingClass(): string {

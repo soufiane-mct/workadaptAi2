@@ -675,6 +675,82 @@ def appliquer_plan(
     return program
 
 
+# --- Contenu pédagogique rédigé par un agent --------------------------------
+
+
+def appliquer_contenu(
+    session: Session,
+    *,
+    request_id: uuid.UUID,
+    contenu: dict[str, Any],
+    run_id: uuid.UUID,
+) -> Program:
+    """Applique un contenu d'agent au parcours d'une demande.
+
+    Le contenu a déjà passé le **schéma strict**. Il est ici soumis aux
+    **invariants du domaine** : unités connues, couverture complète, raison
+    par unité.
+
+    Le parcours conserve ses **décisions** : durée, seuil, critères de
+    fin, volume. Seul le **texte** change — et le changement est-versionné,
+    comme toute modification d'un parcours.
+
+    Un contenu invalide lève `CurriculumInvalide` : le parcours déterministe
+    reste alors en place, et le collaborateur voit pourquoi l'agent n'a
+    rien produit.
+    """
+    request = demande(session, request_id)
+    program = programme(session, request.id)
+    contenu_courant = dict(program.content)
+
+    modele = None
+    from app.services import inference
+
+    modele = inference.modele_de(session, run_id)
+
+    nouveau = curriculum.assembler_contenu_ia(
+        contenu_courant,
+        contenu,
+        model=modele,
+        run_id=str(run_id),
+    )
+    unites = program_units(nouveau)
+
+    program.content = nouveau
+    program.title = nouveau["title"]
+    program.duration_minutes = sum(unit["minutes"] for unit in unites)
+    program.completion = nouveau["completion"]
+    program.version += 1
+    program.origin = ProgramOrigin.AGENT
+    program.generator_run_id = run_id
+
+    notifications.notifier(
+        session,
+        employee_id=request.employee_id,
+        type=AppNotificationType.TRAINING_SUBMITTED,
+        title=f"Contenu pédagogique enrichi : {nouveau['title']}",
+        message=(
+            f"{request.format.value} · le contenu des {len(unites)} unités a "
+            "été rédigé pour vous et validé par le serveur. Les seuils, les "
+            "critères et les durées sont inchangés."
+        ),
+        audience=["MANAGER", "EMPLOYEE"],
+        link=f"/app/formations/{request.id}",
+    )
+    audit.journaliser(
+        session,
+        actor="Agent formateur (contenu pédagogique)",
+        action="Rédaction du contenu pédagogique",
+        target=str(request.id),
+        detail=(
+            f"{len(unites)} unité(s) enrichies, version {program.version}, "
+            f"modèle {modele or 'non renseigné'}."
+        ),
+        employee_id=request.employee_id,
+    )
+    return program
+
+
 # --- Décision du superviseur ------------------------------------------------
 
 

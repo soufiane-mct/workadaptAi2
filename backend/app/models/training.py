@@ -162,9 +162,87 @@ class TrainingProgress(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class TutorTurn(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
+    """Tour de conversation du tuteur IA, conservé côté serveur.
+
+    Le tuteur est une **conversation réelle** : elle doit survivre à un
+    rechargement de page, à un changement de poste, à un redémarrage du
+    worker. C'est pourquoi chaque tour est une ligne en base, et non un
+    état porté par le navigateur.
+
+    Deux tours de roles distincts sont conservés :
+
+    - `COLLABORATEUR` : ce que le collaborateur a répondu ;
+    - `TUTEUR` : ce que le tuteur a produit, avec l'exécution d'agent qui
+      l'a produit.
+
+    La conversation est **rattachée à une unité** : c'est elle qui donne
+    au tuteur le contexte de la leçon qu'il doit expliquer. Reprendre une
+    formation, c'est donc reprendre la conversation exactement là où elle
+    s'était arrêtée.
+    """
+
+    __tablename__ = "tutor_turns"
+    __table_args__ = (
+        CheckConstraint("role IN ('COLLABORATEUR', 'TUTEUR')", name="tutor_turn_role"),
+        Index("ix_tutor_turns_request_unit", "request_id", "unit_id"),
+        # L'ordre de la conversation est **garanti par le schéma** : deux
+        # tours écrits dans la même transaction portent la même date, et
+        # l'identifiant — un UUID aléatoire — ne peut pas servir de
+        #tie-breaker. Le rang est donc explicite, et unique dans la
+        # conversation.
+        Index(
+            "uq_tutor_turns_request_unit_sequence",
+            "request_id",
+            "unit_id",
+            "sequence",
+            unique=True,
+        ),
+    )
+
+    request_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("training_requests.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    #: Unité de formation concernée : le tuteur parle de ce contenu-là.
+    unit_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    #: Rang du tour dans la conversation, à partir de 1.
+    #:
+    #: C'est lui qui porte l'**ordre** de la conversation : la date de
+    #: création est celle de la transaction, et deux tours écrits dans la
+    #: même transaction la partagent.
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: `COLLABORATEUR` ou `TUTEUR`.
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    #: Contenu du tour : la question, la réponse, l'explication.
+    contenu: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Indices proposés par le tuteur, s'il y en a eu.
+    indices: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
+    #: Exercice supplémentaire proposé, s'il y en a eu un.
+    exercice_supplementaire: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONType,
+        nullable=True,
+        comment="Exercice supplémentaire proposé par le tuteur",
+    )
+    #: Signal de compréhension produit par le tuteur. Il **n'est pas** un
+    #: niveau de compétence : le serveur ne s'en sert que pour piloter la
+    #: progression du parcours.
+    comprehension: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
+        comment="Signal de compréhension produit par le tuteur (jamais un niveau)",
+    )
+    #: Exécution d'agent ayant produit ce tour.
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Exécution d'agent ayant produit ce tour",
+    )
+
+
 class StepEvidence(Base, UUIDPrimaryKeyMixin, TenantMixin):
     """Preuve vérifiée d'une unité de formation."""
-
     __tablename__ = "step_evidence"
 
     request_id: Mapped[uuid.UUID] = mapped_column(

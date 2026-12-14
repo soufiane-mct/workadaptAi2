@@ -27,6 +27,7 @@ import {
   InterviewSession,
   InterviewStep,
   Kpi,
+  MarketRequirement,
   OnboardingProfile,
   PurgeReport,
   ReportExport,
@@ -51,12 +52,13 @@ import {
   TrainingProgram,
   TrainingProgress,
   TrainingRequest,
+  TutorConversation,
   VeilleEtat,
   WorkflowRun,
 } from '../models';
 import { AuthService } from '../auth/auth.service';
 import { ServerDataService } from '../server/server-data.service';
-import { ServerStepEvidence } from '../server/server.contract';
+import { ServerStepEvidence, ServerContentAgent, ServerVeilleMetierEtat } from '../server/server.contract';
 import { AuditService } from './audit.service';
 import { CertificationService } from './certification.service';
 import { CollectionService } from './collection.service';
@@ -1033,6 +1035,101 @@ export class DataService {
       message:
         'La recomposition par un agent n’est disponible qu’en mode serveur : le parcours écrit par les règles du serveur reste appliqué.',
     };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Contenu pédagogique rédigé par un agent
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Demande à l'agent formateur d'écrire le **contenu** du parcours.
+   *
+   * L'appel au modèle se fait côté serveur, dans le worker. Le parcours
+   * déterministe reste appliqué tant que l'agent n'a rien produit : une
+   * demande ne retire jamais le filet de sécurité.
+   */
+  requestTrainingAiContent(requestId: string): MaybePromise<{ ok: boolean; message: string }> {
+    if (this.server) {
+      return this.server
+        .requestTrainingAiContent(requestId)
+        .then((etat) => ({ ok: etat.statut !== 'INDISPONIBLE', message: etat.message }))
+        .catch((error: unknown) => ({
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : 'La rédaction du contenu n’a pas pu être demandée.',
+        }));
+    }
+    return {
+      ok: false,
+      message:
+        'La rédaction du contenu par un agent n’est disponible qu’en mode serveur : le parcours écrit par les règles du serveur reste appliqué.',
+    };
+  }
+
+  /**
+   * État du contenu pédagogique rédigé pour un parcours.
+   *
+   * Un contenu en préparation est dit « en préparation » : il n'est
+   * jamais présenté comme rédigé.
+   */
+  trainingAiContent(requestId: string): MaybePromise<ServerContentAgent | undefined> {
+    return this.server?.trainingAiContent(requestId);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Tuteur conversationnel
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Conversation du tuteur sur une unité.
+   *
+   * Elle est **conservée côté serveur** : elle survit à un rechargement de
+   * page. En mode démonstration, elle est absente : l'interface ne
+   * simule alors **aucun** tuteur, elle affiche simplement qu'il n'y a
+   * pas de service.
+   */
+  tutorConversation(requestId: string, unitId: string): MaybePromise<TutorConversation | undefined> {
+    return this.server?.tutorConversation(requestId, unitId);
+  }
+
+  /**
+   * Envoie un message au tuteur.
+   *
+   * Le message est conservé immédiatement, avant l'appel au modèle : la
+   * conversation ne perd jamais un tour, même si la réponse échoue.
+   */
+  sendTutorMessage(
+    requestId: string,
+    unitId: string,
+    message: string,
+  ): MaybePromise<TutorConversation | undefined> {
+    return this.server?.sendTutorMessage(requestId, unitId, message);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Exigences professionnelles du marché
+   * ------------------------------------------------------------------ */
+
+  /**
+   * Charge l'état de la veille métier.
+   *
+   * Elle porte sur le **marché** : chaque exigence affichée vient d'une
+   * source réellement consultée, et l'interface ne la recompose pas.
+   */
+  loadVeilleMetier(): MaybePromise<ServerVeilleMetierEtat | undefined> {
+    return this.server?.loadVeilleMetier();
+  }
+
+  /**
+   * Exigences professionnelles du marché, pour un écart du collaborateur.
+   *
+   * Chaque exigence porte **sa source** : l'adresse, la date de
+   * publication, la date de consultation, et le modèle qui l'a formulée.
+   */
+  gapMarketRequirements(gapId: string): MaybePromise<MarketRequirement[]> {
+    return this.server?.gapMarketRequirements(gapId) ?? [];
   }
 
   startTraining(requestId: string): MaybePromise<void> {

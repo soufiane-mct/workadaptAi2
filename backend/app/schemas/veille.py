@@ -63,10 +63,20 @@ class CatalogueEtatOut(BaseModel):
 
 
 class RechercheWebEtatOut(BaseModel):
-    """État de la recherche web et de son budget."""
+    """État de la recherche web et de son budget.
+
+    `fournisseur` vaut `REGISTRES` quand aucune clé n'est configurée : les
+    registres publics sont interrogeables sans compte ni secret. Ce n'est
+    pas pour autant une recherche **par mot-clé** : `mot_cle_disponible`
+    dit la vérité sur ce qui est possible.
+    """
 
     fournisseur: str | None = None
     disponible: bool
+    #: Vrai si une recherche par mot-clé est possible (Brave ou Tavily).
+    mot_cle_disponible: bool = False
+    #: Vrai si les registres publics sont interrogeables.
+    registres_disponibles: bool = True
     requetes_jour: int
     requetes_mois: int
     plafond_jour: int
@@ -108,6 +118,28 @@ class VeilleDepotOut(BaseModel):
     jobs: list[str] = Field(default_factory=list)
     bloque: str | None = None
     message: str | None = None
+
+
+class VeilleMetierEtatOut(BaseModel):
+    """État de la veille métier : exigences établies, sources, agent.
+
+    L'administrateur voit **ce qui a été établi** et **d'où** : chaque
+    exigence porte sa source, sa date de publication, sa date de
+    consultation et le modèle qui l'a formulée.
+
+    La veille métier ne modifie **rien** d'autre : elle ne touche ni aux
+    niveaux, ni aux cibles, ni aux parcours. Elle alimente l'analyse
+    d'écart, qui reste la seule à comparer le collaborateur au marché.
+    """
+
+    #: État de l'agent de veille métier.
+    agent: dict[str, Any] = Field(default_factory=dict)
+    #: Compteurs du référentiel des exigences.
+    marche: dict[str, Any] = Field(default_factory=dict)
+    #: Exigences établies, les plus importantes d'abord.
+    exigences: list[Any] = Field(default_factory=list)
+    #: État de la recherche web et de son budget.
+    recherche_web: RechercheWebEtatOut
 
 
 class PropositionDecisionIn(BaseModel):

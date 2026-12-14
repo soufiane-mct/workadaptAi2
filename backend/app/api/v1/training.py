@@ -24,9 +24,10 @@ from app.models import (
     TrainingRequest,
     User,
 )
-from app.models.enums import Domain, Role
+from app.models.enums import Domain, Role, TrainingRequestStatus
 from app.schemas.training import (
     CapstoneIn,
+    ContentAgentOut,
     CurriculumAgentOut,
     DrillAnswersIn,
     DrillQuestionVerdictOut,
@@ -35,14 +36,18 @@ from app.schemas.training import (
     ProgramOut,
     StepEvidenceIn,
     StepEvidenceOut,
+    TutorConversationOut,
+    TutorMessageIn,
+    TutorTurnOut,
     TrainingDecisionIn,
     TrainingProgressOut,
     TrainingRequestIn,
     TrainingRequestOut,
     UnitNotesIn,
 )
-from app.services import drill_scoring, training
+from app.services import drill_scoring, training, tutor
 from app.services import equipe as equipe_service
+from app.services import profile as profile_service
 from app.services.drill_scoring import DeckIntrouvable
 from app.services.origines import programme as origine_programme
 from app.services.training import (
@@ -429,6 +434,255 @@ def regenerer_programme(
         job_id=etat.get("job_id"),
         termine_le=etat.get("termine_le"),
         plan=etat.get("plan"),
+    )
+
+
+def _demande_du_collaborateur(
+    session: Session, request_id: uuid.UUID, employee_id: str
+) -> TrainingRequest:
+    """Demande de formation du collaborateur connecté.
+
+    Une demande inconnue, ou qui n'est pas la sienne, est **introuvable**
+    : le collaborateur ne doit pas pouvoir deviner l'existence d'un parcours
+    qui n'est pas le sien.
+    """
+    try:
+        return training.demande_du_collaborateur(session, request_id, employee_id)
+    except (UnknownRequest, NotRequestOwner) as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demande de formation introuvable.",
+        ) from error
+
+
+@router.post(
+    "/demandes/{request_id}/contenu-ia",
+    response_model=ContentAgentOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def demander_contenu_ia(
+    request_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> ContentAgentOut:
+    """Demande à l'agent « formateur » d'écrire le contenu du parcours.
+
+    Le service HTTP n'échange qu'avec la file de travaux : l'appel au
+    modèle se fait dans le **worker**, dans un processus dédié.
+
+    Le parcours déterministe reste appliqué tant que l'agent n'a rien
+    produit : une demande de contenu ne retire jamais le filet de sécurité.
+    """
+    from app.agents import formateur
+
+    request = _demande_du_collaborateur(session, request_id, employee_id)
+    if request.status not in (
+        TrainingRequestStatus.PENDING,
+        TrainingRequestStatus.APPROVED,
+        TrainingRequestStatus.CHANGES_REQUESTED,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Le contenu d'un parcours commencé ou terminé n'est plus "
+                "réécrit : la progression créditée porterait sur un autre "
+                "contenu."
+            ),
+        )
+    if not profile_service.consentement_ia(session, employee_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Le transfert vers le fournisseur IA (Groq, hors UE) n'est "
+                "pas autorisé : vous n'avez pas consenti à ce transfert."
+            ),
+        )
+    autorise, donnees_reelles = profile_service.chemin_transfert_ia(session, employee_id)
+    if not autorise:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Le transfert de données réelles vers le fournisseur IA "
+                "(Groq, hors UE) reste bloqué tant que la rétention zéro du "
+                "compte fournisseur n'est pas prouvée."
+            ),
+        )
+
+    program = training.programme(session, request.id)
+    depot = formateur.deposer_contenu(
+        session,
+        demande=request,
+        programme=dict(program.content),
+        donnees_reelles=donnees_reelles,
+    )
+    session.commit()
+
+    etat = formateur.etat(session, request.id)
+    return ContentAgentOut(
+        statut=str(etat.get("statut")),
+        message=str(etat.get("message")),
+        code_erreur=etat.get("code_erreur"),
+        job_id=etat.get("job_id"),
+        termine_le=etat.get("termine_le"),
+        contenu=etat.get("contenu"),
+    )
+
+
+@router.get(
+    "/demandes/{request_id}/contenu-ia",
+    response_model=ContentAgentOut,
+)
+def lire_contenu_ia(
+    request_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> ContentAgentOut:
+    """État du contenu rédigé par l'agent pour un parcours."""
+    from app.agents import formateur
+
+    _demande_du_collaborateur(session, request_id, employee_id)
+    etat = formateur.etat(session, request_id)
+    return ContentAgentOut(
+        statut=str(etat.get("statut")),
+        message=str(etat.get("message")),
+        code_erreur=etat.get("code_erreur"),
+        job_id=etat.get("job_id"),
+        termine_le=etat.get("termine_le"),
+        contenu=etat.get("contenu"),
+    )
+
+
+def _unite_du_parcours(session: Session, request_id: uuid.UUID, unit_id: str) -> dict[str, Any]:
+    """Unité visée dans le parcours d'une demande.
+
+    L'unité doit exister : le serveur ne devine pas, et il n'invente pas
+    de contexte pour un identifiant inconnu.
+    """
+    program = training.programme(session, request_id)
+    unite = tutor.contexte_unite(dict(program.content), unit_id)
+    if not unite:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Unité de formation introuvable dans ce parcours.",
+        )
+    return unite
+
+
+@router.get(
+    "/demandes/{request_id}/tuteur/{unit_id}",
+    response_model=TutorConversationOut,
+)
+def lire_conversation(
+    request_id: uuid.UUID,
+    unit_id: str,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TutorConversationOut:
+    """Conversation du tuteur sur une unité, et état de l'agent.
+
+    La conversation est **conservée côté serveur** : elle survit à un
+    rechargement de page, et le collaborateur la retrouve exactement là où
+    il l'avait laissée.
+    """
+    from app.agents import tuteur as agent_tuteur
+
+    _demande_du_collaborateur(session, request_id, employee_id)
+    unite = _unite_du_parcours(session, request_id, unit_id)
+    tours = tutor.historique(session, request_id, unit_id)
+    etat = agent_tuteur.etat(session, request_id, unit_id)
+    return TutorConversationOut(
+        request_id=request_id,
+        unit_id=unit_id,
+        tours=[TutorTurnOut(**tutor.tour_vers_schema(tour)) for tour in tours],
+        unite=unite,
+        agent=etat,
+        message=str(etat.get("message") or ""),
+    )
+
+
+@router.post(
+    "/demandes/{request_id}/tuteur/{unit_id}",
+    response_model=TutorConversationOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def ecrire_au_tuteur(
+    request_id: uuid.UUID,
+    unit_id: str,
+    donnees: TutorMessageIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TutorConversationOut:
+    """Envoie un message au tuteur et ouvre un travail de réponse.
+
+    Le message du collaborateur est **conservé immédiatement** : la
+    conversation ne perd jamais un tour, même si la réponse échoue.
+
+    La réponse, elle, passe par le **worker** : l'appel au modèle se fait
+    dans un processus dédié, et l'interface relit la conversation.
+    """
+    from app.agents import tuteur as agent_tuteur
+
+    request = _demande_du_collaborateur(session, request_id, employee_id)
+    if request.status not in (
+        TrainingRequestStatus.IN_PROGRESS,
+        TrainingRequestStatus.COMPLETED,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Le tuteur n'intervient que sur un parcours commencé : "
+                "commencez la formation avant de lui poser une question."
+            ),
+        )
+    if not profile_service.consentement_ia(session, employee_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Le transfert vers le fournisseur IA (Groq, hors UE) n'est "
+                "pas autorisé : vous n'avez pas consenti à ce transfert."
+            ),
+        )
+    autorise, donnees_reelles = profile_service.chemin_transfert_ia(session, employee_id)
+    if not autorise:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Le transfert de données réelles vers le fournisseur IA "
+                "(Groq, hors UE) reste bloqué tant que la rétention zéro du "
+                "compte fournisseur n'est pas prouvée."
+            ),
+        )
+
+    unite = _unite_du_parcours(session, request_id, unit_id)
+    program = training.programme(session, request_id)
+    tutor.enregistrer_tour(
+        session,
+        request_id=request.id,
+        employee_id=employee_id,
+        unit_id=unit_id,
+        role=tutor.ROLE_COLLABORATEUR,
+        contenu=donnees.message,
+    )
+    session.flush()
+    agent_tuteur.deposer_echange(
+        session,
+        demande=request,
+        programme=dict(program.content),
+        unit_id=unit_id,
+        message=donnees.message,
+        donnees_reelles=donnees_reelles,
+    )
+    session.commit()
+
+    tours = tutor.historique(session, request_id, unit_id)
+    etat = agent_tuteur.etat(session, request_id, unit_id)
+    return TutorConversationOut(
+        request_id=request_id,
+        unit_id=unit_id,
+        tours=[TutorTurnOut(**tutor.tour_vers_schema(tour)) for tour in tours],
+        unite=unite,
+        agent=etat,
+        message=str(etat.get("message") or ""),
     )
 
 

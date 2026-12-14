@@ -1,20 +1,46 @@
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
-import { AiTutoredProgram, StepEvidence, TutorSession } from '../../core/models';
+import { ChangeDetectionStrategy, Component, computed, OnDestroy, signal } from '@angular/core';
+import { AiTutoredProgram, StepEvidence, TutorConversation, TutorSession } from '../../core/models';
+import { apiErrorMessage } from '../../core/api/api.contract';
 import { StepVerdict } from './step-verdict';
+import { IaContent } from './ia-content';
 import { WorkspaceBase } from './workspace-base';
 
+/**
+ * Un message du fil de conversation.
+ *
+ * Les tours viennent du **serveur** : ils sont conservés en base, et
+ * l'interface ne les invente pas. L'ouverture de session est le seul
+ * texte produit par les règles du serveur — c'est le parcours lui-même
+ * qui l'écrit.
+ */
 interface ChatMessage {
   from: 'tutor' | 'me';
   text: string;
+  /** Indices révélés par le tuteur, s'il y en a. */
+  indices?: string[];
+  /** Exercice supplémentaire proposé par le tuteur. */
+  exercice?: { prompt: string; attendus: string[] };
+  /**
+   * Signal de compréhension : ce que le tuteur a compris de la réponse.
+   *
+   * Ce n'est **pas** un niveau : la maîtrise se prouve par une
+   * évaluation, et l'évaluation appartient au serveur.
+   */
+  comprehension?: string | null;
 }
 
 interface AiTutorUnitState {
-  messages: ChatMessage[];
   promptIndex: number;
   exercise: string;
   exerciseHints: string[];
   draft: string;
 }
+
+/** Délai entre deux relances de la conversation, en millisecondes. */
+const INTERVALLE_SUIVI_MS = 2_000;
+
+/** Nombre maximal de relances avant d'abandonner l'attente. */
+const SUIVI_MAXIMUM = 90;
 
 function normalise(value: string): string {
   return value
@@ -25,7 +51,7 @@ function normalise(value: string): string {
 
 @Component({
   selector: 'wa-ai-tutored-workspace',
-  imports: [StepVerdict],
+  imports: [IaContent, StepVerdict],
   template: `
     <div class="tutor">
       <aside class="ws-panel tutor__side">
@@ -79,6 +105,10 @@ function normalise(value: string): string {
             </p>
           }
 
+          @if (current.ia) {
+            <wa-ia-content [content]="current.ia" />
+          }
+
           @if (showLevels()) {
             <section class="ws-panel levels">
               <h2>Trois niveaux d’explication</h2>
@@ -98,6 +128,33 @@ function normalise(value: string): string {
                 <div class="bubble" [class.bubble--me]="message.from === 'me'">
                   <span class="bubble__who">{{ message.from === 'tutor' ? 'Tuteur' : 'Vous' }}</span>
                   <p>{{ message.text }}</p>
+                  @if (message.comprehension) {
+                    <span class="bubble__signal">
+                      <span class="material-symbols-outlined">psychology</span>
+                      {{ comprehensionLabel(message.comprehension) }}
+                    </span>
+                  }
+                  @if (message.indices?.length) {
+                    <ul class="bubble__indices">
+                      @for (indice of message.indices; track indice) {
+                        <li>{{ indice }}</li>
+                      }
+                    </ul>
+                  }
+                  @if (message.exercice; as exercice) {
+                    <div class="bubble__exercice">
+                      <strong>Exercice supplémentaire</strong>
+                      <p>{{ exercice.prompt }}</p>
+                      <details>
+                        <summary>Ce qui est attendu</summary>
+                        <ul>
+                          @for (attendu of exercice.attendus; track attendu) {
+                            <li>{{ attendu }}</li>
+                          }
+                        </ul>
+                      </details>
+                    </div>
+                  }
                 </div>
               }
               @if (typing()) {
@@ -107,12 +164,25 @@ function normalise(value: string): string {
                 </div>
               }
             </div>
+            @if (erreur()) {
+              <p class="hint hint--erreur">
+                <span class="material-symbols-outlined">error</span>
+                {{ erreur() }}
+              </p>
+            }
+            @if (!serveurDisponible()) {
+              <p class="hint">
+                <span class="material-symbols-outlined">info</span>
+                Le tuteur conversationnel est un service du serveur : il n’est disponible qu’en
+                mode serveur. Aucune réponse n’est simulée ici.
+              </p>
+            }
             <div class="composer">
               <textarea
                 class="wa-textarea"
                 rows="2"
                 [value]="draft()"
-                [disabled]="!editable() || isDone(current.id)"
+                [disabled]="!editable() || isDone(current.id) || !serveurDisponible()"
                 (input)="draft.set($any($event.target).value)"
                 (keydown.enter)="send($event)"
                 placeholder="Expliquez avec vos mots. Une réponse vague déclenchera une relance."
@@ -319,6 +389,58 @@ function normalise(value: string): string {
         margin-bottom: 3px;
         font-weight: 700;
       }
+      .bubble__signal {
+        display: inline-flex;
+        gap: 4px;
+        align-items: center;
+        margin-top: 6px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(15, 157, 88, 0.12);
+        color: #0a6b3d;
+        font-size: 10px;
+        font-weight: 600;
+      }
+      .bubble__signal .material-symbols-outlined {
+        font-size: 13px;
+      }
+      .bubble__indices {
+        margin: 8px 0 0;
+        padding-left: 18px;
+        font-size: 11.5px;
+        line-height: 1.5;
+        color: var(--wa-ink-faint);
+      }
+      .bubble__exercice {
+        margin-top: 8px;
+        padding: 9px 11px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.72);
+        border: 1px solid rgba(15, 157, 88, 0.22);
+      }
+      .bubble__exercice strong {
+        display: block;
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #0a6b3d;
+        margin-bottom: 4px;
+      }
+      .bubble__exercice p {
+        font-size: 12px;
+      }
+      .bubble__exercice ul {
+        margin: 4px 0 0;
+        padding-left: 18px;
+        font-size: 11.5px;
+        line-height: 1.5;
+      }
+      .hint--erreur {
+        display: flex;
+        gap: 6px;
+        align-items: flex-start;
+        color: var(--wa-danger, #b3261e);
+      }
       .bubble p {
         margin: 0;
         font-size: 13px;
@@ -433,20 +555,68 @@ function normalise(value: string): string {
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class AiTutoredWorkspace extends WorkspaceBase {
+export class AiTutoredWorkspace extends WorkspaceBase implements OnDestroy {
   readonly ap = computed(() => this.program() as AiTutoredProgram);
   readonly session = computed(() =>
     this.ap().tutorSessions.find((item) => item.id === this.activeUnit()?.id),
   );
 
-  readonly messages = signal<ChatMessage[]>([]);
-  readonly draft = signal('');
+  /**
+   * Conversation du tuteur, **conservée par le serveur**.
+   *
+   * L'interface ne la recompose pas et ne la simule pas : elle relit ce
+   * que le serveur a écrit, et elle le relit après chaque tour.
+   */
+  readonly conversation = signal<TutorConversation | undefined>(undefined);
+
+  /** Message d'erreur lisible, quand un appel au serveur échoue. */
+  readonly erreur = signal('');
+
+  /** Vrai quand le tuteur attend sa réponse : l'interface l'annonce. */
   readonly typing = signal(false);
+
+  readonly draft = signal('');
   readonly promptIndex = signal(0);
   readonly showLevels = signal(false);
   readonly exercise = signal('');
   readonly exerciseHints = signal<string[]>([]);
   readonly teachBack = computed(() => this.notes());
+
+  /** Vrai si le service du tuteur est joignable (mode serveur). */
+  readonly serveurDisponible = computed(() => this.data.serverMode);
+
+  /**
+   * Fil de conversation affiché.
+   *
+   * Il est composé de l'**ouverture** de la session — un texte du
+   * parcours, écrit par les règles du serveur — et des tours réellement
+   * conservés par le serveur. Rien n'est ajouté : une réponse absente
+   * reste absente.
+   */
+  readonly messages = computed<ChatMessage[]>(() => {
+    const ouverture: ChatMessage[] = this.session()
+      ? [{ from: 'tutor', text: this.session()!.opening }]
+      : [];
+    const conversation = this.conversation();
+    if (!conversation) {
+      return ouverture;
+    }
+    return [
+      ...ouverture,
+      ...conversation.tours.map((tour) => ({
+        from: tour.role === 'TUTEUR' ? ('tutor' as const) : ('me' as const),
+        text: tour.contenu,
+        indices: tour.indices.length > 0 ? tour.indices : undefined,
+        exercice: tour.exerciceSupplementaire
+          ? {
+              prompt: tour.exerciceSupplementaire.prompt,
+              attendus: tour.exerciceSupplementaire.attendus,
+            }
+          : undefined,
+        comprehension: tour.comprehension,
+      })),
+    ];
+  });
 
   readonly coverage = computed(() => {
     const texts = this.messages()
@@ -466,18 +636,23 @@ export class AiTutoredWorkspace extends WorkspaceBase {
   readonly keywordCount = computed(() => this.countKeywords(this.teachBack()));
 
   /**
-   * Restaure le dialogue, l'exercice et le teach-back de la session active.
-   * Les anciennes notes (avant le format structuré) restent lisibles.
+   * Restaure l'exercice et le teach-back de la session active.
+   *
+   * Le **dialogue** n'est plus restauré localement : il est conservé par
+   * le serveur, et relu depuis lui. Les anciennes notes (avant le format
+   * structuré) restent lisibles.
    */
   protected override restoreUnitState(unitId: string): void {
     const state = this.unitState<AiTutorUnitState>(unitId);
 
-    this.messages.set(state?.messages?.length ? state.messages : this.initialMessages());
     this.promptIndex.set(state?.promptIndex ?? 0);
     this.exercise.set(state?.exercise ?? '');
     this.exerciseHints.set([...(state?.exerciseHints ?? [])]);
     this.draft.set(state?.draft ?? '');
     this.showLevels.set(false);
+    this.erreur.set('');
+    this.conversation.set(undefined);
+    void this.chargerConversation(unitId);
 
     if (state) {
       return;
@@ -487,20 +662,8 @@ export class AiTutoredWorkspace extends WorkspaceBase {
     const marker = '\n\nTeach-back :';
     const markerIndex = legacy.lastIndexOf(marker);
     if (markerIndex >= 0) {
-      const dialogue = legacy.slice(0, markerIndex);
       const teachBack = legacy.slice(markerIndex + marker.length);
       this.notes.set(teachBack);
-      const restored = dialogue
-        .split('\n')
-        .map((line) => line.match(/^(Tutor|Employé) : (.*)$/))
-        .filter((match): match is RegExpMatchArray => Boolean(match))
-        .map((match) => ({
-          from: match[1] === 'Tutor' ? ('tutor' as const) : ('me' as const),
-          text: match[2],
-        }));
-      if (restored.length > 0) {
-        this.messages.set(restored);
-      }
     }
   }
 
@@ -514,10 +677,24 @@ export class AiTutoredWorkspace extends WorkspaceBase {
   }
 
   canSend(): boolean {
-    return this.editable() && !this.isDone(this.session()?.id ?? '') && this.draft().trim().length >= 15;
+    return (
+      this.editable() &&
+      this.serveurDisponible() &&
+      !this.typing() &&
+      !this.isDone(this.session()?.id ?? '') &&
+      this.draft().trim().length >= 15
+    );
   }
 
-  send(event: Event): void {
+  /**
+   * Envoie un message au tuteur.
+   *
+   * Le message est **conservé par le serveur** avant l'appel au modèle :
+   * la conversation ne perd jamais un tour, même si la réponse échoue.
+   * L'interface relit ensuite la conversation jusqu'à ce que la réponse
+   * du tuteur soit écrite.
+   */
+  async send(event: Event): Promise<void> {
     event.preventDefault();
     if (!this.canSend()) {
       return;
@@ -527,23 +704,123 @@ export class AiTutoredWorkspace extends WorkspaceBase {
       return;
     }
     const text = this.draft().trim();
-    this.messages.update((messages) => [...messages, { from: 'me', text }]);
-    this.draft.set('');
-    this.saveSessionState(current.id);
+    this.erreur.set('');
     this.typing.set(true);
-    setTimeout(() => {
-      this.typing.set(false);
-      const next = this.promptIndex() + 1;
-      this.promptIndex.set(next);
-      const prompt =
-        current.socraticPrompts[next % current.socraticPrompts.length] ??
-        'Reformulez votre réponse en explicitant le mécanisme, puis donnez un contre-exemple.';
-      this.messages.update((messages) => [
-        ...messages,
-        { from: 'tutor', text: this.reaction(text, prompt) },
-      ]);
+
+    try {
+      const conversation = await this.data.sendTutorMessage(
+        this.request().id,
+        current.id,
+        text,
+      );
+      if (!conversation) {
+        this.typing.set(false);
+        this.erreur.set(
+          'Le tuteur conversationnel est un service du serveur : aucune réponse n’est simulée ici.',
+        );
+        return;
+      }
+      this.conversation.set(conversation);
+      this.draft.set('');
       this.saveSessionState(current.id);
-    }, 420);
+      this.suivreConversation(current.id);
+    } catch (error) {
+      this.typing.set(false);
+      this.erreur.set(apiErrorMessage(error));
+    }
+  }
+
+  /**
+   * Relit la conversation jusqu'à ce que le tuteur ait répondu.
+   *
+   * La réponse du tuteur est produite par le worker : elle arrive donc
+   * **après** l'appel HTTP. L'interface relit la conversation, et elle
+   * s'arrête dès que la réponse est là — ou quand le délai maximal est
+   * atteint, sans jamais inventer de réponse.
+   */
+  private suivreConversation(unitId: string): void {
+    this.arreterSuivi();
+    let tentatives = 0;
+    const tuteursAvant = (this.conversation()?.tours ?? []).filter(
+      (tour) => tour.role === 'TUTEUR',
+    ).length;
+
+    const suivre = async (): Promise<void> => {
+      tentatives += 1;
+      if (tentatives > SUIVI_MAXIMUM || this.activeUnit()?.id !== unitId) {
+        this.typing.set(false);
+        return;
+      }
+      try {
+        const conversation = await this.data.tutorConversation(this.request().id, unitId);
+        if (!conversation) {
+          this.typing.set(false);
+          return;
+        }
+        this.conversation.set(conversation);
+        const tuteurs = conversation.tours.filter((tour) => tour.role === 'TUTEUR').length;
+        if (tuteurs > tuteursAvant) {
+          // La réponse du tuteur est écrite : l'attente est terminée.
+          this.typing.set(false);
+          return;
+        }
+      } catch {
+        // Un échec de relecture ne détruit rien : le message du collaborateur
+        // est déjà conservé par le serveur. On continue de relire.
+      }
+      this.suivi = setTimeout(() => void suivre(), INTERVALLE_SUIVI_MS);
+    };
+
+    this.suivi = setTimeout(() => void suivre(), INTERVALLE_SUIVI_MS);
+  }
+
+  /** Interrompt le suivi de la conversation. */
+  private arreterSuivi(): void {
+    if (this.suivi) {
+      clearTimeout(this.suivi);
+      this.suivi = undefined;
+    }
+  }
+
+  /**
+   * Relit la conversation d'une unité.
+   *
+   * Un échec de lecture laisse la conversation vide : l'interface ne
+   * montre alors aucun tour, plutôt qu'un tour inventé.
+   */
+  private async chargerConversation(unitId: string): Promise<void> {
+    if (!this.serveurDisponible()) {
+      return;
+    }
+    try {
+      const conversation = await this.data.tutorConversation(this.request().id, unitId);
+      if (this.activeUnit()?.id === unitId) {
+        this.conversation.set(conversation);
+      }
+    } catch (error) {
+      if (this.activeUnit()?.id === unitId) {
+        this.erreur.set(apiErrorMessage(error));
+      }
+    }
+  }
+
+  /**
+   * Libellés des signaux de compréhension.
+   *
+   * Ce signal décrit ce que le tuteur a compris de la réponse : il ne
+   * dit **jamais** le niveau de maîtrise du collaborateur.
+   */
+  comprehensionLabel(signal: string): string {
+    if (signal === 'SOLIDE') {
+      return 'Réponse comprise';
+    }
+    if (signal === 'PARTIELLE') {
+      return 'Réponse partiellement comprise';
+    }
+    if (signal === 'FAIBLE') {
+      return 'Réponse encore floue';
+    }
+    return 'Signal du tuteur';
   }
 
   revealHint(): void {
@@ -566,7 +843,6 @@ export class AiTutoredWorkspace extends WorkspaceBase {
     this.saveUnitState(
       unitId,
       {
-        messages: [...this.messages()],
         promptIndex: this.promptIndex(),
         exercise: this.exercise(),
         exerciseHints: [...this.exerciseHints()],
@@ -656,22 +932,23 @@ export class AiTutoredWorkspace extends WorkspaceBase {
     await this.completeValidated(session.id, session.estimatedMinutes, verification);
   }
 
-  private initialMessages(): ChatMessage[] {
-    const current = this.session();
-    return current ? [{ from: 'tutor', text: current.opening }] : [];
-  }
-
-  private reaction(answer: string, prompt: string): string {
-    const short = answer.split(/\s+/).length < 12;
-    if (short) {
-      return `Votre réponse est encore trop brève pour que je puisse juger du raisonnement. ${prompt}`;
-    }
-    return `Bien. ${prompt}`;
-  }
-
   private countKeywords(value: string): number {
     const keywords = this.session()?.teachBack.keywords ?? [];
     const text = normalise(value);
     return keywords.filter((keyword) => text.includes(normalise(keyword).slice(0, 6))).length;
+  }
+
+  /** Minuterie de relecture de la conversation. */
+  private suivi: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * Libère la relecture de la conversation.
+   *
+   * Une relecture laissée active continuerait de relire une conversation
+   * après la fermeture de l'espace : elle s'arrête ici.
+   */
+  override ngOnDestroy(): void {
+    this.arreterSuivi();
+    super.ngOnDestroy();
   }
 }

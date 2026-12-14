@@ -36,6 +36,7 @@ from app.models.enums import (
 )
 from app.services import catalogue, websearch
 from app.services.llm.base import ReponseLLM
+from app.services.websearch import WebProvider
 from app.worker import executer
 
 #: Outil observé mais absent du catalogue : c'est le candidat typique.
@@ -224,12 +225,17 @@ def test_la_veille_des_donnees_reelles_est_bloquee_sans_zdr(session, monkeypatch
 # --------------------------------------------------------------------------
 
 
-def test_sans_cle_de_fournisseur_la_recherche_web_ne_part_pas(session, monkeypatch) -> None:
-    """Aucune clé : la recherche est refusée avant tout appel réseau."""
+def test_sans_cle_de_fournisseur_la_recherche_par_mot_cle_ne_part_pas(session, monkeypatch) -> None:
+    """Aucune clé : la recherche **par mot-clé** est refusée avant tout appel réseau.
+
+    Les registres publics, eux, restent interrogeables : ils ne demandent
+    ni compte ni secret. Ce sont deux choses réelles, et distinctes.
+    """
     monkeypatch.setattr(settings, "brave_api_key", "")
     monkeypatch.setattr(settings, "tavily_api_key", "")
 
-    assert websearch.fournisseur_disponible() is None
+    assert websearch.fournisseur_disponible() == WebProvider.REGISTRES
+    assert websearch.recherche_par_mot_cle_disponible() is False
     with pytest.raises(websearch.RechercheBloquee) as erreur:
         websearch.chercher(session, ["terraform"])
     assert erreur.value.code == "CLE_ABSENTE"

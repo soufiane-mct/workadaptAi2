@@ -192,8 +192,12 @@ def test_une_veille_reelle_est_bloquee_sans_zdr(session, monkeypatch) -> None:
     assert corps["jobs"] == []
 
 
-def test_l_etat_dit_que_la_recherche_web_est_indisponible(session, monkeypatch) -> None:
-    """Sans clé de fournisseur, l'état le dit : rien n'est simulé."""
+def test_l_etat_dit_que_la_recherche_par_mot_cle_est_indisponible(session, monkeypatch) -> None:
+    """Sans clé de fournisseur, l'état le dit : rien n'est simulé.
+
+    Les **registres publics**, eux, restent disponibles : ils ne demandent
+    ni compte ni secret. L'interface doit distinguer les deux.
+    """
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "brave_api_key", "")
@@ -204,8 +208,10 @@ def test_l_etat_dit_que_la_recherche_web_est_indisponible(session, monkeypatch) 
 
     assert reponse.status_code == 200, reponse.text
     recherche = reponse.json()["recherche_web"]
-    assert recherche["disponible"] is False
-    assert recherche["fournisseur"] is None
+    assert recherche["mot_cle_disponible"] is False
+    assert recherche["registres_disponibles"] is True
+    assert recherche["fournisseur"] == "REGISTRES"
+    assert recherche["disponible"] is True
 
 
 def test_l_etat_publie_les_competences_suivies_reelles(session) -> None:

@@ -66,6 +66,43 @@ class ObservedFactOut(BaseModel):
     confidence: float
 
 
+class MarketRequirementOut(BaseModel):
+    """Exigence professionnelle du marché, avec sa provenance complète.
+
+    Une exigence sans source n'est pas affichée : le serveur ne l'écrit
+    jamais. Les deux dates sont conservées — la date de **publication** de
+    la source et la date de **consultation** — parce qu'elles ne disent pas
+    la même chose.
+    """
+
+    #: Identifiant stable de l'exigence : c'est lui que l'analyse cite.
+    id: str
+    #: Code de la compétence concernée.
+    skill_code: str
+    #: Libellé de la compétence.
+    competence_label: str
+    #: L'exigence elle-même.
+    exigence: str
+    #: Nature de l'exigence : technologie, cadre, outil, pratique, exigence.
+    nature: str
+    #: Importance selon le marché : critique, importante, émergente.
+    importance: str
+    #: Pourquoi cette exigence compte.
+    explicite: str
+    #: URL de la source — elle est obligatoire.
+    source_url: str
+    #: Titre de la source.
+    source_title: str
+    #: Date de **publication** de la source, quand elle est connue.
+    source_date: datetime | None = None
+    #: Date de **consultation** de la source.
+    retrieved_at: datetime | None = None
+    #: Fournisseur ayant fourni la source.
+    provider: str
+    #: Modèle réellement utilisé pour formuler l'exigence.
+    model: str | None = None
+
+
 class GapOut(BaseModel):
     """Écart actionnable, avec son niveau calculé par PostgreSQL.
 
@@ -109,6 +146,10 @@ class GapOut(BaseModel):
     inference_at: datetime | None = None
     #: Faits **cités** par l'inférence, avec leur portée.
     inference_sources: list[Any] = Field(default_factory=list)
+    #: Exigences du **marché** citées par l'inférence, avec leur portée et
+    #: leur source. Elles sont conservées à part des faits : un fait vient
+    #: du poste du collaborateur, une exigence vient du marché.
+    inference_market: list[Any] = Field(default_factory=list)
     #: Divergence détectée par le serveur entre déclaration et observation.
     inference_divergence: dict[str, Any] | None = None
     #: Version du catalogue des outils utilisée par l'analyse, quand elle a

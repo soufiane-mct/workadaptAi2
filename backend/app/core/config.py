@@ -78,6 +78,22 @@ class Settings(BaseSettings):
     #: Délai d'attente d'un appel, en secondes.
     llm_timeout_s: float = 30.0
 
+    #: Effort de raisonnement, par modèle, en configuration et jamais figé
+    #: dans le code.
+    #:
+    #: Les modèles de raisonnement (`gpt-oss`) **consomment le budget de
+    #: tokens de sortie** avant de produire leur réponse : à effort
+    #: « medium », un lot pédagogique peut être entièrement consommé par le
+    #: raisonnement, et la réponse arrive tronquée — ou pas du tout. Le
+    #: paramètre est donc piloté **par modèle** : un modèle qui ne le
+    #: supporte pas ne le reçoit pas, et un modèle qui le supporte peut
+    #: être réglé à « low » quand la production est **structurée**.
+    #:
+    #: Un modèle absent de la table ne reçoit aucun paramètre.
+    llm_reasoning_effort: str = (
+        '{"openai/gpt-oss-120b": "low", "openai/gpt-oss-20b": "low"}'
+    )
+
     #: Nombre de tentatives **supplémentaires** après un échec réseau ou un
     #: 5xx. Le quota (429) est traité à part : il n'est jamais rejoué en
     #: boucle, il met le job en attente.
@@ -305,6 +321,11 @@ class Settings(BaseSettings):
     def llm_prices_table(self) -> dict[str, dict[str, float]]:
         """Tarifs par modèle, en dollars US par million de tokens."""
         return _table_json(self.llm_prices, "LLM_PRICES")
+
+    @property
+    def llm_reasoning_effort_table(self) -> dict[str, str]:
+        """Effort de raisonnement par modèle : identifiant → effort."""
+        return _table_json(self.llm_reasoning_effort, "LLM_REASONING_EFFORT")
 
     @property
     def llm_configure(self) -> bool:

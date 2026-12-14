@@ -25,8 +25,9 @@ import hashlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any, ClassVar
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.services.llm.schema_generator import SchemaNonStrict, schema_strict
 
@@ -100,6 +101,16 @@ class Agent:
     #: rejouable : on peut le refaire, et il est le même. Cela ne dit rien
     #: du contenu produit — le serveur reste seul juge de sa validité.
     rejouable: bool = False
+    #: Vrai si la charge utile de l'agent est **publique** : construite à
+    #: partir du référentiel global des compétences et de sources publiques,
+    #: sans aucune donnée de collaborateur ni d'organisation.
+    #:
+    #: Une telle charge utile est toujours déclarée synthétique, et elle
+    #: n'est donc **pas** soumise au garde-fou « organisation déclarée
+    #: synthétique » : ce garde-fou protège des données d'entreprise, et il
+    #: n'y a rien à protéger ici. C'est une **déclaration** : l'agent
+    #: l'énonce, et le worker la revérifie avant tout appel.
+    charge_publique: bool = False
 
     # -- Prompt ----------------------------------------------------------
 
@@ -626,11 +637,51 @@ class FaitCite(BaseModel):
     )
 
 
+class ExigenceCitee(BaseModel):
+    """Une exigence du marché citée par l'inférence d'un écart.
+
+    L'exigence est **citée**, pas reformulée : l'agent reprend l'identifiant
+    de l'exigence que le serveur lui a donnée, et dit ce qu'elle implique
+    pour cet écart. Le serveur refuse toute exigence inconnue : une
+    exigence inventée est une invention, et une exigence reformulée est une
+    exigence qui n'existe plus.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Identifiant de l'exigence, repris **exactement** tel qu'il figure
+    #: dans la liste des exigences reçues.
+    exigence: str = Field(
+        min_length=8,
+        max_length=64,
+        description=(
+            "Identifiant de l'exigence, repris **exactement** tel qu'il figure "
+            "dans la liste des exigences reçues. Toute autre valeur fait "
+            "rejeter l'inférence entière."
+        ),
+    )
+    #: Ce que cette exigence implique pour cet écart, en une phrase.
+    portee: str = Field(
+        min_length=10,
+        max_length=400,
+        description=(
+            "Ce que cette exigence implique pour cet écart : ce qu'elle "
+            "demande et ce que le collaborateur en perd s'il l'ignore."
+        ),
+    )
+
+
 class InferenceEcart(BaseModel):
     """L'inférence d'un écart, rédigée par l'agent « analyste ».
 
     Elle **cite** la cible et les faits : elle ne les recalcule pas. Elle ne
     modifie aucun niveau : c'est le serveur qui reste l'autorité.
+
+    Elle porte en outre la **comparaison avec le marché** : les exigences
+    professionnelles courantes que le collaborateur ne satisfait pas
+    encore, avec la source qui les établit. C'est ce qui distingue un écart
+    « il progresse » d'un écart « le métier a changé » — et la différence
+    est décisive pour le collaborateur.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -681,6 +732,41 @@ class InferenceEcart(BaseModel):
             "son poste montre, **seulement** si le catalogue en porte une. "
             "Ne signale aucune divergence qui n'est pas dans le catalogue : "
             "null sinon."
+        ),
+    )
+    #: Les exigences du marché que le collaborateur ne satisfait pas.
+    #:
+    #: Chaque exigence est **citée** : elle doit figurer dans la liste des
+    #: exigences reçues, et sa source doit être celle du serveur. Une
+    #: exigence inventée fait rejeter l'inférence entière.
+    exigences_marche: list[ExigenceCitee] | None = Field(
+        default=None,
+        max_length=10,
+        description=(
+            "Les exigences professionnelles courantes que le collaborateur "
+            "ne satisfait pas encore, prises **uniquement** dans la liste "
+            "reçue, avec la source qui les établit. Liste vide ou null si "
+            "aucune exigence reçue n'est en cause."
+        ),
+    )
+    #: Les outils ou technologies nouveaux que le marché attend.
+    nouveaux_outils: list[str] | None = Field(
+        default=None,
+        max_length=10,
+        description=(
+            "Les outils ou technologies que le marché attend et que le "
+            "collaborateur n'a pas encore rencontrés, pris **uniquement** "
+            "dans la liste reçue. Liste vide ou null si aucun."
+        ),
+    )
+    #: Ce qui du savoir du collaborateur est devenu daté.
+    obsolescence: str | None = Field(
+        default=None,
+        max_length=600,
+        description=(
+            "Ce que les sources montrent comme désormais dépassé pour cette "
+            "compétence — une pratique, une version, une technologie "
+            "remplacée. Null si rien n'est dépassé."
         ),
     )
 
@@ -860,6 +946,614 @@ AGENT_VEILLE = declarer(
             "Propositions d'outils à revoir, rédigées à partir des "
             "observations réelles et des sources citées : l'agent ne "
             "publie jamais, un humain décide."
+        ),
+    )
+)
+
+
+# --------------------------------------------------------------------------
+# Veille métier : le marché réel, confronté aux compétences suivies
+# --------------------------------------------------------------------------
+#
+# L'agent de veille (`watch`) observe le **poste** : il propose de revoir
+# un outil parce qu'il l'a vu. L'agent de veille métier (`veille_metier`)
+# observe le **marché** : il énonce ce que le monde attend aujourd'hui
+# d'une compétence, à partir de sources réellement consultées.
+#
+# Les deux ne se confondent pas, et ne se remplacent pas : l'un produit une
+# proposition à valider, l'autre produit une exigence sourcée, datée, et
+# rattachée à une compétence.
+
+
+class ExigenceMarche(BaseModel):
+    """Une exigence professionnelle du marché, établie sur une source réelle.
+
+    L'exigence **désigne** la compétence qu'elle concerne et **cite** ses
+    sources : le serveur refuse toute exigence qui porte une compétence
+    inconnue ou une source inventée. Une exigence sans source n'est pas
+    enregistrée.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Code de la compétence concernée, repris tel qu'il figure dans la
+    #: liste des compétences reçues.
+    competence: str = Field(
+        min_length=1,
+        max_length=64,
+        description=(
+            "Code de la compétence concernée, repris **exactement** tel qu'il "
+            "figure dans la liste des compétences reçues. Toute autre valeur "
+            "fait rejeter la production entière."
+        ),
+    )
+    #: L'exigence elle-même, formulée en une phrase.
+    exigence: str = Field(
+        min_length=15,
+        max_length=600,
+        description=(
+            "L'exigence du marché, en une phrase : ce que le monde attend "
+            "aujourd'hui de cette compétence. Ne cite aucune source : elle "
+            "est portée par le champ « sources »."
+        ),
+    )
+    #: Nature de l'exigence.
+    nature: str = Field(
+        min_length=3,
+        max_length=20,
+        description=(
+            "Nature de l'exigence, exactement l'une de : TECHNOLOGIE, CADRE, "
+            "OUTIL, PRATIQUE, EXIGENCE."
+        ),
+    )
+    #: Degré d'importance selon le marché.
+    importance: str = Field(
+        min_length=3,
+        max_length=20,
+        description=(
+            "Degré d'importance, exactement l'un de : CRITIQUE, IMPORTANTE, "
+            "EMERGENTE."
+        ),
+    )
+    #: Pourquoi cette exigence compte : ce que le collaborateur perd à
+    #: l'ignorer.
+    explicite: str = Field(
+        min_length=15,
+        max_length=600,
+        description=(
+            "Pourquoi cette exigence compte pour un collaborateur : ce qu'il "
+            "risque de perdre sur son poste s'il ne la satisfait pas."
+        ),
+    )
+    #: Sources qui établissent l'exigence : au moins une.
+    sources: list[SourceCite] = Field(
+        min_length=1,
+        max_length=5,
+        description=(
+            "Sources qui établissent l'exigence, reprises de la liste "
+            "reçue, avec la date du serveur. Au moins une source, et aucune "
+            "source inventée."
+        ),
+    )
+
+
+class OutilMarche(BaseModel):
+    """Un outil ou une technologie que le marché attend et qui est nouveau.
+
+    L'outil est **observé dans les sources reçues** : il est cité, et le
+    serveur vérifie que la source citée existe. Le serveur reste seul juge
+    de l'entrée au catalogue : l'agent ne publie rien.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Nom de l'outil, pris dans les sources reçues.
+    nom: str = Field(
+        min_length=2,
+        max_length=160,
+        description="Nom de l'outil ou de la technologie, tel qu'il figure dans les sources.",
+    )
+    #: Compétence concernée, reprise telle qu'elle a été proposée.
+    competence: str = Field(
+        min_length=1,
+        max_length=64,
+        description=(
+            "Code de la compétence concernée, repris **exactement** tel qu'il "
+            "figure dans la liste des compétences reçues."
+        ),
+    )
+    #: Source qui établit cet outil.
+    source: SourceCite = Field(
+        description=(
+            "Source qui établit cet outil, reprise **exactement** de la "
+            "liste des sources reçues."
+        )
+    )
+
+
+class VeilleMetierOut(BaseModel):
+    """Sortie de l'agent de veille métier : les exigences du marché.
+
+    Chaque exigence porte au moins une **source reçue**, et le serveur
+    refuse la production entière si une exigence porte une source
+    inventée ou une compétence inconnue.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Résumé de l'état du marché, en deux ou trois phrases.
+    resume: str = Field(
+        min_length=20,
+        max_length=1_200,
+        description=(
+            "En deux ou trois phrases : ce que les sources montrent du marché "
+            "pour les compétences concernées. Ne cite aucune source : elle "
+            "est portée par les exigences."
+        ),
+    )
+    #: Exigences établies, une par compétence concernée.
+    exigences: list[ExigenceMarche] = Field(
+        min_length=1,
+        max_length=30,
+        description=(
+            "Les exigences établies par les sources, avec au moins une "
+            "source reçue chacune. Ne produis aucune exigence qui ne soit "
+            "établie par une source reçue."
+        ),
+    )
+    #: Outils ou technologies nouveaux que le marché attend.
+    nouveaux_outils: list[OutilMarche] | None = Field(
+        default=None,
+        max_length=20,
+        description=(
+            "Les outils ou technologies nouveaux que les sources montrent, "
+            "chacun avec la source qui l'établit. Liste vide ou null si "
+            "aucun."
+        ),
+    )
+
+
+#: Agent « veille métier ». Il énonce les exigences professionnelles
+#: courantes à partir de sources **réellement consultées** ; il ne décide
+#: ni du niveau du collaborateur, ni de son parcours.
+AGENT_VEILLE_METIER = declarer(
+    Agent(
+        nom="veille_metier",
+        version=1,
+        fichier_prompt="veille_metier_v1.md",
+        schema_sortie=VeilleMetierOut,
+        cle_modele="quotidien",
+        max_tokens=4_096,
+        politique_citations="MARCHE",
+        rejouable=False,
+        charge_publique=True,
+        description=(
+            "Exigences professionnelles du marché, établies sur des sources "
+            "réelles et datées : chaque exigence cite la source qui "
+            "l'établit, et le serveur refuse toute source inventée."
+        ),
+    )
+)
+
+
+# --------------------------------------------------------------------------
+# Formateur : le contenu pédagogique, pour les sept formats
+# --------------------------------------------------------------------------
+#
+# L'agent « trainer » compose un **plan** : il choisit des unités déjà
+# rédigées par le serveur. L'agent « formateur » écrit le **contenu** de
+# ces unités, pour le collaborateur et le format concernés.
+#
+# Un seul schéma couvre les sept formats : le format est une donnée du
+# serveur, pas une variante de contrat. Le serveur garde la structure, les
+# durées, les seuils et les critères ; l'agent écrit le texte.
+
+
+def _tronquer(valeur: str, maximum: int) -> str:
+    """Texte ramené à la borne, sans couper un mot au milieu.
+
+    La coupe se fait sur le dernier espace utile : le collaborateur lit
+    une phrase entière, pas une phrase tronquée au milieu d'un mot.
+    """
+    coupe = valeur[:maximum]
+    espace = coupe.rfind(" ")
+    if espace > maximum // 2:
+        coupe = coupe[:espace]
+    return coupe.rstrip(" ,;:.…") + "…"
+
+
+def _borner(
+    donnees: Any,
+    bornes_texte: dict[str, int],
+    bornes_liste: dict[str, int],
+) -> Any:
+    """Ramenе les champs trop longs à leur borne.
+
+    Le **schéma** reste strict : un champ inconnu, un champ manquant ou
+    un champ du mauvais type fait toujours rejeter la production. Seule la
+    **longueur** est bornée par le serveur, et elle l'est de façon
+    déterministe : une liste trop longue est ramenée à sa borne, un texte
+    trop long est coupé sur un mot.
+
+    Pourquoi une borne plutôt qu'un refus ? Parce qu'un contenu est
+    **écrit pour le collaborateur**, et qu'une notion de plus — ou une
+    phrase de plus — ne le rend pas faux : cela le rend seulement plus
+    long. Refuser un lot entier pour un élément de trop reviendrait à
+    faire perdre au collaborateur les trois autres unités du lot. Le
+    serveur tranche donc : il garde ce qui tient dans la borne, et il
+    garde le reste du contenu intact.
+    """
+    if not isinstance(donnees, dict):
+        return donnees
+    resultat = dict(donnees)
+    for champ, maximum in bornes_texte.items():
+        valeur = resultat.get(champ)
+        if isinstance(valeur, str) and len(valeur) > maximum:
+            resultat[champ] = _tronquer(valeur, maximum)
+    for champ, maximum in bornes_liste.items():
+        valeur = resultat.get(champ)
+        if isinstance(valeur, list) and len(valeur) > maximum:
+            resultat[champ] = list(valeur)[:maximum]
+    return resultat
+
+
+class ContenuUnite(BaseModel):
+    """Le contenu pédagogique personnalisé d'une unité, quel que soit le format.
+
+    Les champs sont **tous** présents dans la sortie : ceux qui ne
+    concernent pas le format demandé sont `null`. C'est ce qui permet
+    d'avoir un schéma unique pour les sept formats, sans que le modèle
+    ait à deviner ce qui est attendu.
+
+    Le serveur garde la main sur tout ce qui est **décision** : durée,
+    seuil de maîtrise, critères de validation, volume. Les champs de ce
+    modèle portent du **contenu** : formulations, consignes, exemples,
+    questions, corrections attendues.
+
+    Les descriptions sont **courtes**, et les listes **bornées** : le
+    schéma est transmis au fournisseur à chaque appel, et la sortie doit
+    tenir dans le budget de tokens du compte. Un contenu lisible tient en
+    quelques lignes par champ — c'est ce que le prompt demande, et c'est
+    ce que ces bornes garantissent.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Résumé de l'unité, en une phrase, pour ce collaborateur.
+    resume: str = Field(
+        min_length=10,
+        max_length=300,
+        description="Une phrase : ce que le collaborateur va y faire.",
+    )
+    #: Notions clés de l'unité, reformulées.
+    notions: list[str] | None = Field(
+        default=None,
+        max_length=8,
+        description="Les notions clés, reformulées pour lui.",
+    )
+    #: Consignes ou étapes à suivre.
+    consignes: list[str] | None = Field(
+        default=None,
+        max_length=8,
+        description="Les consignes ou étapes, à l'impératif.",
+    )
+    #: Exemples concrets tirés du métier.
+    exemples: list[str] | None = Field(
+        default=None,
+        max_length=4,
+        description="Des exemples concrets, tirés de son métier.",
+    )
+    #: Questions à poser au collaborateur.
+    questions: list[str] | None = Field(
+        default=None,
+        max_length=6,
+        description="Les questions à poser au collaborateur.",
+    )
+    #: Indices ou aides.
+    indices: list[str] | None = Field(
+        default=None,
+        max_length=5,
+        description="Les aides, progressives.",
+    )
+    #: Critères de réussite attendus.
+    criteres: list[str] | None = Field(
+        default=None,
+        max_length=6,
+        description="Les critères de réussite, formulés comme des critères.",
+    )
+    #: Signaux observables dans une situation.
+    signaux: list[str] | None = Field(
+        default=None,
+        max_length=5,
+        description="Les signaux observables dans une situation.",
+    )
+    #: Relances socratiques ou questions d'approfondissement.
+    prompts: list[str] | None = Field(
+        default=None,
+        max_length=6,
+        description="Les relances socratiques, une par échange.",
+    )
+    #: Explications graduées, du plus simple au plus exigeant.
+    niveaux_explication: list[str] | None = Field(
+        default=None,
+        max_length=5,
+        description="Les explications graduées, de la plus simple à la plus exigeante.",
+    )
+    #: Énoncé de l'exercice.
+    exercice: str | None = Field(
+        default=None,
+        max_length=500,
+        description="L'énoncé de l'exercice, prêt à être lu.",
+    )
+    #: Ce qui est attendu dans la réponse à l'exercice.
+    attentes_exercice: list[str] | None = Field(
+        default=None,
+        max_length=6,
+        description="Ce qui est attendu dans la réponse à l'exercice.",
+    )
+    #: Objectif collectif de l'itération.
+    objectif_equipe: str | None = Field(
+        default=None,
+        max_length=300,
+        description="L'objectif collectif de l'itération, en une phrase.",
+    )
+    #: Contribution individuelle attendue.
+    tache_individuelle: str | None = Field(
+        default=None,
+        max_length=400,
+        description="La contribution individuelle attendue, en une phrase.",
+    )
+    #: Livrable à produire.
+    livrable: str | None = Field(
+        default=None,
+        max_length=400,
+        description="Le livrable à produire, en une phrase.",
+    )
+
+    #: Bornes de longueur des textes, appliquées par le serveur.
+    _BORNES_TEXTE: ClassVar[dict[str, int]] = {
+        "resume": 300,
+        "exercice": 500,
+        "objectif_equipe": 300,
+        "tache_individuelle": 400,
+        "livrable": 400,
+    }
+    #: Bornes de longueur des listes, appliquées par le serveur.
+    _BORNES_LISTE: ClassVar[dict[str, int]] = {
+        "notions": 8,
+        "consignes": 8,
+        "exemples": 4,
+        "questions": 6,
+        "indices": 5,
+        "criteres": 6,
+        "signaux": 5,
+        "prompts": 6,
+        "niveaux_explication": 5,
+        "attentes_exercice": 6,
+    }
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ramener_aux_bornes(cls, donnees: Any) -> Any:
+        """Ramène les champs trop longs à leur borne, avant validation."""
+        return _borner(donnees, cls._BORNES_TEXTE, cls._BORNES_LISTE)
+
+
+class UnitePersonnalisee(BaseModel):
+    """Une unité du parcours, personnalisée par l'agent « formateur ».
+
+    L'unité est **désignée** : elle porte l'identifiant que le serveur lui
+    a donné. Le serveur refuse toute unité inconnue : l'agent ne crée
+    pas d'unité, il la personnalise.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Identifiant de l'unité, repris **exactement** du catalogue reçu.
+    unite: str = Field(
+        min_length=1,
+        max_length=64,
+        description="Identifiant de l'unité, repris tel quel dans le catalogue reçu.",
+    )
+    #: Pourquoi cette unité est là, pour ce collaborateur.
+    raison: str = Field(
+        min_length=10,
+        max_length=400,
+        description="Pourquoi cette unité est là, pour ce collaborateur.",
+    )
+    #: Le contenu pédagogique de l'unité.
+    contenu: ContenuUnite
+
+    #: Bornes de longueur des textes, appliquées par le serveur.
+    #:
+    #: L'identifiant de l'unité n'y figure **pas** : il doit être repris
+    #: exactement, et une coupure le ferait pointer vers une unité
+    #: inconnue.
+    _BORNES_TEXTE: ClassVar[dict[str, int]] = {"raison": 400}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ramener_aux_bornes(cls, donnees: Any) -> Any:
+        """Ramène la raison à sa borne, avant validation."""
+        return _borner(donnees, cls._BORNES_TEXTE, {})
+
+
+class FormateurOut(BaseModel):
+    """Sortie de l'agent « formateur » : le contenu personnalisé d'un lot.
+
+    Le contenu porte **exactement** les unités que le serveur a proposées
+    dans ce lot : le serveur vérifie la couverture, et un contenu redondant
+    ou manquant est refusé dans son intégralité.
+
+    Le lot est la unité de travail de l'agent : un parcours compte six à
+    douze unités, et le palier gratuit du fournisseur compte les tokens
+    d'entrée **et** de sortie dans un plafond de tokens par minute. Le
+    serveur découpe donc le parcours en lots, et l'agent ne produit que
+    le contenu des unités du lot qu'il reçoit.
+
+    Le parcours lui-même — son intitulé, son résumé, ses objectifs — reste
+    celui du serveur : l'agent personalize le **contenu**, il ne renomme
+    pas le chemin.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Contenu des unités du lot, dans l'ordre du catalogue reçu.
+    unites: list[UnitePersonnalisee] = Field(
+        min_length=1,
+        max_length=20,
+        description=(
+            "Une entrée par unité reçue, dans l'ordre du catalogue, sans "
+            "doublon et sans oubli."
+        ),
+    )
+
+
+#: Agent « formateur ». Il écrit le **contenu** pédagogique d'un parcours,
+#: pour le collaborateur et le format concernés ; il ne décide ni du
+#: volume, ni du seuil, ni de la validité du parcours.
+#:
+#: Il travaille **par lots** : un lot d'unités, un appel. Le nombre de
+#: tokens de sortie demandés est donc dimensionné pour un lot, et non pour
+#: un parcours entier — le palier gratuit du fournisseur compte les tokens
+#: d'entrée et de sortie dans un plafond de tokens par minute, et une
+#: requête qui dépasse ce plafond est refusée avant même de partir.
+AGENT_FORMATEUR_CONTENU = declarer(
+    Agent(
+        nom="formateur",
+        version=1,
+        fichier_prompt="formateur_v1.md",
+        schema_sortie=FormateurOut,
+        cle_modele="quotidien",
+        max_tokens=2_560,
+        politique_citations="UNITE",
+        rejouable=True,
+        description=(
+            "Contenu pédagogique personnalisé d'un parcours, pour les sept "
+            "formats : consignes, exemples, questions, exercices et "
+            "corrections attendues, ancrés sur les unités du serveur."
+        ),
+    )
+)
+
+
+# --------------------------------------------------------------------------
+# Tuteur : la conversation réelle
+# --------------------------------------------------------------------------
+
+
+class ExerciceTuteur(BaseModel):
+    """Un exercice supplémentaire proposé par le tuteur.
+
+    L'exercice est **nouveau** : il ne reprend pas celui du parcours, il
+    en découle. Ce qu'on attend de la réponse est explicite : c'est ce qui
+    permet au collaborateur de savoir s'il a réussi.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Énoncé de l'exercice.
+    prompt: str = Field(
+        min_length=15,
+        max_length=800,
+        description="L'énoncé de l'exercice, prêt à être lu.",
+    )
+    #: Ce qui est attendu dans la réponse.
+    attendus: list[str] = Field(
+        min_length=1,
+        max_length=10,
+        description=(
+            "Ce qui est attendu dans la réponse : les points à faire "
+            "apparaître."
+        ),
+    )
+    #: Indices progressifs, si l'exercice en porte.
+    indices: list[str] | None = Field(
+        default=None,
+        max_length=5,
+        description=(
+            "Les indices progressifs. Liste vide ou null si l'exercice est "
+            "déjà guidé."
+        ),
+    )
+
+
+class TuteurOut(BaseModel):
+    """Sortie de l'agent « tuteur » : un tour de conversation.
+
+    Le tuteur **répond** : il explique, relance, et propose un exercice
+    nouveau quand c'est utile. Il ne prononce **jamais** de niveau : le
+    signal de compréhension sert à piloter la progression, et le serveur
+    reste seul juge de la maîtrise.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: La réponse du tuteur, en deux à six phrases.
+    reponse: str = Field(
+        min_length=20,
+        max_length=2_000,
+        description=(
+            "La réponse du tuteur, en deux à six phrases : ce qu'il a compris "
+            "de la réponse du collaborateur, ce qui reste à préciser, et la "
+            "prochaine étape."
+        ),
+    )
+    #: Indices révélables si le collaborateur demande de l'aide.
+    indices: list[str] | None = Field(
+        default=None,
+        max_length=5,
+        description=(
+            "Les indices à révéler, du plus général au plus précis. Liste "
+            "vide ou null si aucun."
+        ),
+    )
+    #: Exercice supplémentaire, proposé quand c'est utile.
+    exercice_supplementaire: ExerciceTuteur | None = Field(
+        default=None,
+        description=(
+            "Un exercice supplémentaire, lorsqu'un exercice aide à "
+            "progresser. Null sinon."
+        ),
+    )
+    #: Signal de compréhension, jamais un niveau.
+    comprehension: str | None = Field(
+        default=None,
+        max_length=20,
+        description=(
+            "Le signal de compréhension, exactement l'un de : FAIBLE, "
+            "PARTIELLE, SOLIDE. Ce signal ne dit **jamais** le niveau de "
+            "maîtrise du collaborateur. Null si tu ne peux pas l'évaluer."
+        ),
+    )
+    #: Question suivante, pour relancer la conversation.
+    question_suivante: str | None = Field(
+        default=None,
+        max_length=600,
+        description=(
+            "La question à poser ensuite pour faire avancer le collaborateur. "
+            "Null si la session est terminée."
+        ),
+    )
+
+
+#: Agent « tuteur ». Il tient une **conversation** avec le collaborateur,
+#: sur l'unité en cours ; il n'évalue pas la maîtrise et ne modifie aucun
+#: niveau.
+AGENT_TUTEUR = declarer(
+    Agent(
+        nom="tuteur",
+        version=1,
+        fichier_prompt="tuteur_v1.md",
+        schema_sortie=TuteurOut,
+        cle_modele="principal",
+        max_tokens=2_048,
+        politique_citations="CONVERSATION",
+        rejouable=False,
+        description=(
+            "Tour de conversation avec le collaborateur sur l'unité en cours : "
+            "réponse, relances, indices et exercice supplémentaire. Le "
+            "tuteur ne prononce jamais de niveau."
         ),
     )
 )

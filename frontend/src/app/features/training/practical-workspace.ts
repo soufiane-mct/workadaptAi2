@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
 import { Lab, PracticalProgram, StepEvidence } from '../../core/models';
 import { StepVerdict } from './step-verdict';
+import { IaContent } from './ia-content';
 import { WorkspaceBase } from './workspace-base';
 
 interface PracticalUnitState {
@@ -9,7 +10,7 @@ interface PracticalUnitState {
 
 @Component({
   selector: 'wa-practical-workspace',
-  imports: [StepVerdict],
+  imports: [IaContent, StepVerdict],
   template: `
     <div class="ws-body">
       <aside class="ws-panel">
@@ -63,6 +64,10 @@ interface PracticalUnitState {
               <span class="material-symbols-outlined">lightbulb</span>
               <span><strong>Pourquoi cet atelier :</strong> {{ raison }}</span>
             </p>
+          }
+
+          @if (current.ia) {
+            <wa-ia-content [content]="current.ia" />
           }
 
           <section class="ws-panel">
