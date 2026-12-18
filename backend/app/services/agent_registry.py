@@ -25,7 +25,7 @@ import hashlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -72,6 +72,8 @@ class Agent:
     #:   toute ancre inconnue ;
     #: - `ELEMENT` : chaque élément produit doit désigner un item du
     #:   catalogue d'épreuve fourni par le serveur ;
+    #: - `ITEM` : chaque élément produit doit désigner un item du
+    #:   catalogue de relecture fourni par le serveur (clé « item ») ;
     #: - `PREUVE` : chaque élément produit doit citer une preuve du
     #:   dossier fourni par le serveur ;
     #: - `FAIT` : chaque inférence produite doit citer au moins un fait du
@@ -310,6 +312,42 @@ AGENT_LECTURE_DOCUMENT = declarer(
     )
 )
 
+class AncrageQuestion(BaseModel):
+    """Un élément de contexte utilisé par l'agent pour formuler sa question.
+
+    L'agent ne décide pas de ce qui est vrai : il **cite**. `source` est le
+    nom exact d'une source que le serveur lui a remise, `extrait` en est un
+    fragment **verbatim**. Le serveur revérifie chaque extrait avant de
+    servir la question : une référence absente de la source fait retomber
+    la question sur la formulation déterministe du serveur.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(min_length=1, max_length=60)
+    extrait: str = Field(min_length=1, max_length=300)
+
+
+class QuestionEntretienOut(BaseModel):
+    """Sortie de l'agent « question d'entretien ».
+
+    Une question, et rien d'autre. Comme pour la relance, l'agent ne note
+    pas et ne modifie aucun niveau : sa production est un *produit*, pas
+    une correction.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: La question posée au collaborateur.
+    question: str = Field(min_length=1, max_length=600)
+    #: Le thème concerné, repris tel que le serveur l'a nommé.
+    theme: str = Field(min_length=1, max_length=120)
+    #: Les éléments à faire préciser, pour que la question reste concrète.
+    elements_attendus: list[str] = Field(default_factory=list)
+    #: Les sources réellement utilisées, avec leur fragment verbatim.
+    ancrages: list[AncrageQuestion] = Field(default_factory=list)
+
+
 #: Agent « entretien ». Il formule une question de relance à partir d'une
 #: réponse déclarative ; il ne modifie ni la réponse ni le diagnostic.
 AGENT_ENTRETIEN = declarer(
@@ -322,6 +360,28 @@ AGENT_ENTRETIEN = declarer(
         description=(
             "Question de relance, contextualisée sur la réponse donnée et le "
             "thème du questionnaire. Une question, jamais une décision."
+        ),
+    )
+)
+
+
+#: Agent « question d'entretien ». Il formule la question **initiale** d'un
+#: thème, à partir du métier, des objectifs et des éléments déjà connus du
+#: parcours. Toute référence à ce parcours doit être ancrée sur une source
+#: reçue : c'est le serveur qui vérifie, et qui refuse la question si la
+#: référence n'est pas vérifiable.
+AGENT_QUESTION_ENTRETIEN = declarer(
+    Agent(
+        nom="interviewer_questions",
+        version=1,
+        fichier_prompt="interviewer_questions_v1.md",
+        schema_sortie=QuestionEntretienOut,
+        cle_modele="quotidien",
+        max_tokens=1_024,
+        description=(
+            "Question d'entretien contextuelle, ancrée sur le métier, les "
+            "objectifs et les éléments vérifiés du parcours. Une question, "
+            "jamais une affirmation."
         ),
     )
 )
@@ -600,6 +660,136 @@ AGENT_CERTIFICATEUR = declarer(
         description=(
             "Dossier de certification : périmètre attesté, niveau, preuves "
             "mobilisées et limites. La délivrance reste au serveur."
+        ),
+    )
+)
+
+
+class CitationReponse(BaseModel):
+    """Un extrait de la réponse du collaborateur, cité **verbatim**.
+
+    Le serveur refuse tout extrait qui ne se retrouve pas mot pour mot dans
+    la réponse reçue : une citation fausse invalide la relecture entière.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Extrait cité, repris **tel quel** de la réponse du collaborateur.
+    extrait: str = Field(
+        min_length=3,
+        max_length=400,
+        description=(
+            "Extrait **verbatim** de la réponse reçue, qui appuie "
+            "l'appréciation. Il doit s'y retrouver mot pour mot, sans "
+            "reformulation, sans ponctuation ajoutée et sans coupe."
+        ),
+    )
+
+
+class RelectureItem(BaseModel):
+    """L'appréciation qualitative d'une réponse libre.
+
+    L'agent lit la réponse et la commente : il ne la note pas. Le schéma ne
+    contient **aucun** champ de score, de niveau ou de décision : le serveur
+    reste seul juge de la maîtrise, et il a déjà calculé sa note avant
+    d'écrire à l'agent.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Identifiant de l'item, repris tel quel du catalogue reçu.
+    item: str = Field(
+        min_length=1,
+        max_length=120,
+        description=(
+            "Identifiant de l'item, repris **exactement** tel qu'il figure "
+            "dans le catalogue reçu (par exemple « questions.2 »). Toute "
+            "autre valeur fait rejeter la relecture entière."
+        ),
+    )
+    #: Appréciation qualitative — une lecture, pas une note.
+    verdict: Literal["SOLIDE", "PARTIEL", "INSUFFISANT"] = Field(
+        description=(
+            "Appréciation qualitative de la réponse : « SOLIDE », "
+            "« PARTIEL » ou « INSUFFISANT ». Cette valeur ne modifie pas la "
+            "note du serveur."
+        ),
+    )
+    #: Ce que la réponse démontre effectivement.
+    resume: str = Field(
+        min_length=20,
+        max_length=1_200,
+        description=(
+            "En une à trois phrases : ce que la réponse démontre "
+            "effectivement — le raisonnement, les faits mobilisés, les "
+            "exemples cités. Décris ce qui est écrit, pas ce qui aurait dû "
+            "être écrit."
+        ),
+    )
+    #: Ce qui est acquis dans cette réponse.
+    points_forts: list[str] = Field(
+        max_length=8,
+        description=(
+            "Ce qui est acquis dans cette réponse, en formulations courtes "
+            "et vérifiables."
+        ),
+    )
+    #: Ce qui reste à préciser ou à justifier.
+    points_a_ameliorer: list[str] = Field(
+        max_length=8,
+        description=(
+            "Ce qui manque : ce qui reste à préciser, ce qui est affirmé "
+            "sans justification. Vide si rien ne manque."
+        ),
+    )
+    #: Extraits verbatim qui appuient l'appréciation.
+    citations: list[CitationReponse] = Field(
+        max_length=6,
+        description=(
+            "Extraits **verbatim** de la réponse reçue, qui appuient "
+            "l'appréciation. Chaque extrait doit s'y retrouver mot pour "
+            "mot."
+        ),
+    )
+
+
+class RelectureOutput(BaseModel):
+    """Sortie de l'agent « relecteur » : la relecture des réponses libres.
+
+    La liste porte **exactement** les items que le serveur a proposés : le
+    serveur vérifie la couverture et les citations, et une relecture
+    incomplète, redondante ou mal citée est refusée dans son intégralité.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Items relus, dans l'ordre du catalogue du serveur.
+    items: list[RelectureItem] = Field(
+        min_length=1,
+        max_length=40,
+        description=(
+            "Un item par item reçu, dans l'ordre du catalogue, sans doublon "
+            "et sans oubli."
+        ),
+    )
+
+
+#: Agent « relecteur ». Il relit les réponses libres et rend un retour
+#: qualitatif ; il ne note rien, et la note du serveur reste la seule.
+AGENT_RELECTEUR = declarer(
+    Agent(
+        nom="relecteur",
+        version=1,
+        fichier_prompt="relecteur_v1.md",
+        schema_sortie=RelectureOutput,
+        cle_modele="quotidien",
+        max_tokens=4_096,
+        politique_citations="ITEM",
+        rejouable=False,
+        description=(
+            "Relecture qualitative des réponses libres : ce que la réponse "
+            "démontre, ce qui est acquis, ce qui reste à préciser. La note, "
+            "le seuil et la décision restent au serveur."
         ),
     )
 )

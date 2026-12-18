@@ -11,6 +11,7 @@ import {
   ServerAuditEntry,
   ServerCatalogueProposal,
   ServerCertificate,
+  ServerTechSignal,
   ServerCertificateVerification,
   ServerCollectionEvent,
   ServerCollectionRun,
@@ -22,11 +23,13 @@ import {
   ServerEvaluation,
   ServerEvaluationOrigin,
   ServerEvaluationRecord,
+  ServerEvaluationRelecture,
   ServerExport,
   ServerExportContent,
   ServerFinalization,
   ServerGap,
   ServerInterview,
+  ServerInterviewQuestion,
   ServerInterviewRelance,
   ServerKpi,
   ServerKpiCapture,
@@ -339,6 +342,22 @@ export class HttpServerApi extends ServerApi {
     return this.get(`/profil/entretien/relance?theme=${encodeURIComponent(theme)}`);
   }
 
+  /**
+   * Demande la question contextuelle d'un thème d'entretien.
+   *
+   * Le serveur choisit le chemin de transfert : s'il n'est pas autorisé,
+   * il ne dépose aucun travail et sert la question du questionnaire, en
+   * le disant.
+   */
+  requestInterviewContextQuestion(theme: string): Promise<ServerInterviewQuestion> {
+    return this.post('/profil/entretien/question', { theme, reponse: '' });
+  }
+
+  /** État de la question contextuelle d'un thème, sans rien déclencher. */
+  interviewContextQuestion(theme: string): Promise<ServerInterviewQuestion> {
+    return this.get(`/profil/entretien/question?theme=${encodeURIComponent(theme)}`);
+  }
+
   consent(): Promise<ServerConsent> {
     return this.get('/profil/consentements');
   }
@@ -623,8 +642,38 @@ export class HttpServerApi extends ServerApi {
     return this.get(`/evaluations/epreuves/${evaluationId}/origine`);
   }
 
+  /**
+   * Relecture qualitative des réponses libres, et son état.
+   *
+   * Le serveur est seul juge de cette information : l'interface ne la
+   * recompose pas.
+   */
+  evaluationRelecture(evaluationId: string): Promise<ServerEvaluationRelecture> {
+    return this.get(`/evaluations/epreuves/${evaluationId}/relecture`);
+  }
+
   finalizeEvaluation(evaluationId: string): Promise<ServerFinalization> {
     return this.post(`/evaluations/epreuves/${evaluationId}/finaliser`, {});
+  }
+
+  /**
+   * Signaux de veille technologique du collaborateur connecté.
+   *
+   * Le serveur est seul juge de la pertinence et de la provenance :
+   * l'interface ne recompose ni l'une ni l'autre.
+   */
+  techSignals(): Promise<ServerTechSignal[]> {
+    return this.get('/profil/signaux');
+  }
+
+  /** Transforme un signal en écart actionnable, sourcé et daté. */
+  promoteTechSignal(signalId: string): Promise<ServerGap> {
+    return this.post(`/profil/signaux/${signalId}/promouvoir`, {});
+  }
+
+  /** Écarte un signal : il ne produira ni écart, ni formation. */
+  dismissTechSignal(signalId: string): Promise<ServerTechSignal> {
+    return this.post(`/profil/signaux/${signalId}/ecarter`, {});
   }
 
   certificates(): Promise<ServerCertificate[]> {

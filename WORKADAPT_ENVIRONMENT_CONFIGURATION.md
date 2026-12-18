@@ -170,10 +170,10 @@ Durées détaillées : `POLITIQUE_DE_CONSERVATION.md`.
 
 | Fichier | Configuration Angular | `apiMode` | `apiBaseUrl` | `persistSession` | Marqueur |
 |---|---|---|---|---|---|
-| `environment.ts` | `development` (par défaut `ng serve`) | `demo` | `''` | `true` | `DEVELOPPEMENT` |
-| `environment.production.ts` | `production` (**`npm run build`**) | `demo` | `/api` | `false` | `DEMONSTRATION` |
-| `environment.server.ts` | `server` (`npm run build:server`) | `server` | `http://127.0.0.1:8010/api/v1` | `true` | `SERVEUR_LOCAL` |
-| `environment.deploiement.ts` | `deploiement` (**`npm run build:deploiement`**) | `server` | `/api` | `false` | `DEPLOIEMENT` |
+| `environment.ts` | socle non remplacé (`test`, développement direct) | `demo` | `''` | `true` | `DEVELOPPEMENT` |
+| `environment.demo.ts` | `demo` (`npm run start:demo`, `npm run build:demo`) | `demo` | `/api` | `false` | `DEMONSTRATION` |
+| `environment.server.ts` | `development` / `server` (`ng serve`, `npm run start`, `npm run start:server`, `npm run build:server`) | `server` | `http://127.0.0.1:8010/api/v1` | `true` | `SERVEUR_LOCAL` |
+| `environment.deploiement.ts` | `production` / `deploiement` (**`npm run build`**, `npm run build:deploiement`) | `server` | `/api` | `false` | `DEPLOIEMENT` |
 
 | Champ | Signification |
 |---|---|
@@ -199,9 +199,12 @@ Le contrôle échoue si :
 
 ### 3.2 Rappel important
 
-`npm run build` produit le build **vitrine**. Il est utile pour une démonstration
-hors ligne ; il **ne doit jamais** être livré à un client. Le contrôle automatique
-empêche cette erreur par la commande documentée, pas par la seule vigilance.
+`npm run build` (configuration `production`) produit désormais le build **de
+déploiement** (`environment.deploiement.ts`, marqueur `DEPLOIEMENT`) et passe le
+contrôle. La vitrine hors ligne est isolée dans `npm run build:demo` : son
+artefact porte `DEMONSTRATION` et le contrôle automatique le **refuse** (code 1)
+s'il est présenté comme livrable. Le contrôle empêche l'erreur par la commande
+documentée, pas par la seule vigilance.
 
 ---
 

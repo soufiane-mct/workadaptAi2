@@ -52,8 +52,13 @@ function info(message) {
 
 /** Extrait une valeur simple d'un fichier de configuration TypeScript. */
 function valeur(source, cle) {
+  // Les commentaires sont retirés : une valeur citée dans une documentation
+  // ne doit pas être confondue avec la valeur réellement déclarée.
+  const sansCommentaire = source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
   const motif = new RegExp(`${cle}\\s*:\\s*['"]([^'"]*)['"]|${cle}\\s*:\\s*(true|false)`);
-  const trouve = source.match(motif);
+  const trouve = sansCommentaire.match(motif);
   if (!trouve) {
     return null;
   }
@@ -79,16 +84,71 @@ async function verifierSources() {
   info('configuration de déploiement : mode serveur, marqueur DEPLOIEMENT, aucune session locale');
 
   // La configuration de démonstration doit rester une démonstration : c'est
-  // la vitrine du produit, pas une erreur tant qu'elle est marquée.
-  const production = join(FRONTEND, 'src', 'environments', 'environment.production.ts');
-  const sourceProduction = await readFile(production, 'utf8');
-  const marqueurProduction = valeur(sourceProduction, 'buildMarker');
-  if (marqueurProduction !== 'DEMONSTRATION') {
-    erreur(
-      `environment.production.ts : buildMarker vaut ${marqueurProduction ?? 'absent'}, attendu « DEMONSTRATION »`,
-    );
+  // la vitrine du produit, pas une erreur tant qu'elle est marquée **et**
+  // qu'elle n'est utilisée par aucune configuration par défaut.
+  const demo = join(FRONTEND, 'src', 'environments', 'environment.demo.ts');
+  if (!existsSync(demo)) {
+    erreur(`configuration de démonstration introuvable : ${demo}`);
   } else {
-    info('configuration de démonstration : marquée DEMONSTRATION (build vitrine assumé)');
+    const sourceDemo = await readFile(demo, 'utf8');
+    const marqueurDemo = valeur(sourceDemo, 'buildMarker');
+    const modeDemo = valeur(sourceDemo, 'apiMode');
+    if (marqueurDemo !== 'DEMONSTRATION' || modeDemo !== 'demo') {
+      erreur(
+        `environment.demo.ts : apiMode=${modeDemo ?? 'absent'}, buildMarker=${marqueurDemo ?? 'absent'}, attendu « demo » / « DEMONSTRATION »`,
+      );
+    } else {
+      info('configuration de démonstration : isolée et marquée DEMONSTRATION (vitrine assumée)');
+    }
+  }
+
+  // Le serveur local est la cible de développement : il doit parler à l'API.
+  const serveur = join(FRONTEND, 'src', 'environments', 'environment.server.ts');
+  if (!existsSync(serveur)) {
+    erreur(`configuration serveur introuvable : ${serveur}`);
+  } else {
+    const sourceServeur = await readFile(serveur, 'utf8');
+    const modeServeur = valeur(sourceServeur, 'apiMode');
+    if (modeServeur !== 'server') {
+      erreur(`environment.server.ts : apiMode vaut ${modeServeur ?? 'absent'}, attendu « server »`);
+    } else {
+      info('configuration serveur local : mode serveur');
+    }
+  }
+
+  // **Aucune configuration de build opérationnelle ne doit produire la vitrine.**
+  // C'est la garantie centrale : un build livré appelle l'API réelle.
+  const angular = JSON.parse(await readFile(join(FRONTEND, 'angular.json'), 'utf8'));
+  const build = angular?.projects?.frontend?.architect?.build;
+  const configurations = build?.configurations ?? {};
+  const parDefaut = build?.defaultConfiguration ?? 'production';
+  for (const [nom, configuration] of Object.entries(configurations)) {
+    const remplacements = configuration?.fileReplacements ?? [];
+    const cible = remplacements.find(
+      (remplacement) => remplacement.replace === 'src/environments/environment.ts',
+    );
+    if (!cible) {
+      // La configuration de **test** est la seule exception : elle ne
+      // produit aucun artefact livre, elle sert de socle au lanceur de
+      // tests, qui n'a pas de mecanisme de remplacement de fichier. Elle
+      // doit donc rester sur `environment.ts` - et le dire.
+      if (nom === 'test') {
+        info('configuration de build "test" : socle de test, sans remplacement');
+      } else {
+        erreur(
+          `angular.json : la configuration de build « ${nom} » ne remplace pas environment.ts (elle pourrait hériter du mode de démonstration)`,
+        );
+      }
+      continue;
+    }
+    const estDemo = cible.with.endsWith('environment.demo.ts');
+    if (estDemo && nom === parDefaut) {
+      erreur(
+        `angular.json : la configuration par défaut « ${parDefaut} » produit la vitrine de démonstration`,
+      );
+    } else if (!estDemo && nom !== 'demo') {
+      info(`configuration de build « ${nom} » : API réelle (${cible.with})`);
+    }
   }
 }
 

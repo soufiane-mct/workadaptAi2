@@ -30,8 +30,8 @@ from sqlalchemy.orm import Session
 
 from app.models import AgentJob
 from app.models.collection import CollectionEvent
-from app.models.enums import CollectionEventType, CollectionSource
-from app.services import analysis, collection, cv
+from app.models.enums import CollectionEventType, CollectionSource, Domain
+from app.services import analysis, collection, cv, knowledge
 
 #: Longueur minimale d'une réponse exploitable.
 LONGUEUR_MIN = 40
@@ -141,10 +141,154 @@ SCRIPT: list[dict[str, Any]] = [
     },
 ]
 
-#: Groupes de thèmes : le scénario (problème, collaboration) et les questions
+#: Groupe de thèmes : le scénario (problème, collaboration) et les questions
 #: de pratique (quotidien, apprentissage, objectif).
 SCENARIO = ("recent", "collaboration")
 PRATIQUE = ("daily", "learning", "target")
+
+#: Vocabulaire générique des thèmes, indépendant du métier.
+#:
+#: Les **identifiants** des thèmes ne changent jamais : une réponse déjà
+#: conservée reste rattachée à son thème, quel que soit le domaine. Le
+#: contenu des questions, lui, dépend du métier du collaborateur.
+_THEMES_COMMUNS: dict[str, dict[str, Any]] = {
+    "daily": {
+        "theme": "Pratiques quotidiennes",
+        "prompt": (
+            "Décrivez une journée type dans votre métier : quelles tâches "
+            "réalisez-vous seul, et lesquelles nécessitent l’aide d’un collègue ?"
+        ),
+        "hint": "Soyez concret : outils utilisés, étapes suivies, points de blocage.",
+    },
+    "recent": {
+        "theme": "Résolution de problème",
+        "prompt": (
+            "Racontez un incident, un dossier ou un client difficile que vous "
+            "avez traité récemment. Quelle était la cause réelle ?"
+        ),
+        "hint": "Structurez : symptôme, hypothèses, vérification, correctif.",
+    },
+    "learning": {
+        "theme": "Apprentissage",
+        "prompt": (
+            "Comment apprenez-vous une nouvelle pratique dans votre métier ? "
+            "Donnez un exemple récent et ce qui a réellement changé."
+        ),
+        "hint": "La réponse doit mentionner une pratique, pas seulement une lecture.",
+    },
+    "collaboration": {
+        "theme": "Collaboration",
+        "prompt": (
+            "Comment vos décisions et vos productions sont-elles relues par "
+            "les autres ? Donnez un désaccord concret et sa résolution."
+        ),
+        "hint": "Un désaccord réel vaut mieux qu’une réponse idéalisée.",
+    },
+    "target": {
+        "theme": "Objectif professionnel",
+        "prompt": (
+            "Quelle compétence voulez-vous maîtriser dans les six prochains mois, "
+            "et à quoi verra-t-on que c’est acquis ?"
+        ),
+        "hint": "Un objectif sans preuve observable ne peut pas être évalué.",
+    },
+}
+
+
+def _mots_du_domaine(domaine: Domain | None) -> list[str]:
+    """Mots-clés professionnels du domaine : outils et notions du référentiel.
+
+    Ils servent à la relance et à la lecture de la réponse : ils viennent du
+    **référentiel du métier**, jamais d'une liste figée de développement.
+
+    Le vocabulaire **spécifique** au métier passe d'abord : relancer sur
+    « Sage, rapprochement bancaire, écritures » est utile à un comptable ;
+    relancer sur « tableur, rédaction » ne l'est pas. Le socle transversal
+    vient ensuite, puis quelques mots génériques de méthode.
+    """
+    if domaine is None:
+        return []
+    mots: list[str] = []
+
+    def _ajouter(valeurs) -> None:
+        for valeur in valeurs:
+            mot = str(valeur).strip().lower()
+            if mot and mot not in mots:
+                mots.append(mot)
+
+    _ajouter(knowledge.outils_professionnels(domaine))
+    for notion in knowledge.notions_professionnelles(domaine):
+        tete = str(notion).split(" : ")[0].strip().lower()
+        for mot in tete.replace("(", " ").replace(")", " ").split():
+            mot = mot.strip(".,;:'\u2019")
+            if (
+                len(mot) >= 5
+                and mot not in mots
+                and mot
+                not in {"dans", "pour", "avec", "cette", "leur", "elle", "entre", "quand", "sur"}
+            ):
+                mots.append(mot)
+    _ajouter(knowledge.outils_du_domaine(domaine))
+    return mots[:14]
+
+
+def script_pour(domaine: Domain | None = None) -> list[dict[str, Any]]:
+    """Questionnaire d'entretien du domaine du collaborateur.
+
+    Les thèmes sont les mêmes pour tous — les mêmes identifiants, les mêmes
+    intentions — mais les questions et les mots-clés viennent du **métier** :
+    un comptable et un développeur ne se posent pas les mêmes questions.
+    """
+    if domaine is None or domaine == Domain.DEV:
+        return [dict(etape) for etape in SCRIPT]
+
+    vocabulaire = knowledge._vocabulaire_de(domaine.value)
+    acteur = vocabulaire["actor"]
+    artefact = vocabulaire["artefact"]
+    unite = vocabulaire["unit"]
+    mots = _mots_du_domaine(domaine)
+    generique = ["analyse", "controle", "verification", "trace", "decision"]
+    mots_cles = (mots + generique)[:10]
+
+    adaptations = {
+        "daily": (
+            f"Décrivez une journée type de {acteur} : quelles tâches "
+            f"réalisez-vous seul sur {unite}, et lesquelles nécessitent l’aide "
+            "d’un collègue ?"
+        ),
+        "recent": (
+            f"Racontez un dossier, un client ou un incident récent lié à "
+            f"{unite}. Quelle était la cause réelle, et comment l’avez-vous "
+            "établie ?"
+        ),
+        "learning": (
+            f"Comment apprenez-vous une nouvelle pratique de {acteur} ? "
+            "Donnez un exemple récent et ce qui a réellement changé dans votre "
+            "travail."
+        ),
+        "collaboration": (
+            f"Comment vos décisions et vos productions sur {unite} sont-elles "
+            "relues par les autres ? Donnez un désaccord concret et sa résolution."
+        ),
+        "target": (
+            f"Quelle compétence de {acteur} voulez-vous maîtriser dans les six "
+            f"prochains mois, et à quoi verra-t-on que c’est acquis ?"
+        ),
+    }
+
+    script: list[dict[str, Any]] = []
+    for identifiant, theme in _THEMES_COMMUNS.items():
+        base = dict(theme)
+        base["id"] = identifiant
+        base["prompt"] = adaptations[identifiant]
+        base["hint"] = (
+            f"Soyez concret : l’{artefact} produit, les outils utilisés, "
+            "les points de blocage."
+        )
+        base["keywords"] = list(mots_cles)
+        script.append(base)
+    return script
+
 
 #: Statuts acceptés pour un thème.
 STATUTS = ("EN_COURS", "RELANCE", "VALIDE", "PASSEE")
@@ -187,15 +331,21 @@ def relances_par_theme(session: Session, employee_id: str) -> dict[str, int]:
     return compte
 
 
-def relance_deterministe(theme: str, reponse: str) -> str:
+def relance_deterministe(
+    theme: str, reponse: str, domaine: Domain | None = None
+) -> str:
     """Relance déterministe : rappel des mots-clés du thème.
 
     C'est le **filet de sécurité** du serveur. Elle est produite par une
     règle — les mots-clés du questionnaire — sans aucun modèle, et elle
     est **étiquetée** comme telle à l'écran : elle ne doit jamais être
     présentée comme une analyse.
+
+    Les mots-clés sont ceux du **métier** du collaborateur : relancer sur
+    « contrôle, vérification, trace » conviendrait à un comptable et pas à
+    un designer.
     """
-    etape = etape_par_id(theme)
+    etape = etape_par_id(theme, domaine)
     if etape is None:
         return RELANCE_GENERIQUE
     manquants = [mot for mot in etape["keywords"] if mot.lower() not in (reponse or "").lower()]
@@ -208,7 +358,7 @@ def relance_deterministe(theme: str, reponse: str) -> str:
     )
 
 
-def script_public() -> list[dict[str, Any]]:
+def script_public(domaine: Domain | None = None) -> list[dict[str, Any]]:
     """Questionnaire servi au collaborateur."""
     return [
         {
@@ -218,25 +368,40 @@ def script_public() -> list[dict[str, Any]]:
             "hint": etape["hint"],
             "keywords": list(etape["keywords"]),
         }
-        for etape in SCRIPT
+        for etape in script_pour(domaine)
     ]
 
 
-def etape_par_id(identifiant: str) -> dict[str, Any] | None:
-    """Étape du questionnaire correspondant à un identifiant."""
-    for etape in SCRIPT:
+def etape_par_id(
+    identifiant: str, domaine: Domain | None = None
+) -> dict[str, Any] | None:
+    """Étape du questionnaire correspondant à un identifiant.
+
+    Les identifiants sont communs à tous les domaines : une réponse
+    conservée reste rattachée à son thème, même si le collaborateur a
+    changé de métier depuis.
+    """
+    for etape in script_pour(domaine):
         if etape["id"] == identifiant:
             return etape
     return None
 
 
-def couverture(etape: dict[str, Any], reponse: str) -> int:
+def couverture(
+    etape: dict[str, Any], reponse: str, domaine: Domain | None = None
+) -> int:
     """Nombre de mots-clés du thème cités dans la réponse."""
+    mots = etape.get("keywords") or []
+    if not mots and domaine is not None:
+        etape = etape_par_id(str(etape.get("id") or ""), domaine) or etape
+        mots = etape.get("keywords") or []
     texte = reponse.lower()
-    return sum(1 for mot in etape["keywords"] if mot.lower() in texte)
+    return sum(1 for mot in mots if str(mot).lower() in texte)
 
 
-def reponses_valides(reponses: dict[str, Any]) -> dict[str, str]:
+def reponses_valides(
+    reponses: dict[str, Any], domaine: Domain | None = None
+) -> dict[str, str]:
     """Ne conserve que les réponses des thèmes connus du questionnaire.
 
     Le navigateur n'est pas une autorité : une réponse portant sur un thème
@@ -244,7 +409,7 @@ def reponses_valides(reponses: dict[str, Any]) -> dict[str, str]:
     """
     retenues: dict[str, str] = {}
     for identifiant, texte in reponses.items():
-        etape = etape_par_id(str(identifiant))
+        etape = etape_par_id(str(identifiant), domaine)
         if etape is None:
             continue
         valeur = str(texte or "").strip()
@@ -275,11 +440,13 @@ def relances_retenus(relances: dict[str, Any] | None) -> dict[str, int]:
     return retenues
 
 
-def statuts_valides(statuts: dict[str, Any]) -> dict[str, str]:
+def statuts_valides(
+    statuts: dict[str, Any], domaine: Domain | None = None
+) -> dict[str, str]:
     """Ne conserve que les statuts connus, sur des thèmes connus."""
     retenus: dict[str, str] = {}
     for identifiant, statut in statuts.items():
-        etape = etape_par_id(str(identifiant))
+        etape = etape_par_id(str(identifiant), domaine)
         if etape is None:
             continue
         valeur = str(statut or "").strip().upper()
@@ -289,7 +456,11 @@ def statuts_valides(statuts: dict[str, Any]) -> dict[str, str]:
     return retenus
 
 
-def diagnostic(reponses: dict[str, str], statuts: dict[str, str]) -> dict[str, Any]:
+def diagnostic(
+    reponses: dict[str, str],
+    statuts: dict[str, str],
+    domaine: Domain | None = None,
+) -> dict[str, Any]:
     """Diagnostic conversationnel, recalculé par le serveur.
 
     Le score est une **estimation** : il mesure la densité de faits concrets
@@ -297,9 +468,9 @@ def diagnostic(reponses: dict[str, str], statuts: dict[str, str]) -> dict[str, A
     un écart peut en découler, et une évaluation doit le confirmer.
     """
     notes: dict[str, int] = {}
-    for etape in SCRIPT:
+    for etape in script_pour(domaine):
         reponse = reponses.get(etape["id"], "")
-        cites = couverture(etape, reponse)
+        cites = couverture(etape, reponse, domaine)
         longueur = min(60, round(len(reponse.strip()) / 4))
         notes[etape["id"]] = min(100, 30 + cites * 14 + longueur // 2)
 
@@ -309,14 +480,14 @@ def diagnostic(reponses: dict[str, str], statuts: dict[str, str]) -> dict[str, A
 
     points: list[str] = []
     vigilances: list[str] = []
-    for etape in SCRIPT:
+    for etape in script_pour(domaine):
         identifiant = etape["id"]
         if statuts.get(identifiant) == "PASSEE":
             vigilances.append(
                 f"{etape['theme']} : question passée sans réponse — zone à confirmer."
             )
             continue
-        if couverture(etape, reponses.get(identifiant, "")) >= 3:
+        if couverture(etape, reponses.get(identifiant, ""), domaine) >= 3:
             points.append(f"{etape['theme']} : pratique décrite avec des faits vérifiables.")
         else:
             vigilances.append(
@@ -360,15 +531,21 @@ def diagnostic(reponses: dict[str, str], statuts: dict[str, str]) -> dict[str, A
     }
 
 
-def outils_cites(reponses: dict[str, str]) -> list[dict[str, Any]]:
+def outils_cites(
+    reponses: dict[str, str], domaine: Domain | None = None
+) -> list[dict[str, Any]]:
     """Outils connus cités dans les réponses.
 
     La règle est celle du CV : une recherche **exacte** des termes du
     référentiel, dans chaque réponse. Le thème et la ligne de la réponse sont
     conservés : la citation est vérifiable par le collaborateur.
+
+    Le questionnaire parcouru est celui du **métier** du collaborateur : une
+    réponse à un thème de développement n'est pas analysée comme une
+    réponse à un thème de gestion administrative.
     """
     cites: dict[str, dict[str, Any]] = {}
-    for etape in SCRIPT:
+    for etape in script_pour(domaine):
         reponse = reponses.get(etape["id"], "")
         if not reponse:
             continue
@@ -395,6 +572,7 @@ def enregistrer(
     reponses: dict[str, Any],
     statuts: dict[str, Any],
     relances: dict[str, Any] | None = None,
+    domaine: Domain | None = None,
 ) -> tuple[CollectionEvent, dict[str, Any]]:
     """Conserve l'entretien et produit son diagnostic côté serveur.
 
@@ -403,12 +581,18 @@ def enregistrer(
     l'entretien, pour que la lecture d'un entretien montre ce qui s'est
     passé. Elle ne fait pas foi : le décompte qui fait foi est celui du
     serveur, dans la trace des travaux.
+
+    `domaine` est le métier du collaborateur : il détermine le
+    questionnaire appliqué, les mots-clés lus dans les réponses et les
+    outils cités. Sans lui, le serveur retomberait sur le questionnaire de
+    développement.
     """
-    reponses_retenues = reponses_valides(reponses)
-    statuts_retenus = statuts_valides(statuts)
-    compte = diagnostic(reponses_retenues, statuts_retenus)
-    cites = outils_cites(reponses_retenues)
+    reponses_retenues = reponses_valides(reponses, domaine)
+    statuts_retenus = statuts_valides(statuts, domaine)
+    compte = diagnostic(reponses_retenues, statuts_retenus, domaine)
+    cites = outils_cites(reponses_retenues, domaine)
     codes = [str(citation["code"]) for citation in cites]
+    themes = script_pour(domaine)
 
     evenement = collection.enregistrer_source_documentaire(
         session,
@@ -419,7 +603,7 @@ def enregistrer(
         event_type=CollectionEventType.PROFILE_UPDATE,
         titre=f"Entretien de diagnostic — {len(reponses_retenues)} réponse(s)",
         detail=(
-            f"{len(reponses_retenues)} réponse(s) exploitée(s) sur {len(SCRIPT)} thèmes. "
+            f"{len(reponses_retenues)} réponse(s) exploitée(s) sur {len(themes)} thèmes. "
             f"Compétences citées : {', '.join(codes) if codes else 'aucune'}."
         ),
         preuve=(
@@ -436,6 +620,7 @@ def enregistrer(
             "relances": relances_retenus(relances),
             "longueurMin": LONGUEUR_MIN,
             "maxRelances": MAX_RELANCES,
+            "domain": domaine.value if isinstance(domaine, Domain) else str(domaine or ""),
         },
     )
     # Les réponses sont des déclarations : elles produisent une estimation
@@ -449,8 +634,15 @@ def enregistrer(
     return evenement, compte
 
 
-def derniere_session(session: Session, employee_id: str) -> dict[str, Any] | None:
-    """Dernière entretien conservé, pour le relire après un rechargement."""
+def derniere_session(
+    session: Session, employee_id: str, domaine: Domain | None = None
+) -> dict[str, Any] | None:
+    """Dernière entretien conservé, pour le relire après un rechargement.
+
+    Les statuts sont revalidés par le serveur au moment de la relecture :
+    un statut portant sur un thème qui n'existe pas dans le questionnaire du
+    métier du collaborateur n'est pas resservi.
+    """
     evenement = session.scalar(
         select(CollectionEvent)
         .where(
@@ -467,8 +659,9 @@ def derniere_session(session: Session, employee_id: str) -> dict[str, Any] | Non
         "id": str(evenement.id),
         "at": evenement.occurred_at.isoformat(),
         "answers": dict(charge.get("answers") or {}),
-        "statuses": dict(charge.get("statuses") or {}),
+        "statuses": statuts_valides(dict(charge.get("statuses") or {}), domaine),
         "diagnostic": charge.get("diagnostic"),
         "citations": list(charge.get("citations") or []),
         "relances": dict(charge.get("relances") or {}),
+        "domain": str(charge.get("domain") or ""),
     }

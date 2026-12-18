@@ -44,6 +44,7 @@ describe('État serveur', () => {
     gaps: ReturnType<typeof vi.fn>;
     interview: ReturnType<typeof vi.fn>;
     saveInterview: ReturnType<typeof vi.fn>;
+    techSignals: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -113,6 +114,7 @@ describe('État serveur', () => {
       }),
       pendingAccounts: vi.fn().mockResolvedValue({ total: 0, accounts: [] }),
       gaps: vi.fn().mockResolvedValue([]),
+      techSignals: vi.fn().mockResolvedValue([]),
       interview: vi.fn().mockResolvedValue({
         script: [
           {

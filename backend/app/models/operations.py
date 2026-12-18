@@ -1,5 +1,6 @@
 """Notifications, journal d'audit, KPI et veille technologique."""
 
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -7,11 +8,14 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Float,
+    ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -73,10 +77,44 @@ class KpiSnapshot(Base, UUIDPrimaryKeyMixin, TenantMixin):
 
 
 class TechSignal(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
-    """Signal de veille rattaché à un collaborateur."""
+    """Signal de veille rattaché à un collaborateur.
+
+    Un signal n'est **pas** une exigence de marché : c'est la **projection**
+    d'une exigence réelle — issue de la veille sourcée — sur les
+    compétences que ce collaborateur suit. La provenance est donc
+    conservée en entier : l'URL de la source, sa date de publication, sa
+    date de consultation, et le lien vers l'exigence qui a produit le
+    signal.
+
+    Le signal ne dit **jamais** que le collaborateur maîtrise ou ignore la
+    technologie : il dit que le marché l'exige aujourd'hui. Le niveau,
+    lui, reste mesuré par l'évaluation.
+    """
 
     __tablename__ = "tech_signals"
-    __table_args__ = (CheckConstraint("relevance BETWEEN 0 AND 1", name="relevance_range"),)
+    __table_args__ = (
+        CheckConstraint("relevance BETWEEN 0 AND 1", name="relevance_range"),
+        CheckConstraint(
+            "status IN ('NOUVEAU', 'ECARTE', 'PROMU')",
+            name="signal_status",
+        ),
+        CheckConstraint(
+            "nature IN ('TECHNOLOGIE', 'CADRE', 'OUTIL', 'PRATIQUE', 'EXIGENCE')",
+            name="signal_nature",
+        ),
+        CheckConstraint(
+            "importance IN ('CRITIQUE', 'IMPORTANTE', 'EMERGENTE')",
+            name="signal_importance",
+        ),
+        Index(
+            "uq_tech_signals_signal_hash",
+            "organization_id",
+            "employee_id",
+            "signal_hash",
+            unique=True,
+            postgresql_where=text("signal_hash <> ''"),
+        ),
+    )
 
     employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -87,6 +125,48 @@ class TechSignal(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     detected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+    # -- Provenance ---------------------------------------------------------
+    #:
+    #: Compétence du référentiel que le signal concerne.
+    skill_code: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    #: Libellé de la compétence, au moment de la veille.
+    competence_label: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    #: Nature de l'exigence : technologie, cadre, outil, pratique, exigence.
+    nature: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="EXIGENCE", server_default="EXIGENCE"
+    )
+    #: Degré d'importance selon le marché : critique, importante, émergente.
+    importance: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="IMPORTANTE", server_default="IMPORTANTE"
+    )
+    #: Pourquoi cette exigence compte : ce que le collaborateur perd à l'ignorer.
+    explicite: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Titre de la source.
+    source_title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    #: Date de **publication** de la source.
+    source_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Date de **consultation** de la source.
+    retrieved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    #: Exigence de marché à l'origine du signal.
+    market_requirement_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("market_requirements.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: Empreinte du signal : la clé d'idempotence de la projection.
+    signal_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    #: Formats de formation recommandés par le serveur pour la compétence.
+    suggested_formats: Mapped[list[Any]] = mapped_column(JSONType, nullable=False, default=list)
+
+    # -- Décision du collaborateur ------------------------------------------
+    #:
+    #: État du signal : `NOUVEAU`, `ECARTE` ou `PROMU`.
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="NOUVEAU", server_default="NOUVEAU"
+    )
+    #: Date à laquelle le collaborateur a écarté le signal.
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class RateLimitCounter(Base, UUIDPrimaryKeyMixin, TimestampMixin):

@@ -5,7 +5,9 @@
     "ng": "ng",
     "start": "ng serve",
     "start:server": "ng serve --configuration server",
+    "start:demo": "ng serve --configuration demo",
     "build": "ng build",
+    "build:demo": "ng build --configuration demo",
     "build:server": "ng build --configuration server",
     "build:deploiement": "ng build --configuration deploiement && node ../scripts/check-build.mjs --dist dist/frontend",
     "check:build": "node ../scripts/check-build.mjs --dist dist/frontend",
@@ -15,7 +17,7 @@
     "lint": "ng lint",
     "e2e": "node e2e/run.mjs",
     "e2e:server": "node e2e/run-server.mjs",
-    "verify": "npm run lint && npm run test:ci && npm run build && npm run e2e",
+    "verify": "npm run lint && npm run test:ci && npm run build:demo && npm run e2e && npm run build && npm run check:build",
     "verify:server": "npm run build:server && npm run e2e:server"
   },
   "private": true,

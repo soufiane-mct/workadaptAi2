@@ -10,6 +10,16 @@ Document read-only produit le 2026-12-13. Aucun code, aucune base, aucune migrat
 
 Les agents passent de **7 à 10**, les tables de **35 à 37**, les révisions Alembic de **18 à 20**, les opérations HTTP de **92 à 103**. Les compteurs et les matrices ci-dessous ont été recomptés sur le dépôt ; les mesures LLM historiques (T10) sont conservées telles quelles, et signalées comme telles.
 
+**Révision du 2026-12-18 — livraison « référentiel multi-domaines, veille sourcée, relecture qualitative ».** L'atlas est complété par un état final vérifié le 2026-12-18 :
+
+- **12 agents** déclarés : les 10 précédents + `interviewer_questions` (question d'entretien contextualisée et ancrée sur sources) et `relecteur` (relecture qualitative des réponses libres).
+- **109 opérations HTTP / 95 chemins** (+ `/health`), **22 migrations Alembic** (tête `b2c3d4e5f607`), **37 tables applicatives** (+ `alembic_version` = 38 tables en base), **14 fichiers de prompt** (12 actifs + `lecture_document_v1/v2` archivés).
+- **Référentiel métier multi-domaines** : DEV (`commun`) + 9 domaines (`DATA_AI`, `ECOMMERCE`, `FINANCE`, `RH`, `AUDIT_QUALITY`, `MARKETING`, `DESIGN`, `CUSTOMER_SERVICE`, `ADMINISTRATION`), soit les 10 domaines demandés ; **71 compétences / 137 requêtes** de veille déclarées dans `sources_metier.json`, toutes testées en direct sur les registres publics (npm, PyPI, GitHub).
+- **Preuves E2E rejouables** sur l'organisation synthétique `preuve-t7` : `scripts/preuve_veille_e2e.py` (4 signaux sourcés, projection idempotente, promotion en écart `VERIFIED`, rejet conservé), `scripts/preuve_relecture_e2e.py` (parcours complet, correction serveur 100/100, relecture `AGENT` avec 6 items couverts et 12 citations verbatim, rapport en base inchangé) et `scripts/preuve_tuteur_e2e.py` (échanges réels persistés, chaque réponse du tuteur rattachée à un `agent_run`, reprise de la conversation). Les scripts sont exécutables en exécution fraîche **et** en rejeu.
+- **Relecture qualitative** : politique d'ancrage dédiée `ITEM` (`items`/`item`), schéma strict forçant `points_forts`, `points_a_ameliorer` et `citations` en tableaux non nullables ; le serveur valide couverture, citations verbatim et n'écrit jamais dans score/seuil/décision (`EvaluationRecord` conservé).
+- **Correctif worker** : la purge de conservation valide (`flush`) dans le contexte de chaque entreprise ; le démarrage worker ne lève plus `TenantNonDefini` et la purge a retiré 40 lignes lors du dernier démarrage vérifié.
+- **Tests au 2026-12-18** : backend **998 tests (984 verts, 14 ignor?s, 0 ?chec)** ; frontend **67 fichiers / 425 tests verts** ; `alembic check` propre ; scan de secrets **0 secret** (571 fichiers) ; scan d'encodage **0 suspect** (424 fichiers).
+
 ---
 
 ## 0. État exact du dépôt et conventions de preuve
@@ -18,12 +28,11 @@ Les agents passent de **7 à 10**, les tables de **35 à 37**, les révisions Al
 |---|---|---|
 | Dépôt | `C:\Users\LENOVO\Desktop\workadapt-agent` | — |
 | Branche courante | `feature/collecteur-api` | `git rev-parse --abbrev-ref HEAD` |
-| HEAD au moment de cette révision | `b5b277a` — « feat(mvp): complete le MVP fonctionnel WorkAdapt AI et livre la documentation » | `git rev-parse --short HEAD` |
-| Livraison « veille métier + formateur + tuteur » | `1aa2376` — « feat(ia): ajoute la veille metier, le formateur et le tuteur conversationnel » (66 fichiers) | `git log --oneline` |
+| HEAD avant la livraison du 2026-12-18 | `5ee6f93` | `git rev-parse --short HEAD` |
 | `main` | `575ee83` (intacte, non mergée) | `git rev-parse --short main` |
-| Avance | **40 commits** d'avance sur `main` | `git rev-list --count main..HEAD` |
-| Arbre de travail | **propre** avant rédaction ; la révision du 2026-12-14 porte les ~65 fichiers de la livraison nouvelle | `git status --porcelain` |
-| Total commits branche | 77 | `git rev-list --count HEAD` |
+| Avance | **41 commits** d'avance sur `main` avant commit final du 2026-12-18 | `git rev-list --count main..HEAD` |
+| Arbre de travail | La révision du 2026-12-18 porte les fichiers de la livraison finale (voir rapport de livraison) | `git status --porcelain` |
+| Total commits branche | 78 avant le commit final du 2026-12-18 | `git rev-list --count HEAD` |
 
 **Conventions de preuve utilisées dans tout le document**
 
@@ -45,38 +54,38 @@ Les agents passent de **7 à 10**, les tables de **35 à 37**, les révisions Al
 |---|---|---|---|
 | 1 | Qu'est-ce que WorkAdapt AI ? | Une plateforme RH/skills B2B : collecte d'activité du poste (opt-in), fiche de compétences probantes, calcul d'écarts, parcours de formation personnalisés, évaluation, certification interne, veille technologique, pilotage RH agrégé. | **VF** modèles + services + 9 routeurs |
 | 2 | Quelles technologies ? | Angular 22.2 (standalone, signals, Vitest), FastAPI + SQLAlchemy 2 + Alembic + Pydantic v2 (Python 3.12.10), PostgreSQL 16 portable (port 5433), Groq (API compatible OpenAI), Node 26.13.1. | **VF** `package.json`, `pyproject.toml`, `backend/README.md` |
-| 3 | Combien d'aires frontend / modules backend / tables ? | 12 aires fonctionnelles (54 composants TS hors tests) ; 9 routeurs / **103 opérations HTTP** (90 chemins) + `/health`, 36 modules de service (+5 modules LLM), 12 modules d'agents ; **37 tables** PostgreSQL, 20 révisions Alembic. | **VF** comptages dépôt |
+| 3 | Combien d'aires frontend / modules backend / tables ? | 12 aires fonctionnelles (57 composants `@Component` hors tests) ; 9 routeurs / **109 opérations HTTP** (95 chemins) + `/health`, 37 modules de service (+5 modules LLM), 14 modules d'agents ; **37 tables applicatives** (+ `alembic_version` = 38 en base), **22 révisions Alembic**. | **VF** comptages dépôt (2026-12-18) |
 | 4 | Quels rôles ? | `EMPLOYEE`, `MANAGER`, `RH`, `ADMIN` (+ état « rôle en attente de validation »). | **VF** `app/models/enums.py:11-14` |
 | 5 | Fonctionnalités principales | Onboarding + CV, entretien, collecte poste, compétences/écarts, **exigences de marché en direct**, formation 7 formats **avec contenu rédigé par un modèle**, **tuteur conversationnel**, évaluation 5 méthodes, certification, veille, notifications, audit, KPI/exports, administration des comptes. | **VF** |
-| 6 | Combien d'agents opérationnels ? | **10** : `lecture_document` (v3), `interviewer`, `trainer`, `examiner`, `certifier`, `analyst`, `watch`, `veille_metier`, `formateur`, `tuteur`. | **VF** `agent_registry.lister()` |
+| 6 | Combien d'agents opérationnels ? | **12** : `lecture_document` (v3), `interviewer`, `interviewer_questions`, `trainer`, `examiner`, `certifier`, `analyst`, `watch`, `veille_metier`, `formateur`, `tuteur`, `relecteur`. | **VF** `agent_registry.lister()` (2026-12-18) |
 | 7 | Fournisseur et modèles ? | Groq. `principal` = `openai/gpt-oss-120b` ; `quotidien` = `openai/gpt-oss-20b` ; `repli` = `qwen/qwen3.8-27b`. | **VF** `app/core/config.py` (`llm_models`) |
-| 8 | Quels workflow avec vrai LLM ? | Les 10 agents ont un chemin d'appel réel, mais **conditionnel** : consentement `ai_transfer`, et `llm_allow_real_data` pour les données réelles. En configuration par défaut (`false`), seules les charges déclarées synthétiques passent. | **VF** `llm/groq.py` garde fail-closed, `worker.py` |
+| 8 | Quels workflow avec vrai LLM ? | Les **12 agents** ont un chemin d'appel réel, mais **conditionnel** : consentement `ai_transfer`, et `llm_allow_real_data` pour les données réelles. En configuration par défaut (`false`), seules les charges déclarées synthétiques passent (prouvé sur `preuve-t7` : veille, tuteur, relecture). | **VF** `llm/groq.py` garde fail-closed, `worker.py` |
 | 9 | Ce qui marche de bout en bout ? | Inscription→validation de rôle→profil→CV→entretien→collecte→écarts→demande de formation→validation encadrant→apprentissage→évaluation→score→certificat→remédiation, **prouvé sur données synthétiques** (T10, `tests/test_parcours_complet.py`). | **VF** T10 + tests |
-| 10 | Ce qui est incomplet ? | Pas de PDF de certificat, pas de téléchargement de fichier d'export, page « Agents IA » statique, message d'indisponibilité IA non rendu côté épreuve, aucune intégration GitHub/Jira/M365, `tech_signals` inutilisée. | **VF** code |
-| 11 | Bugs et risques majeurs ? | Build par défaut = **démo** (piège de déploiement), ZDR Groq non prouvée (blocage données réelles), deux clients HTTP concurrents, `agent_message` non affiché, redémarrage worker non supervisé par défaut. | **VF** / **OBS** |
-| 12 | Ce qui bloque un vrai pilote ? | ZDR Groq (données réelles), clés Brave/Tavily absentes, message IA indisponible côté interface, service PostgreSQL non enregistré (non prouvé), réversibilité octet-pour-octet impossible chez le fournisseur. | **VF** T10 `blocages` |
-| 13 | Ce qui bloque le commercial ? | Pilote non fait + absence de DPA signé avec le fournisseur LLM, pas de supervision/monitoring exploitable (pas d'APM, pas d'alerting), pas de PDF/export signés, pas d'intégrations SI client, pas de multi-tenant éprouvé hors tests. | **OBS** / **INF** |
-| 14 | Chemin le plus court pour finir | (1) ZDR + `llm_allow_real_data`, (2) afficher le message IA indisponible, (3) figer le build de déploiement, (4) pilote synthétique encadré, (5) comblement des manques documentaires (PDF/export). Détail : `WORKADAPT_FINAL_ACTION_PLAN.md`. | **INF** |
+| 10 | Ce qui est incomplet ? | Restent ouverts : expiration automatique des certificats et notification de révocation, PDF d'export RH, fusion des deux clients HTTP, intégrations SI GitHub/Jira/M365. **Corrigés au 2026-12-18** : PDF de certificat et vérification/révocation par numéro, téléchargement réel des exports CSV, tableau de bord agents réel, message d'indisponibilité IA rendu sur l'épreuve, `tech_signals` branchée sur la veille sourcée, build serveur/déploiement contrôlé. | **VF** code |
+| 11 | Bugs et risques majeurs ? | ZDR Groq non prouvée (blocage données réelles), service PostgreSQL Windows non enregistré, quota Groq gratuit (8 000 tokens/min + budget de veille quotidien), deux clients HTTP concurrents. **Corrigés** : build démo par défaut isolé (`environment.demo.ts` + `check-build.mjs`), message IA affiché, worker supervisé. | **VF** / **OBS** |
+| 12 | Ce qui bloque un vrai pilote ? | ZDR Groq et DPA (données réelles), service PostgreSQL non enregistré (non prouvé), quota Groq gratuit pour les lots de veille/génération ; pour la recherche généraliste non-dev, clés Brave/Tavily absentes (le chemin keyless couvre 71 compétences / 137 requêtes ; `droit-social` et `relation-sociale` restent `CLE_ABSENTE`). Réversibilité octet-pour-octet impossible chez le fournisseur (à acter au contrat). | **VF** |
+| 13 | Ce qui bloque le commercial ? | Pilote réel non fait + absence de DPA signé avec le fournisseur LLM, supervision/monitoring exploitable à mettre en place (pas d'APM/alerting), PDF d'export RH signé, intégrations SI client, multi-tenant non éprouvé en charge. | **OBS** / **INF** |
+| 14 | Chemin le plus court pour finir | (1) ZDR + DPA puis `llm_allow_real_data`, (2) prouver le service PostgreSQL Windows, (3) activer la supervision worker sur le poste, (4) pilote réel mesuré, (5) alerting, expiration certificats, fusion clients HTTP. Détail : `WORKADAPT_FINAL_ACTION_PLAN.md`. | **INF** |
 
 ### 1.2 Tableau de statut compact
 
 | Zone | Statut | Preuve | Travail restant |
 |---|---|---|---|
-| Frontend | **IMPLEMENTED** | Angular 22.2, 12 aires, 54 composants, **64 fichiers de test / 407 tests verts** (révision 2026-12-14) | Build de déploiement à imposer ; page agents statique ; message IA à afficher |
-| Backend | **IMPLEMENTED** | FastAPI, 103 opérations HTTP, 36 services, **906 tests verts + 14 ignorés** (révision 2026-12-14) | Supervision worker, pagination sur certaines listes (OBS) |
-| Base de données | **IMPLEMENTED** | **37 tables**, **20 migrations**, `alembic check` exigé par la CI | 1 table morte (`tech_signals`) ; intégrité multi-tenant à charge de tests |
+| Frontend | **IMPLEMENTED AND VERIFIED** | Angular 22.2, 12 aires, 57 composants, **67 fichiers de test / 425 tests verts** (2026-12-18) ; `lint` propre ; build démo + build déploiement contrôlés | Rotation de secrets, tests de charge |
+| Backend | **IMPLEMENTED AND VERIFIED** | FastAPI, 109 opérations HTTP, 37 services + 5 LLM, **998 tests (984 verts, 14 ignor?s, 0 ?chec)** (2026-12-18) | Fusion des deux clients HTTP côté frontend ; pagination |
+| Base de données | **IMPLEMENTED AND VERIFIED** | **37 tables applicatives** (+ `alembic_version`), **22 migrations**, `alembic check` propre, tête `b2c3d4e5f607` | Intégrité multi-tenant à charge de tests |
 | Authentification / RBAC | **IMPLEMENTED** | `require_role`, MFA TOTP ADMIN/RH, cookie httpOnly, rate-limit en base, garde de production | Rotation de secrets non automatisée (OBS) |
 | Collector | **IMPLEMENTED** (intégré) | `workadapt/` (client Python + uploader), `POST /collecte/evenements`, jeton de poste, consentement | Packaging/signature du binaire non vérifié (NV) |
-| Intégration LLM | **PARTIAL** | Groq réel prouvé en T10 (10 exécutions, 31 135 tokens, 0,00802781 USD) + 5/5 tests LLM réels verts le 2026-12-14 | ZDR non prouvée → données réelles bloquées |
-| Agents IA | **PARTIAL** | **10 agents**, schémas stricts, citations contrôlées, repli déterministe | Message d'indisponibilité non visible sur l'épreuve ; pas de tableau de bord réel des jobs |
-| Formation | **IMPLEMENTED** | 7 formats, contenus déterministes riches **+ contenu rédigé par le modèle « formateur »**, suivi d'unités, preuves d'étape | **Tuteur conversationnel réel ajouté le 2026-12-14** ; PDF et export signé toujours absents |
-| Exigences de marché | **IMPLEMENTED** | Veille marché quotidienne, registre keyless (npm/PyPI/GitHub) + Brave/Tavily si clés, URL + date + provenance obligatoires | Recherche par mot-clé général indisponible sans clé |
-| Évaluation | **IMPLEMENTED** | 5 méthodes, barème serveur, correction déterministe, rapport | — |
-| Certification | **PARTIAL** | Numérotation `WA-AAAA-NNNNNN`, conditions serveur, dossier agent | Pas de PDF, pas de vérification publique, pas d'expiration |
-| Veille technologique | **PARTIAL** | Chaîne Brave→Tavily + agent `watch` + publication humaine | Aucune clé configurée → chemin « signal local » uniquement |
-| Automatisation / workers | **PARTIAL** | File `agent_jobs`, boucle 30 s, reprise, quotas, purge | Worker non supervisé par défaut, pas de métriques exposées hors `/health` |
+| Intégration LLM | **PARTIAL** | Groq réel prouvé en T10 + preuves E2E synthétiques 2026-12-18 (`preuve-t7`) : veille, relecture, tuteur | ZDR non prouvée → données réelles bloquées |
+| Agents IA | **IMPLEMENTED AND VERIFIED** (chemin synthétique) | **12 agents**, schémas stricts, citations contrôlées, repli déterministe, tableau de bord réel, message d'indisponibilité affiché | ZDR pour les données réelles ; quota Groq gratuit |
+| Formation | **IMPLEMENTED AND VERIFIED** | 7 formats, contenus déterministes + contenu rédigé par `formateur`, tuteur conversationnel multi-tours, preuves d'unité | PDF et export signé toujours absents |
+| Exigences de marché | **IMPLEMENTED AND VERIFIED** | Veille quotidienne, registres keyless (npm/PyPI/GitHub) + 71 compétences / 137 requêtes déclarées ; URL, dates et provenance obligatoires ; preuve E2E rejouée | Recherche généraliste non-dev bloquée sans clés Brave/Tavily (`droit-social`, `relation-sociale`) |
+| Évaluation | **IMPLEMENTED AND VERIFIED** | 5 méthodes, barème serveur, correction déterministe, rapport, **relecture qualitative `relecteur`** (origin `AGENT`, citations verbatim, sans effet sur score/seuil/décision) | — |
+| Certification | **IMPLEMENTED** | Numérotation `WA-AAAA-NNNNNN`, conditions serveur, dossier agent, **PDF, vérification par numéro, révocation auditée** | Expiration automatique non implémentée |
+| Veille technologique | **PARTIAL** | Chaîne Brave→Tavily + agent `watch` + publication humaine ; signaux de veille projetés via `GET /profil/signaux` (promouvoir / écarter) | Clés Brave/Tavily absentes pour la recherche généraliste |
+| Automatisation / workers | **IMPLEMENTED** | File `agent_jobs`, boucle 30 s, reprise, quotas, purge compteurs + purge de conservation dans le contexte tenant | Alerting/APM d'exploitation à décider |
 | Sécurité / vie privée | **PARTIAL** | 3 consentements, minimisation, pseudonymisation, purge, rétention, audit | ZDR externe non prouvée (blocage pilote) |
-| Déploiement | **PARTIAL** | Scripts DB/service/tâche planifiée, `production_guard` fail-closed | Service PostgreSQL non enregistré (non prouvé) ; `npm run build` = démo |
+| Déploiement | **PARTIAL** | Scripts DB/service/tâche planifiée, `production_guard` fail-closed, build déploiement contrôlé | Service PostgreSQL non enregistré (non prouvé) |
 
 ---
 
@@ -102,9 +111,9 @@ flowchart TB
 
   subgraph Back["Backend FastAPI"]
     MW["Middleware tenant + garde de production"]
-    R["9 routeurs / 103 opérations HTTP"]
-    SVC["36 services métier"]
-    AG["10 agents (dépôt de job uniquement)"]
+    R["9 routeurs / 109 opérations HTTP"]
+    SVC["37 services métier"]
+    AG["12 agents (dépôt de job uniquement)"]
     WK["worker python -m app.worker<br/>boucle 30 s"]
   end
 
@@ -143,16 +152,17 @@ flowchart TB
 | Communication | Deux couches HTTP **coexistantes** : `ServerApi`→`HttpServerApi` (utilisée par `ServerDataService` et la session) et `WorkAdaptApi`→`HttpWorkAdaptApi` (injectée directement par `profile`, `onboarding`, `collecte`) | **VF** |
 | Mode démo | `DemoWorkAdaptApi`, `mock-data.ts` (44 827 o), `knowledge.ts` (68 098 o), `demo-state.store.ts` | **VF** |
 | Mode serveur | `ServerDataService` (42 Ko) mappe les DTO via `server.mappers.ts` (validation runtime `oneOf`) | **VF** |
-| Tests | **64 fichiers `*.spec.ts`**, **407 tests** verts (révision 2026-12-14), harnais e2e CDP (`frontend/e2e/run.mjs`, `run-server.mjs`) | **VF** `npm run test:ci` |
-| Boutons non branchés | Téléchargement de fichier d'export RH (contenu affiché, pas de fichier) ; téléchargement simulé explicite en démo | **VF** `hr-reports.ts:406,437-448` |
+| Tests | **67 fichiers `*.spec.ts`**, **425 tests** verts (révision 2026-12-18), harnais e2e CDP (`frontend/e2e/run.mjs`, `run-server.mjs`) | **VF** `npm run test:ci` |
+| Boutons non branchés | Aucun bouton opérationnel factice identifié ; exports RH CSV téléchargés réellement (`Blob`), téléchargement simulé uniquement en mode démo explicitement étiqueté | **VF** |
 
-**Point de déploiement critique (VF).** `angular.json` a `defaultConfiguration: production`, et `environment.production.ts` déclare `apiMode: 'demo'`. Donc :
+**Point de déploiement (mis à jour le 2026-12-18).** `angular.json` a `defaultConfiguration: production`, et la configuration `production` remplace `environment.ts` par `environment.deploiement.ts` (`apiMode: 'server'`). La démonstration est isolée dans `environment.demo.ts` (`configuration demo`). Donc :
 
-- `npm run build` → **build de démonstration**, sans serveur ;
+- `npm run build` → configuration `production` → **build de déploiement** (`apiMode: 'server'`, `DEPLOIEMENT`) ;
+- `npm run build:demo` → **build de démonstration** isolé (`apiMode: 'demo'`, `DEMONSTRATION`), refusé par `check-build.mjs` s'il est livré ;
 - `npm run build:server` → API locale (`environment.server.ts`) ;
-- `npm run build:deploiement` → `apiMode: 'server'`, `apiBaseUrl: '/api'`, `persistSession: false` (cookie httpOnly).
+- `npm run build:deploiement` → build déploiement **+ contrôle** (`apiMode: 'server'`, `apiBaseUrl: '/api'`, `persistSession: false`, cookie httpOnly).
 
-Livrer le mauvais build est possible sans erreur visible : l'application fonctionne… en démo.
+> Constat historique du 2026-12-13 : avant cette correction, `npm run build` produisait la démo (`environment.production.ts`, supprimé). Le piège est désormais fermé par la configuration et par le contrôle de build.
 
 ### 2.3 Backend
 
@@ -160,14 +170,14 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 |---|---|---|
 | Entrée | `app/main.py` : montage `/api/v1`, `/health`, middleware de contexte organisation | **VF** |
 | Routeurs | auth, admin, profile, collection, training, evaluation, equipe, notifications, pilotage | **VF** `api/v1/__init__.py:41-49` |
-| Services | **36 modules** (`services/`), dont le socle LLM isolé dans `services/llm/` (base, groq, catalogue, quota, schema_generator) | **VF** |
+| Services | **37 modules** (`services/`), dont le socle LLM isolé dans `services/llm/` (base, groq, catalogue, quota, schema_generator) | **VF** |
 | Worker | `python -m app.worker` : boucle 30 s, jusqu'à 10 jobs, reprise des jobs orphelins, purge débit/rétention, déclenchement quotidien de l'analyse **et de la veille métier** | **VF** `worker.py` |
 | Multi-tenant | `TenantMixin`, `contexte_organization`, `TenantNonDefini` → 500 explicite ; filtrage SQL systématique | **VF** `main.py`, `core/tenant.py` |
 | Sécurité | `require_role`, `require_validated_account`, MFA TOTP (ADMIN/RH), rate-limit persistant en base, cookies httpOnly, `production_guard` (refuse de démarrer si secret de dev) | **VF** `api/deps.py`, `core/production_guard.py` |
 | Audit | 35 points d'écriture `audit.journaliser(...)` | **VF** comptage |
 | Notifications | In-app uniquement, en base, audience par rôle + périmètre équipe | **VF** `services/notifications.py` |
 
-### 2.4 Base de données — les 37 tables
+### 2.4 Base de données — les 37 tables applicatives (+ `alembic_version`)
 
 | Groupe | Tables | Rôle | Observations |
 |---|---|---|---|
@@ -182,12 +192,12 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 | collection (3) | `collection_runs`, `collection_events`, `data_sources` | Lots de synchronisation, événements normalisés, sources | Source par collaborateur |
 | catalogue (3) | `catalogue_versions`, `catalogue_proposals`, `web_search_runs` | Correspondance outil→compétence versionnée, propositions d'outils, budget de recherche web | Publication de proposition = décision humaine |
 | agents (4) | `agent_prompts`, `agent_jobs`, `agent_runs`, `agent_artifacts` | Instantanés de prompts (sha256), file de travaux, traces d'exécution, artefacts | `agent_jobs.dedup_key` évite les doublons |
-| operations (5) | `notifications`, `audit_entries`, `kpi_snapshots`, `tech_signals`, `rate_limit_counters` | Notifications, journal, KPI, signaux techniques, compteurs de débit | **`tech_signals` : aucune écriture, aucune lecture — table morte (VF)** |
+| operations (5) | `notifications`, `audit_entries`, `kpi_snapshots`, `tech_signals`, `rate_limit_counters` | Notifications, journal, KPI, signaux de veille sourcés, compteurs de débit | **`tech_signals` branchée** : projection idempotente des exigences de marché (`services/tech_signals.py`), lue via `GET /profil/signaux`, promue en écart ou écartée |
 
 **Risques d'intégrité (OBS)**
 
 - Purge/rétention touchent plusieurs tables : la cohérence référentielle dépend de l'ordre des suppressions (`services/retention.py`, `purge.py`) — couvert par tests, non re-vérifié ici.
-- `tech_signals` occupe une migration mais aucun code ne l'utilise : à supprimer ou à brancher (décision produit).
+- `tech_signals` n'est plus morte : elle projette les `market_requirements` (source, URL, `source_date`, `retrieved_at`, `market_requirement_id`) sur les compétences suivies. La projection est idempotente (`signal_hash`) et l'état du collaborateur (`NOUVEAU`/`ECARTE`/`PROMU`) lui survit. Migration additive `b2c3d4e5f607` (aucune ligne supprimée).
 - `agent_artifacts` conserve des contenus produits : leur durée de conservation relève de la politique (`POLITIQUE_DE_CONSERVATION.md`) — vérifié par tests de rétention, non ré-audité ici.
 
 ### 2.5 Composants externes
@@ -210,7 +220,7 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 
 | Étage | Fichier | Ce qu'il fait réellement |
 |---|---|---|
-| Registre | `app/services/agent_registry.py` | **10 déclarations** : nom, version, fichier de prompt, schéma de sortie strict, clé de modèle, `max_tokens`, politique de citations, `rejouable`, `charge_publique` |
+| Registre | `app/services/agent_registry.py` | **12 déclarations** : nom, version, fichier de prompt, schéma de sortie strict, clé de modèle, `max_tokens`, politique de citations, `rejouable`, `charge_publique` (dont `relecteur` → politique `ITEM` et `interviewer_questions`) |
 | File | `agent_jobs` | Un job = agent + payload (minimisé) + `dedup_key` + `available_at` |
 | Worker | `app/worker.py` | Consentement → quota → appel → validation → artefact → applicateur, dans la même transaction |
 | Fournisseur | `app/services/llm/groq.py` | Endpoint OpenAI-compatible, `response_format: json_schema` strict, **circuit breaker** (5 échecs → 60 s), backoff, `retry-after` respecté, **garde fail-closed ZDR** |
@@ -220,7 +230,7 @@ Livrer le mauvais build est possible sans erreur visible : l'application fonctio
 
 **Fait décisif (VF).** Le worker ne décide pas du sort du contenu : il produit un artefact validé, puis un **applicateur** (`app/agents/applicateurs.py`) l'applique au domaine — ou rien n'est appliqué. Les agents sans applicateur (lecture de document, relance d'entretien) laissent leur artefact en file, lu à la demande.
 
-### 3.2 Les 10 agents, un par un
+### 3.2 Les 10 agents historiques, un par un (état 2026-12-14)
 
 | Information | `lecture_document` | `interviewer` | `trainer` | `examiner` | `certifier` | `analyst` | `watch` | `veille_metier` | `formateur` | `tuteur` |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -253,6 +263,13 @@ Précisions **VF** complémentaires :
 | `veille_metier` | Des **exigences de marché** comparables aux écarts du collaborateur | Chaque exigence porte une **source réelle** (URL), une **date de consultation** et une **provenance**. Le travail est clos `SOURCES_AUCUNE` **sans appel modèle** quand aucune source n'a été récupérée. La charge est **publique** : aucune donnée personnelle n'y entre |
 | `formateur` | Le **contenu pédagogique** de chaque unité du parcours, pour les **sept formats** | Le parcours **déterministe reste la authority** : durée, étapes, seuils, critères, mode de validation ne bougent pas. Le contenu est **ajouté** (bloc `ia`), jamais substitué. Les bornes de longueur sont **appliquées par le serveur**, pas par le modèle |
 | `tuteur` | La **réponse du tuteur** à un message du collaborateur | Le fil est **conservé côté serveur** (`tutor_turns`, rang calculé par le serveur) ; l'interface relit le serveur, elle ne recompose rien. En mode démonstration, **aucune réponse n'est simulée** |
+
+### 3.2 ter Les deux agents ajoutés le 2026-12-18
+
+| Agent | Ce qu'il produit | Ce qui garantit la sincérité |
+|---|---|---|
+| `interviewer_questions` | La **question initiale** d'un thème d'entretien, contextualisée sur le CV, le domaine, les objectifs et les éléments autorisés du collaborateur | Politique d'ancrage sur les sources fournies ; schéma strict `QuestionEntretienOut` ; la question agent est refusée/remplacée par la question déterministe si un extrait n'est pas retrouvé verbatim dans la source ; le serveur garde la décision de progression |
+| `relecteur` | L'**appréciation qualitative** de chaque réponse libre : verdict `SOLIDE`/`PARTIEL`/`INSUFFISANT`, résumé, points forts, points à améliorer, citations verbatim | Politique d'ancrage `ITEM` sur le catalogue `items`/`item` ; schéma strict `RelectureOutput` (listes non nullables) ; le serveur vérifie couverture exacte, aucun doublon, citations retrouvées **mot pour mot** ; aucun champ de note/seuil/décision ; écrit uniquement `report["relecture"]` avec `origin=AGENT`, `modele`, `genereLe` ; `EvaluationRecord` (score, seuil, décision) reste inchangé. Chemin synthétique `preuve-t7` prouvé de bout en bout (6 items, 12 citations, rejeu idempotent) |
 
 ### 3.3 Classification honnête des 18 fonctionnalités demandées
 
@@ -498,11 +515,11 @@ sequenceDiagram
 
 | # | Constat | Fichier / fonction | Impact | Sévérité | Correction recommandée |
 |---|---|---|---|---|---|
-| 1 | `npm run build` produit le **build démo** (`apiMode: 'demo'`) | `environments/environment.production.ts`, `angular.json` | Un client peut recevoir la vitrine sans serveur, sans erreur apparente | **Critique (déploiement)** | Renommer la config démo (`demo`) et faire de `deploiement` la configuration par défaut |
+| 1 | ~~`npm run build` produit le **build démo** (`apiMode: 'demo'`)~~ — **Résolu le 2026-12-18** : `production` pointe sur `environment.deploiement.ts`, la démo est isolée (`environment.demo.ts`, `npm run build:demo`) et `check-build.mjs` refuse l'artefact démo | `environments/environment.demo.ts`, `angular.json`, `scripts/check-build.mjs` | Un client ne peut plus recevoir la vitrine par la commande de build par défaut | Résolu | — |
 | 2 | Message « IA indisponible » non affiché sur l'épreuve | `evaluation-workspace.ts:545-550` (chargé, jamais rendu) ; `origines.html` | Le collaborateur ne sait pas que l'épreuve vient des règles et non de l'agent | **Majeure (transparence)** | Rendre `agentStatus`/`agentMessage` dans l'en-tête de l'épreuve |
 | 3 | Deux clients HTTP concurrents (`HttpServerApi` + `HttpWorkAdaptApi`) | `core/server/http-server.api.ts`, `core/api/http.api.ts`, `api.provider.ts` | Double maintenance, contrats divergents possibles, surface d'erreurs incohérente | **Majeure (dette)** | Fusionner sur un seul client, garder `ServerDataService` comme unique façade |
 | 4 | Page « Agents IA et orchestration » statique en mode serveur | `data.service.ts:217-218` (`AGENTS`, `WORKFLOWS`) | L'admin croit surveiller des agents réels ; aucun endpoint ne liste `agent_jobs` | **Majeure (fausse information)** | Exposer un `GET /admin/agents/etat` depuis `agent_jobs`/`agent_runs` |
-| 5 | Table `tech_signals` sans usage | `models/operations.py:75` | Schéma mort, confusion pour la maintenance | Mineure | Supprimer ou brancher |
+| 5 | ~~Table `tech_signals` sans usage~~ — **corrigé le 2026-12-18** : branchée sur la veille sourcée | `services/tech_signals.py`, `api/v1/profile.py`, migration `b2c3d4e5f607` | Projection des `market_requirements` réels sur les compétences suivies (source, URL, dates), promotion en écart `VERIFIED` sourcé, rejet conservé | Résolu | — |
 | 6 | Export PDF annoncé (`FORMATS_EXPORT`) jamais produit | `services/pilotage.py:882` | Promesse non tenue (constante non référencée) | Mineure | Retirer `PDF` ou implémenter |
 | 7 | Téléchargement de fichier d'export non branché | `hr-reports.ts:406,437-448` | L'utilisateur voit le CSV à l'écran mais pas de fichier | Mineure | Générer un `Blob` côté client depuis `content` |
 | 8 | Certificat sans PDF ni vérification publique | `certificate-detail.ts` | Valeur probante limitée hors entreprise | Mineure/Majeure selon usage | PDF signé + page de vérification par numéro |
@@ -511,7 +528,9 @@ sequenceDiagram
 | 11 | `DATABASE_CONTENT` massif (knowledge.json 83 Ko) non versionné sémantiquement | `app/data/knowledge.json` | Mise à jour de contenu = commit de code | Mineure | Passer le référentiel en table versionnée |
 | 12 | Absence d'intégrations SI (GitHub, Jira, M365) | — | Argument commercial non couvert | Majeure (produit) | Décider : hors périmètre V1 ou connecteur prioritaire |
 
-### 8.2 Re-vérification des 5 blocages T10
+### 8.2 Re-vérification des 5 blocages T10 (constat 2026-12-14, complété le 2026-12-18)
+
+> **Mise à jour 2026-12-18.** Le blocage 3 (message IA indisponible) est **résolu** : il est rendu sur l'épreuve et la page d'origine. Le blocage 2 reste ouvert pour la **recherche généraliste non-dev**, mais le chemin keyless des registres publics (npm, PyPI, GitHub) couvre **71 compétences / 137 requêtes** ; `droit-social` et `relation-sociale` restent `CLE_ABSENTE`. Un **blocage 6** s'ajoute : le plafond du palier Groq gratuit (8 000 tokens/min, budget de veille quotidien) fait clore certains lots `BUDGET_JOUR_ATTEINT` sans appel modèle. Le service Windows PostgreSQL reste **non prouvé**. Voir `WORKADAPT_REMAINING_EXTERNAL_BLOCKERS.md`.
 
 | # | Blocage T10 | État re-vérifié | Preuve actuelle |
 |---|---|---|---|
@@ -561,7 +580,7 @@ cd C:\Users\LENOVO\Desktop\workadapt-agent\backend
 # 5) Frontend
 cd ..\frontend
 npm run start:server        # dev, API locale, http://localhost:4200
-npm run build:deploiement   # build client réel (ne pas utiliser `npm run build`)
+npm run build:deploiement   # build client réel + contrôle (ou npm run build, configuration production)
 ```
 
 ### 9.3 Configuration (aucun secret n'est reproduit ici)
@@ -627,17 +646,20 @@ Légende : ✅ oui · ◐ partiel · ✖ non · n/a sans objet.
 | Validation encadrant | ✅ | ✅ | ✅ | n/a | `test_encadrement` | **E2E vérifié** | — |
 | Régénération par agent formateur | ✅ | ✅ | ✅ | ◐ | `curriculum-agent.spec.ts`, T10 | **Intégré** | — |
 | Épreuves 5 méthodes | ✅ | ✅ | ✅ | ◐ | `test_evaluation`, `test_drill_serveur` | **E2E vérifié** | — |
-| Composition par agent examinateur | ◐ (badge seul) | ✅ | ✅ | ◐ | `evaluation-agent.spec.ts`, T10 | **Intégré** | Afficher le message |
+| Composition par agent examinateur | ✅ (badge + message) | ✅ | ✅ | ◐ | `evaluation-agent.spec.ts`, T10 | **Intégré** | ZDR pour données réelles |
+| Relecture qualitative des réponses libres | ✅ | ✅ | ✅ (`report["relecture"]`) | ◐ (prouvé sur `preuve-t7`) | `test_relecteur.py`, `test_worker_politiques_citations.py`, `preuve_relecture_e2e.py` | **COMPLETED AND VERIFIED (synthétique)** | ZDR pour données réelles |
+| Questions d'entretien contextualisées | ✅ | ✅ | ✅ | ◐ | `test_interviewer_questions.py`, `test_entretien_metier.py` | **Implémenté** | ZDR pour données réelles |
 | Scoring et rapport | ✅ | ✅ | ✅ | ✖ | `test_evaluation` | **E2E vérifié** | — |
-| Certificat + numéro | ✅ | ✅ | ✅ | ◐ (dossier) | `test_evaluation` | **Partiel** | PDF, vérification, expiration |
+| Certificat + numéro | ✅ | ✅ | ✅ | ◐ (dossier) | `test_evaluation` | **Implémenté** | Expiration automatique |
 | Remédiation | ✅ | ✅ | ✅ | n/a | `test_evaluation` | **E2E vérifié** | — |
-| Veille + propositions | ✅ | ✅ | ✅ | ◐ (clés absentes) | `test_api_veille`, `veille.spec.ts` | **Partiel** | Clés Brave/Tavily |
+| Veille + propositions | ✅ | ✅ | ✅ | ◐ (keyless réel ; clés absentes) | `test_api_veille`, `preuve_veille_e2e.py`, `test_signaux_veille.py` | **Implémenté** | Clés Brave/Tavily |
+| Signaux de veille (`tech_signals`) | ✅ | ✅ | ✅ | n/a | `test_signaux_veille.py`, `preuve_veille_e2e.py`, `tech-watch.spec.ts` | **COMPLETED AND VERIFIED** | — |
 | Analyse quotidienne agrégée | ◐ (bouton RH) | ✅ | ✅ | ◐ | `test_analyst`, T10 | **Intégré** | — |
 | Notifications in-app | ✅ | ✅ | ✅ | n/a | `test_pilotage` | **E2E vérifié** | E-mail/push (hors périmètre) |
-| KPI + exports CSV | ✅ | ✅ | ✅ | n/a | `test_pilotage` | **Partiel** | Téléchargement fichier, PDF |
+| KPI + exports CSV | ✅ | ✅ | ✅ | n/a | `test_pilotage` | **COMPLETED AND VERIFIED** | PDF d'export (non promis) |
 | Audit | ✅ (ADMIN) | ✅ | ✅ | n/a | `test_pilotage` | **E2E vérifié** | — |
 | Administration comptes/sources | ✅ | ✅ | ✅ | n/a | `test_admin_sources` | **E2E vérifié** | — |
-| Tableau de bord agents | ✖ (statique) | ✖ | ✅ (`agent_jobs`) | n/a | — | **NI** | Endpoint d'état réel |
+| Tableau de bord agents | ✅ (réel) | ✅ | ✅ (`agent_jobs`/`agent_runs`) | n/a | `test_agents_status.py`, `agents.spec.ts` | **COMPLETED AND VERIFIED** | — |
 | Intégrations GitHub/Jira/M365 | ✖ | ✖ | ✖ | n/a | — | **NI** | Décision produit |
 | Collector autonome ActivityWatch | n/a | n/a | n/a | n/a | Prototype | **NI (prototype séparé)** | Décider de le reprendre ou l'abandonner |
 
@@ -647,11 +669,11 @@ Légende : ✅ oui · ◐ partiel · ✖ non · n/a sans objet.
 |---|---|
 | **Implémenté ?** | Oui pour l'essentiel du parcours (30 fonctionnalités sur 33 sans mention NI) |
 | **Intégré ?** | Oui : frontend ↔ API ↔ base, sur données synthétiques |
-| **Testé ?** | Oui : **906 tests backend verts** (+14 ignorés, dont les tests LLM réels hors quota), **407 tests frontend**, e2e CDP |
-| **Vérifié de bout en bout ?** | Oui, **sur données synthétiques** (T10 + `test_parcours_complet`), et **avec de vrais appels LLM** pour les trois agents nouveaux (5/5 tests réels verts le 2026-12-14) |
+| **Testé ?** | Oui : **998 tests (984 verts, 14 ignor?s, 0 ?chec)** backend, **425 tests frontend (67 fichiers)**, e2e CDP, scripts E2E rejouables (`preuve_veille_e2e.py`, `preuve_relecture_e2e.py`) |
+| **Vérifié de bout en bout ?** | Oui, **sur données synthétiques** (T10 + `test_parcours_complet`), et **avec de vrais appels Groq** sur l'organisation synthétique `preuve-t7` (veille sourcée, tuteur, relecture qualitative, agents 2026-12-14/18) |
 | **Bloqué pour données RH réelles ?** | Oui : ZDR non prouvée → `LLM_ALLOW_REAL_DATA=false` |
 | **Prêt pour démonstration synthétique ?** | **Oui**, avec la réserve du build (`build:deploiement`) |
-| **Prêt pour pilote contrôlé ?** | **Non** en l'état : 3 des 5 blocages T10 sont bloquants pour un pilote réel |
+| **Prêt pour pilote contrôlé ?** | **Oui sur données synthétiques** (prouvé sur `preuve-t7`) ; **non pour des données réelles** tant que ZDR/DPA ne sont pas prouvés, le service PostgreSQL enregistré et le quota Groq adapté au volume |
 | **Prêt commercialement ?** | **Non** : pilote non réalisé, pas de DPA fournisseur, pas de supervision, pas de PDF/export signés, pas d'intégrations SI |
 
 ---
@@ -692,19 +714,19 @@ Légende : ✅ oui · ◐ partiel · ✖ non · n/a sans objet.
 
 | Élément | Nombre | Commande / source |
 |---|---|---|
-| Tables | **37** | `grep __tablename__` |
-| Migrations Alembic | **20** | `migrations/versions/*.py` |
-| Modules de modèles | 12 | `app/models/*.py` |
-| Modules de schémas | 10 | `app/schemas/*.py` |
+| Tables | **37 applicatives** (+ `alembic_version`, soit 38 en base) | `grep __tablename__` ; `\dt` |
+| Migrations Alembic | **22** (tête `b2c3d4e5f607`) | `migrations/versions/*.py` ; `alembic current` |
+| Modules de modèles | 11 (+ `__init__.py` = 12 fichiers) | `app/models/*.py` |
+| Modules de schémas | 11 | `app/schemas/*.py` |
 | Routeurs | 9 | `app/api/v1/*.py` |
-| Opérations HTTP | **103** (90 chemins) (+ `/health`) | `app.openapi()` |
-| Modules de service | **36** (+5 LLM) | `app/services/` |
-| Modules d'agents | **12** (10 agents + base/applicateurs) | `app/agents/` |
-| Fichiers de prompt | **12** (10 actifs + 2 versions archivées) | `app/services/prompts/` |
-| Tests backend | 60 fichiers / **906 tests verts + 14 ignorés** | `pytest` (révision 2026-12-14) |
-| Tests frontend | **64** fichiers / **407 tests** | `npm run test:ci` (révision 2026-12-14) |
+| Opérations HTTP | **109** (95 chemins) (+ `/health`) | `app.openapi()` |
+| Modules de service | **37** (+5 modules LLM) | `app/services/` |
+| Modules d'agents | **14** (12 agents + `base` + `applicateurs`) | `app/agents/*.py` |
+| Fichiers de prompt | **14** (12 actifs + `lecture_document_v1/v2` archivés) | `app/services/prompts/` |
+| Tests backend | **998 tests (984 verts, 14 ignor?s, 0 ?chec)** | `pytest` (2026-12-18) |
+| Tests frontend | **67 fichiers / 425 tests** | `npm run test:ci` (2026-12-18) |
 | Aires frontend | 12 | `src/app/features/` |
-| Composants frontend (hors tests) | **54** | comptage |
+| Composants frontend (`@Component`, hors tests) | **57** | recherche `@Component(` |
 | Contenus statiques | `mock-data.ts` 44 827 o, `knowledge.ts` 68 098 o, `knowledge.json` 83 463 o | tailles |
 
 **Éléments explicitement NON VERIFIED dans ce document**
@@ -719,4 +741,4 @@ Légende : ✅ oui · ◐ partiel · ✖ non · n/a sans objet.
 
 ---
 
-*Fin du rapport — révision du 2026-12-14 : le socle décrit aux sections 1 à 9 a été **complété** par la livraison « veille métier + formateur + tuteur » (10 agents, 37 tables, 103 opérations HTTP, 906 tests backend verts, 407 tests frontend). Plan d'action : `WORKADAPT_FINAL_ACTION_PLAN.md`.*
+*Fin du rapport — révision du 2026-12-18 : le socle décrit aux sections 1 à 9 a été complété par la livraison « référentiel multi-domaines + veille sourcée + relecture qualitative » (12 agents, 37 tables applicatives / 38 en base, 22 migrations, 109 opérations HTTP, 998 tests (984 verts, 14 ignor?s, 0 ?chec) backend, 425 tests frontend). Plan d'action : `WORKADAPT_FINAL_ACTION_PLAN.md`.*

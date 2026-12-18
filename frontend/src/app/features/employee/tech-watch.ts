@@ -3,6 +3,18 @@ import { RouterLink } from '@angular/router';
 import { TechSignal } from '../../core/models';
 import { DataService } from '../../core/data/data.service';
 
+/**
+ * Veille technologique du collaborateur.
+ *
+ * Chaque signal est la **projection** d'une exigence de marché réellement
+ * consultée sur les compétences que le collaborateur suit. La provenance
+ * est donc affichée : la source, son adresse, la date de **publication**
+ * et la date de **consultation**.
+ *
+ * Un signal ne dit rien de la maîtrise : il dit que le marché exige
+ * aujourd'hui telle technologie ou telle pratique. Le niveau reste mesuré
+ * par l'évaluation, et la pertinence est **décrite par le serveur**.
+ */
 @Component({
   selector: 'wa-tech-watch-page',
   imports: [RouterLink],
@@ -13,9 +25,9 @@ import { DataService } from '../../core/data/data.service';
         <div>
           <h1>Veille technologique</h1>
           <p>
-            L’agent de veille suit les technologies émergentes, leur maturité et leur pertinence
-            pour votre métier. Un signal n’est pas un écart : il devient un écart seulement si
-            vous ou votre superviseur décidez de le traiter.
+            L’agent de veille établit ce que le marché exige aujourd’hui sur vos compétences, à
+            partir de sources réellement consultées. Un signal n’est pas un écart : il devient un
+            écart seulement si vous ou votre superviseur décidez de le traiter.
           </p>
         </div>
         <div class="page-head__actions">
@@ -32,19 +44,19 @@ import { DataService } from '../../core/data/data.service';
 
       <div class="stat-grid">
         <div class="stat">
-          <span>Émergentes</span>
-          <strong>{{ byMaturity().emergent }}</strong>
-          <small>À surveiller, pas encore à prescrire</small>
+          <span>Technologies</span>
+          <strong>{{ byNature().technologie }}</strong>
+          <small>Ce que le marché attend aujourd’hui</small>
         </div>
         <div class="stat">
-          <span>En adoption</span>
-          <strong>{{ byMaturity().adoption }}</strong>
-          <small>Pertinence opérationnelle croissante</small>
+          <span>Outils</span>
+          <strong>{{ byNature().outil }}</strong>
+          <small>Versions et outils proprement sourcés</small>
         </div>
         <div class="stat">
-          <span>Matures</span>
-          <strong>{{ byMaturity().mature }}</strong>
-          <small>Attendues au poste</small>
+          <span>Pratiques</span>
+          <strong>{{ byNature().pratique }}</strong>
+          <small>Façons de faire attendues au poste</small>
         </div>
         <div class="stat">
           <span>Signaux convertis</span>
@@ -74,29 +86,47 @@ import { DataService } from '../../core/data/data.service';
 
           <div class="list">
             @for (signal of filtered(); track signal.id) {
-              <article class="signal" [attr.data-maturity]="signal.maturity">
+              <article class="signal" [attr.data-nature]="signal.nature">
                 <div class="signal__head">
                   <div>
-                    <strong>{{ signal.technology }}</strong>
-                    <span class="wa-small wa-muted"> · {{ signal.category }}</span>
+                    <strong>{{ signal.title }}</strong>
+                    <span class="wa-small wa-muted"> · {{ signal.skillLabel }}</span>
                   </div>
                   <div class="chips">
                     <span class="wa-chip" [class]="relevanceClass(signal)">{{ relevanceLabel(signal) }}</span>
-                    <span class="wa-chip wa-chip--neutral">{{ maturityLabel(signal.maturity) }}</span>
+                    <span class="wa-chip wa-chip--neutral">{{ natureLabel(signal.nature) }}</span>
+                    <span class="wa-chip wa-chip--neutral">{{ importanceLabel(signal.importance) }}</span>
                   </div>
                 </div>
 
-                <p class="signal__why">{{ signal.why }}</p>
+                <p class="signal__why">{{ signal.summary || signal.explicite }}</p>
 
-                <div class="signal__action">
-                  <span class="material-symbols-outlined">lightbulb</span>
-                  <p>{{ signal.suggestedAction }}</p>
-                </div>
+                @if (signal.suggestedFormats.length > 0) {
+                  <div class="signal__action">
+                    <span class="material-symbols-outlined">lightbulb</span>
+                    <p>
+                      Formats que le serveur recommande pour cette compétence :
+                      {{ formatLabels(signal.suggestedFormats) }}.
+                    </p>
+                  </div>
+                }
 
                 <div class="signal__foot">
                   <span>Compétence : {{ signal.skillLabel }}</span>
-                  <span>Source : {{ signal.source }}</span>
-                  <span>{{ day(signal.at) }}</span>
+                  @if (signal.url) {
+                    <a class="signal__source" [href]="signal.url" target="_blank" rel="noopener">
+                      <span class="material-symbols-outlined">link</span>
+                      {{ signal.sourceTitle || signal.source || signal.url }}
+                    </a>
+                  } @else {
+                    <span>Source : {{ signal.source }}</span>
+                  }
+                  @if (signal.sourceDate) {
+                    <span title="Date de publication de la source">Publié le {{ day(signal.sourceDate) }}</span>
+                  }
+                  @if (signal.retrievedAt) {
+                    <span title="Date de consultation de la source">Consulté le {{ day(signal.retrievedAt) }}</span>
+                  }
                   <div class="toolbar__spacer"></div>
                   @if (hasGap(signal)) {
                     <span class="wa-chip wa-chip--neutral" title="Un écart existe déjà sur cette compétence">
@@ -104,7 +134,12 @@ import { DataService } from '../../core/data/data.service';
                       Écart déjà créé
                     </span>
                   } @else {
-                    <button class="btn btn--primary btn--small" type="button" (click)="promote(signal)">
+                    <button
+                      class="btn btn--primary btn--small"
+                      type="button"
+                      [disabled]="pending() === signal.id"
+                      (click)="promote(signal)"
+                    >
                       <span class="material-symbols-outlined">add_task</span>
                       Transformer en écart
                     </button>
@@ -116,7 +151,10 @@ import { DataService } from '../../core/data/data.service';
               </article>
             }
             @if (filtered().length === 0) {
-              <p class="empty">Aucun signal dans ce filtre.</p>
+              <p class="empty">
+                Aucun signal dans ce filtre. La veille n’a rien établi sur vos compétences, ou tout
+                ce qu’elle a établi a été écarté.
+              </p>
             }
           </div>
         </section>
@@ -129,8 +167,8 @@ import { DataService } from '../../core/data/data.service';
               sourcé, qui peut devenir un écart proposé.
             </p>
             <ol class="steps">
-              <li>Un signal est détecté avec sa source et sa date.</li>
-              <li>Sa pertinence est estimée pour votre poste et votre domaine.</li>
+              <li>Un signal est établi à partir d’une source réellement consultée.</li>
+              <li>Sa pertinence est calculée par le serveur, à partir de l’importance de marché.</li>
               <li>Vous décidez de le transformer en écart, ou de l’écarter.</li>
               <li>L’écart devra être confirmé par une évaluation : aucune pratique observée ne peut être inventée.</li>
             </ol>
@@ -162,13 +200,13 @@ import { DataService } from '../../core/data/data.service';
         border-left-width: 4px;
         border-left-color: var(--wa-ink-faint);
       }
-      .signal[data-maturity='EMERGENTE'] {
+      .signal[data-nature='TECHNOLOGIE'] {
         border-left-color: #7c3aed;
       }
-      .signal[data-maturity='ADOPTION'] {
+      .signal[data-nature='OUTIL'] {
         border-left-color: #b26a00;
       }
-      .signal[data-maturity='MATURE'] {
+      .signal[data-nature='PRATIQUE'] {
         border-left-color: #0f9d58;
       }
       .signal__head {
@@ -212,6 +250,15 @@ import { DataService } from '../../core/data/data.service';
         font-size: 10.5px;
         color: var(--wa-ink-faint);
       }
+      .signal__source {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--wa-ink-soft);
+      }
+      .signal__source .material-symbols-outlined {
+        font-size: 14px;
+      }
       .steps {
         margin: 0;
         padding-left: 18px;
@@ -225,82 +272,134 @@ import { DataService } from '../../core/data/data.service';
 })
 export class TechWatchPage {
   private readonly data = inject(DataService);
-  private readonly service = this.data.techWatchService;
 
-  readonly signals = this.service.signals;
-  readonly high = this.service.highRelevance;
-  readonly byMaturity = this.service.byMaturity;
+  /** Signaux : ceux du serveur, ou ceux de la vitrine de démonstration. */
+  readonly signals = this.data.techSignals;
 
-  readonly filters: { value: 'ALL' | TechSignal['maturity']; label: string }[] = [
+  readonly high = computed(() =>
+    this.signals().filter((signal) => signal.relevanceLabel === 'HAUTE'),
+  );
+
+  /** Répartition par nature d'exigence — ce que la veille a établi. */
+  readonly byNature = computed(() => ({
+    technologie: this.signals().filter((signal) => signal.nature === 'TECHNOLOGIE').length,
+    outil: this.signals().filter((signal) => signal.nature === 'OUTIL').length,
+    pratique: this.signals().filter((signal) => signal.nature === 'PRATIQUE').length,
+    cadre: this.signals().filter((signal) => signal.nature === 'CADRE').length,
+  }));
+
+  readonly filters: { value: 'ALL' | TechSignal['nature']; label: string }[] = [
     { value: 'ALL', label: 'Tous' },
-    { value: 'EMERGENTE', label: 'Émergentes' },
-    { value: 'ADOPTION', label: 'En adoption' },
-    { value: 'MATURE', label: 'Matures' },
+    { value: 'TECHNOLOGIE', label: 'Technologies' },
+    { value: 'OUTIL', label: 'Outils' },
+    { value: 'PRATIQUE', label: 'Pratiques' },
+    { value: 'CADRE', label: 'Cadres' },
   ];
 
-  readonly active = signal<'ALL' | TechSignal['maturity']>('ALL');
+  readonly active = signal<'ALL' | TechSignal['nature']>('ALL');
   readonly message = signal('');
   readonly messageOk = signal(true);
+  /** Signal en cours de traitement : le bouton ne peut pas être relancé. */
+  readonly pending = signal('');
 
   readonly filtered = computed(() => {
     const filter = this.active();
     return filter === 'ALL'
       ? this.signals()
-      : this.signals().filter((signal) => signal.maturity === filter);
+      : this.signals().filter((signal) => signal.nature === filter);
   });
 
   readonly converted = computed(
     () =>
       this.data
         .gaps()
-        .filter((gap) =>
-          gap.observedFacts.some((fact) => fact.source === 'TECH_WATCH'),
-        ).length,
+        .filter((gap) => gap.observedFacts.some((fact) => fact.source === 'TECH_WATCH')).length,
   );
 
   /**
    * Un écart existe déjà sur cette compétence : proposer de le transformer
-   * à nouveau mènerait à un cul-de-sac. L'agent de veille refuse la
-   * conversion et le signale.
+   * à nouveau mènerait à un cul-de-sac. C'est le **serveur** qui le dit —
+   * l'interface ne recompose pas cette information.
    */
   hasGap(signal: TechSignal): boolean {
-    return this.data.gapService.bySkill(signal.skillCode) !== undefined;
+    return signal.hasGap;
   }
 
-  promote(signal: TechSignal): void {
-    const result = this.data.promoteSignal(signal.id);
-    this.message.set(result.message);
-    this.messageOk.set(result.ok);
+  async promote(signal: TechSignal): Promise<void> {
+    this.pending.set(signal.id);
+    this.message.set('');
+    try {
+      const result = await this.data.promoteSignal(signal.id);
+      this.message.set(result.message);
+      this.messageOk.set(result.ok);
+    } finally {
+      this.pending.set('');
+    }
   }
 
-  dismiss(signal: TechSignal): void {
-    this.data.dismissSignal(signal.id);
-    this.message.set(`Signal « ${signal.technology} » écarté. Il ne produira ni écart ni formation.`);
+  async dismiss(signal: TechSignal): Promise<void> {
+    await this.data.dismissSignal(signal.id);
+    this.message.set(
+      `Signal « ${signal.title} » écarté. Il ne produira ni écart ni formation.`,
+    );
     this.messageOk.set(true);
   }
 
+  /** La pertinence est **décrite par le serveur** : elle n'est pas recalculée. */
   relevanceLabel(signal: TechSignal): string {
-    return signal.relevance === 'HAUTE'
+    return signal.relevanceLabel === 'HAUTE'
       ? 'Pertinence haute'
-      : signal.relevance === 'MOYENNE'
+      : signal.relevanceLabel === 'MOYENNE'
         ? 'Pertinence moyenne'
         : 'Pertinence faible';
   }
 
   relevanceClass(signal: TechSignal): string {
-    return signal.relevance === 'HAUTE'
+    return signal.relevanceLabel === 'HAUTE'
       ? 'wa-chip wa-chip--warning'
-      : signal.relevance === 'MOYENNE'
+      : signal.relevanceLabel === 'MOYENNE'
         ? 'wa-chip wa-chip--info'
         : 'wa-chip wa-chip--neutral';
   }
 
-  maturityLabel(maturity: TechSignal['maturity']): string {
-    return maturity === 'EMERGENTE'
-      ? 'Émergente'
-      : maturity === 'ADOPTION'
-        ? 'En adoption'
-        : 'Mature';
+  natureLabel(nature: TechSignal['nature']): string {
+    switch (nature) {
+      case 'TECHNOLOGIE':
+        return 'Technologie';
+      case 'OUTIL':
+        return 'Outil';
+      case 'PRATIQUE':
+        return 'Pratique';
+      case 'CADRE':
+        return 'Cadre';
+      default:
+        return 'Exigence';
+    }
+  }
+
+  importanceLabel(importance: TechSignal['importance']): string {
+    switch (importance) {
+      case 'CRITIQUE':
+        return 'Critique';
+      case 'IMPORTANTE':
+        return 'Importante';
+      default:
+        return 'Émergente';
+    }
+  }
+
+  /** Formats recommandés par le serveur, nommés pour le collaborateur. */
+  formatLabels(formats: string[]): string {
+    const noms: Record<string, string> = {
+      EBOOK: 'ebook',
+      VIDEO: 'vidéo',
+      INTERACTIVE: 'interactif',
+      MULTIMEDIA: 'multimédia',
+      PRACTICAL: 'pratique',
+      PROJECT: 'projet',
+      COACHING: 'coaching',
+    };
+    return formats.map((format) => noms[format] ?? format.toLowerCase()).join(', ');
   }
 
   day(value: string): string {

@@ -128,9 +128,12 @@ Trois modes, trois commandes — **ils ne se ressemblent pas** :
 
 | Commande | Mode produit | Usage |
 |---|---|---|
-| `npm run start` | démonstration | vitrine autonome, sans serveur |
+| `npm run start` | serveur local (API `http://127.0.0.1:8010/api/v1`) | développement, configuration `server` par défaut |
 | `npm run start:server` | serveur local (API `http://127.0.0.1:8010/api/v1`) | développement sur données réelles |
-| `npm run build:deploiement` | serveur + cookie httpOnly | **build livré à un client** |
+| `npm run start:demo` | démonstration | vitrine autonome, sans serveur |
+| `npm run build` | serveur + cookie httpOnly (configuration `production` → `environment.deploiement.ts`) | build opérationnel conforme |
+| `npm run build:deploiement` | serveur + cookie httpOnly | **build livré à un client** (construit + contrôlé) |
+| `npm run build:demo` | démonstration | vitrine hors ligne, refusée par le contrôle si livrée |
 
 ```powershell
 cd C:\Users\LENOVO\Desktop\workadapt-agent\frontend
@@ -147,7 +150,9 @@ npm run build:deploiement
 
 Cette commande **construit puis contrôle** l'artefact : si le bundle produit ne porte
 pas le marqueur `DEPLOIEMENT`, la commande échoue. Un build de démonstration
-(`npm run build`) ne peut donc pas être livré par la commande documentée.
+(`npm run build:demo`) porte `DEMONSTRATION` : le contrôle le refuse (code 1) et
+il ne peut donc pas être livré par la commande documentée. `npm run build` utilise
+la même configuration de déploiement (`production` → `environment.deploiement.ts`).
 
 Contrôle manuel d'un artefact déjà construit :
 
@@ -206,7 +211,7 @@ Invoke-RestMethod http://localhost:8010/api/v1/admin/agents/etat -Headers $entet
    chiffre inventé.
 8. **Rapports RH** : « Générer l'export » puis « Télécharger le CSV » → le fichier
    s'ouvre, anonymisé.
-9. **Mode démonstration** : `npm run build` puis servir `dist/frontend` → le badge
+9. **Mode démonstration** : `npm run build:demo` puis servir `dist/frontend` → le badge
    « Démonstration » est visible en haut de l'écran.
 
 ---
@@ -304,7 +309,7 @@ cd ..\backend
 | L'API démarre mais `/health` échoue | PostgreSQL arrêté | `.\scripts\start-db.ps1` |
 | `401` sur `/api/v1/...` | session expirée ou rôle non validé | se reconnecter ; un compte non validé n'accède à aucun espace métier |
 | Les travaux d'agents restent « en attente » | worker arrêté | `scripts\supervise_worker.py` ; vérifier `/health` |
-| L'interface affiche « Mode démo » alors qu'on attend le serveur | mauvais build | `npm run build:deploiement` (et non `npm run build`) |
+| L'interface affiche « Mode démo » alors qu'on attend le serveur | mauvais build (vitrine `demo`) | `npm run build:deploiement` ou `npm run start:server` (et non `npm run build:demo`) |
 | Le build livré est refusé | artefact de démonstration | `node ..\scripts\check-build.mjs --dist dist\frontend` pour comprendre |
 | « IA indisponible » sur une épreuve | pas de clé, quota atteint, ou `LLM_ALLOW_REAL_DATA=false` avec données réelles | c'est le **comportement attendu** ; les règles du serveur restent appliquées |
 | Erreur CORS | origine non déclarée | `CORS_ORIGINS` doit contenir l'origine exacte du frontend |

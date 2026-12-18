@@ -31,14 +31,17 @@ collaborateur, ni entreprise, ni même d'organisation.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents import applicateurs
 from app.agents.base import ResultatAgent, dernier_travail, resultat_de, StatutAgent
+from app.models import Skill, SkillEstimate
 from app.services import audit, market
 
 #: Nom technique de l'agent, tel qu'il apparaît dans la file de travaux.
@@ -115,6 +118,7 @@ def deposer_veille(
     *,
     jour: datetime | None = None,
     donnees_reelles: bool = False,
+    competences: Sequence[str] | None = None,
 ) -> ResultatDepot:
     """Dépose les travaux de veille métier de l'organisation.
 
@@ -132,6 +136,11 @@ def deposer_veille(
 
     La veille **rafraîchit** : une exigence déjà connue n'est pas
     dupliquée, elle est datée à jour.
+
+    `competences` restreint la veille à un périmètre — un métier, un lot.
+    Sans lui, la veille porte tout le référentiel professionnel : c'est
+    ce qui permet de voir apparaître un besoin nouveau, même dans une
+    organisation où personne ne le suit encore.
     """
     from app.worker import deposer
 
@@ -151,7 +160,7 @@ def deposer_veille(
         )
         return resultat
 
-    toutes = market.competences_veille(session)
+    toutes = market.competences_veille(session, competences)
     if not toutes:
         resultat.message = (
             "Aucune compétence suivie ne dispose d'un registre public à "
@@ -313,6 +322,34 @@ def applicateur(
             model=modele,
             agent_run_id=run_id,
         )
+
+    #: Les signaux de veille technologique sont **projetés** sur les
+    #: collaborateurs qui suivent les compétences concernées. La projection
+    #: est idempotente : un signal déjà connu est rafraîchi, pas dupliqué,
+    #: et l'état que le collaborateur lui a donné lui survit.
+    _projeter_signaux(session, codes=set(libelles))
+
+
+def _projeter_signaux(session: Session, *, codes: set[str]) -> None:
+    """Projette les exigences fraiches sur les signaux des collaborateurs.
+
+    Seuls les collaborateurs qui **suivent** une compétence concernée sont
+    visés : un signal s'adresse à quelqu'un. Le travail est fait dans la
+    transaction du job : il est donc **commité** avec les exigences, ou
+    il n'est pas.
+    """
+    from app.services import tech_signals
+
+    if not codes:
+        return
+    collaborateurs = session.scalars(
+        select(SkillEstimate.employee_id)
+        .join(Skill, Skill.id == SkillEstimate.skill_id)
+        .where(Skill.code.in_(codes), SkillEstimate.employee_id.is_not(None))
+        .distinct()
+    ).all()
+    for employee_id in collaborateurs:
+        tech_signals.projeter(session, str(employee_id))
 
 
 def incident(session: Session, job: Any, code: str) -> None:

@@ -1,6 +1,6 @@
 # WORKADAPT AI — BLOCAGES EXTERNES RESTANTS
 
-**Date** : 2026-12-13
+**Date** : 2026-12-18 (révision ; état initial du 2026-12-13 conservé pour l'historique)
 **Périmètre** : ce document ne liste **que** ce qui ne peut pas être résolu dans le
 dépôt — décisions de fournisseurs, achats, droits système, engagement contractuel.
 Le travail interne restant est listé en § 5, clairement séparé.
@@ -20,6 +20,7 @@ levée.
 | 3 | Clés Brave Search / Tavily absentes | Achat | Achat / budget | La veille **réelle** est indisponible : aucun appel web n'est émis |
 | 4 | Service PostgreSQL Windows non enregistré | Système | Opérateur (PowerShell élevé) | La base ne survit pas à un redémarrage du poste |
 | 5 | Réversibilité octet-pour-octet impossible chez le fournisseur | Fournisseur (par nature) | À acter au contrat | Aucune promesse de reproductibilité bit-à-bit |
+| 6 | Plafond du palier Groq gratuit (8 000 tokens/min, budget de recherche web quotidien) | Fournisseur / plan | Achat ou augmentation de quota | Les lots de veille sont clos `BUDGET_JOUR_ATTEINT` sans appel modèle ; aucune donnée n'est inventée |
 
 ---
 
@@ -55,6 +56,8 @@ levée.
 | **Impact réel** | La veille technologique fonctionne en mode **signal local** (ce que le collecteur observe sur le poste). L'agent `watch` (synthèse d'outils, propositions de catalogue) reste donc **inactif** en production, et les propositions de catalogue n'ont que la source « signal local ». |
 | **Condition de levée** | Deux clés d'API : `BRAVE_API_KEY` (principal) et, en repli, `TAVILY_API_KEY`. |
 | **Budget** | Le dimensionnement retenu est **20 requêtes/jour** et **100/mois** (`WEB_DAILY_REQUEST_BUDGET`, `WEB_MONTHLY_REQUEST_BUDGET`), avec 5 résultats conservés par requête. Les compteurs sont **durables** : ils sont lus dans les exécutions de recherche enregistrées. |
+| **Ce qui fonctionne sans clé (vérifié le 2026-12-18)** | Les registres publics **npm**, **PyPI** et **GitHub** sont interrogés en direct (préfixes `npm:`, `pypi:`, `github:`), avec repli GitHub sur le flux Atom. Le référentiel `sources_metier.json` déclare, compétence par compétence, la source réelle à consulter : **71 compétences / 137 requêtes** sont couvertes par ce chemin keyless. La preuve E2E `scripts/preuve_veille_e2e.py` a produit **4 signaux sourcés** (URL, date de source, date de consultation), les a projetés sans doublon, puis a promu un signal en écart `VERIFIED` et écarté les autres. |
+| **Ce qui reste réellement impossible sans clé** | La **recherche par mot-clé généraliste** pour les exigences non couvertes par un registre public, notamment `droit-social` et `relation-sociale` : le code renvoie `CLE_ABSENTE` et **n'invente ni source, ni date, ni exigence**. Ces compétences sont signalées comme non couvertes, jamais simulées. |
 | **Attention** | Une clé activée sans plafond côté fournisseur peut être facturée sans limite. Le plafond du fournisseur doit être positionné **en même temps** que la clé. |
 
 ### 2.4 Blocage 4 — Service PostgreSQL Windows non enregistré
@@ -82,6 +85,15 @@ Get-Service WorkAdaptPostgreSQL     # attendu : Running
 | **Conséquence** | Ne pas promettre de reproductibilité bit-à-bit dans un engagement contractuel. La formulation correcte : *« le système est reproductible côté serveur et auditable ; la formulation générée peut différer à chaque appel »*. |
 | **Action** | Acter cette formulation dans le contrat et dans la documentation client. Aucun développement ne fermera ce blocage. |
 
+### 2.6 Blocage 6 — Plafond du palier Groq gratuit
+
+| | |
+|---|---|
+| **État** | Ouvert. Le compte utilisé est sur le **palier gratuit** : 8 000 tokens par minute, et un budget de recherche web quotidien qui borne la veille. |
+| **Preuve** | Les journaux du worker montrent des jobs de veille clos `BUDGET_JOUR_ATTEINT` **sans source consultée et sans appel au modèle** ; les lots de génération peuvent être remis en attente (`PENDING`) par le quota, jamais présentés comme réussis. |
+| **Condition de levée** | Augmenter le quota Groq (offre payante) ou réduire le volume de veille. Le code respecte déjà le plafond : il ne contourne pas la limite. |
+| **Ce qu'il ne faut pas faire** | Rejouer en boucle pour « forcer » un lot : le quota est une protection de coût et de débit, pas un bug à contourner. |
+
 ---
 
 ## 3. Pourquoi ces blocages ne sont pas des bugs
@@ -93,6 +105,7 @@ Get-Service WorkAdaptPostgreSQL     # attendu : Running
 | 3 — Clés web | Achat | Une clé est un achat ; le chemin technique est déjà écrit et testé. |
 | 4 — Service Windows | Droits système | L'enregistrement d'un service exige des privilèges administrateur sur le poste. |
 | 5 — Reproductibilité | Physique du fournisseur | Aucune garde applicative ne peut rendre un modèle déterministe. |
+| 6 — Quota Groq | Plan fournisseur | Le code peut attendre ou refuser proprement ; il ne peut pas augmenter un plafond contractuel. |
 
 ---
 
@@ -101,9 +114,9 @@ Get-Service WorkAdaptPostgreSQL     # attendu : Running
 | Niveau | État | Ce qui manque exactement |
 |---|---|---|
 | **DEMO** | ✅ prêt | rien |
-| **PILOTE CONTRÔLÉ (synthétique)** | ✅ prêt | rien — c'est le mode recommandé jusqu'à preuve ZDR |
-| **PILOTE CONTRÔLÉ (données réelles)** | ⚠️ conditionnel | blocages 1, 2 et 4 levée ; puis `LLM_ALLOW_REAL_DATA=true` et données de test déclarées synthétiques |
-| **COMMERCIAL** | ❌ non prêt | les 5 blocages **plus** un pilote mesuré, une exploitation supervisée et alerting, une restauration rejouée |
+| **PILOTE CONTRÔLÉ (synthétique)** | ✅ prêt | rien — c'est le mode recommandé jusqu'à preuve ZDR. Les parcours de veille sourcée, de tuteur conversationnel et de relecture qualitative ont été prouvés de bout en bout sur l'organisation synthétique `preuve-t7`. |
+| **PILOTE CONTRÔLÉ (données réelles)** | ⚠️ conditionnel | blocages 1 et 4 levés (et 6 pour le volume de veille) ; pour la recherche généraliste non-dev, clé Brave/Tavily (blocage 2). Puis `LLM_ALLOW_REAL_DATA=true` |
+| **COMMERCIAL** | ❌ non prêt | les blocages externes **plus** un pilote mesuré, une exploitation supervisée et alerting, une restauration rejouée |
 
 ---
 
@@ -117,7 +130,7 @@ Ces points ne dépendent d'aucun tiers. Ils sont classés par valeur.
 | 2 | Notification de révocation au collaborateur | 0,5 j | La contrainte `CHECK` du type `notification_type` est en `native_enum=False` : ajouter une valeur exige une migration plus lourde. La révocation est **auditée** et **visible**, ce qui est le niveau atteint |
 | 3 | Alertes et supervision d'exploitation (APM, seuils, notifications) | 2–3 j | Nécessite une infrastructure cible, pas décidée |
 | 4 | Fusion des deux clients HTTP (`HttpServerApi` / `HttpWorkAdaptApi`) | 1–2 j | Refactorisation large, sans gain fonctionnel immédiat ; le contrat serveur est désormais étendu proprement |
-| 5 | `tech_signals` : table morte (aucune lecture, aucune écriture) | 0,5 j | **Supprimer une table** n'était pas demandé ; décision produit requise |
+| 5 | ~~`tech_signals` : table morte (aucune lecture, aucune écriture)~~ — **branchée le 2026-12-18** (projection sourcée de la veille) | 0,5 j | Résolu par la migration additive `b2c3d4e5f607` : la table n'a pas été supprimée, elle sert désormais `GET /profil/signaux` (promouvoir / écarter) |
 | 6 | Pagination sur certaines listes longues | 0,5 j | Aucun volume mesuré ne le justifie aujourd'hui |
 | 7 | Migrer le référentiel de connaissances (`knowledge.json`, 83 Ko) vers une table versionnée | 2–3 j | Dette de contenu, assumée en V1 |
 | 8 | Intégrations SI (GitHub, Jira, Microsoft 365) | à décider | Décision **commerciale**, pas technique |
@@ -163,6 +176,6 @@ flowchart TB
 
 ---
 
-*Ce document décrit l'état des blocages au 2026-12-13, sur la branche
+*Ce document décrit l'état des blocages au 2026-12-18, sur la branche
 `feature/collecteur-api`. Il ne contient aucun secret et ne préjuge pas des
 négociations commerciales.*

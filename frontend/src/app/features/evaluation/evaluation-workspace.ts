@@ -15,6 +15,7 @@ import {
   EVALUATION_METHODS,
   EvaluationAnswers,
   EvaluationMethod,
+  EvaluationRelecture,
   EvaluationReport,
   FORMAT_LABELS,
 } from '../../core/models';
@@ -211,7 +212,11 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
           </section>
 
           <section class="eval-panel">
-            <h2>Retour de l’IA</h2>
+            <h2>Commentaire du serveur</h2>
+            <p class="eval-panel__sub">
+              Ces commentaires sont produits par les règles de correction du serveur : ils
+              décrivent chaque critère, pas la lecture de vos formulations.
+            </p>
             <div class="feedback-list">
               @for (item of rep.feedback; track item.notion) {
                 <div class="feedback-item">
@@ -226,6 +231,44 @@ const ACCENTS: Record<EvaluationMethod, { accent: string; soft: string; head: st
             </div>
           </section>
         </div>
+
+        @if (relecture(); as lecture) {
+          <section class="eval-panel">
+            <h2>Lecture de vos réponses</h2>
+            <p class="eval-panel__sub">
+              @if (lecture.items.length === 0) {
+                {{ lecture.message }}
+              } @else {
+                Un agent a relu vos réponses libres et en a tire une appréciation
+                qualitative. Les citations sont des extraits de vos propres textes, revérifiés
+                par le serveur. Cette lecture ne modifie pas votre note : le score, le seuil et
+                la décision restent ceux du serveur.
+              }
+            </p>
+            @if (lecture.items.length > 0) {
+              <div class="feedback-list">
+                @for (item of lecture.items; track item.item) {
+                  <div class="feedback-item">
+                    <strong>{{ verdictLabel(item.verdict) }}</strong>
+                    <p>{{ item.resume }}</p>
+                    @if (item.pointsForts.length > 0) {
+                      <small>Acquis : {{ item.pointsForts.join(' · ') }}</small>
+                    }
+                    @if (item.pointsAameliorer.length > 0) {
+                      <small>À préciser : {{ item.pointsAameliorer.join(' · ') }}</small>
+                    }
+                    @for (citation of item.citations; track citation.extrait) {
+                      <small>« {{ citation.extrait }} »</small>
+                    }
+                  </div>
+                }
+              </div>
+            }
+            @if (lecture.origin === 'AGENT' && lecture.model) {
+              <p class="eval-panel__sub">Lecture produite par le modèle {{ lecture.model }}.</p>
+            }
+          </section>
+        }
 
         @if (certificate(); as cert) {
           <section class="eval-panel cert">
@@ -600,6 +643,18 @@ export class EvaluationWorkspace {
   /** Identifiant de l'épreuve dont l'origine a déjà été lue. */
   private readonly origineLue = signal('');
 
+  /**
+   * Relecture qualitative des réponses libres, lue sur le serveur.
+   *
+   * Elle s'affiche **à côté** de la correction du serveur, jamais à la
+   * place : le score, le seuil et la décision restent ceux du serveur, et
+   * l'interface ne recompose jamais une appréciation.
+   */
+  readonly relecture = signal<EvaluationRelecture | undefined>(undefined);
+
+  /** Identifiant de l'épreuve dont la relecture a déjà été lue. */
+  private readonly relectureLue = signal('');
+
   constructor() {
     // L'origine n'est demandée qu'une fois par épreuve : la route du
     // serveur porte le modèle réellement utilisé, et l'interface ne le
@@ -614,6 +669,57 @@ export class EvaluationWorkspace {
         .then((origine) => this.origin.set(origine))
         .catch(() => this.origin.set(undefined));
     });
+
+    // La relecture est lue dès que le **rapport** existe : elle est
+    // produite par l'agent **après** la correction du serveur. Attendre le
+    // rapport évite de sonder une relecture qui n'a pas encore été
+    // demandée — et de faire croire à une lecture avant la remise.
+    effect(() => {
+      const rep = this.report();
+      const rec = this.record();
+      if (!rep || !rec || this.relectureLue() === rec.id) {
+        return;
+      }
+      this.relectureLue.set(rec.id);
+      void this.chargerRelecture(rec.id, 0);
+    });
+  }
+
+  /**
+   * Charge la relecture, et la relit tant que l'agent n'a rien produit.
+   *
+   * La surveillance est **bornée** : elle s'arrête au bout de quinze
+   * relances. Au-delà, l'interface affiche l'état réel — « en préparation »
+   * ou « indisponible » — au lieu de faire croire à une lecture.
+   */
+  private async chargerRelecture(evaluationId: string, essai: number): Promise<void> {
+    try {
+      const relecture = await this.data.evaluationRelecture(evaluationId);
+      this.relecture.set(relecture);
+      if (relecture.status === 'PRET' || relecture.status === 'INDISPONIBLE') {
+        return;
+      }
+    } catch {
+      this.relecture.set(undefined);
+      return;
+    }
+    if (essai > 15) {
+      return;
+    }
+    window.setTimeout(() => {
+      void this.chargerRelecture(evaluationId, essai + 1);
+    }, 2000);
+  }
+
+  /** Libellé lisible d'une appréciation qualitative. */
+  verdictLabel(verdict: string): string {
+    if (verdict === 'SOLIDE') {
+      return 'Réponse solide';
+    }
+    if (verdict === 'INSUFFISANT') {
+      return 'Réponse insuffisante';
+    }
+    return 'Réponse partielle';
   }
 
   readonly accent = computed(() => this.accentFor(this.record()?.method ?? this.selected() ?? 'KNOWLEDGE_TEST'));

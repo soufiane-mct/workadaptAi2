@@ -34,13 +34,14 @@ variable d'environnement `WA_TESTS_NET=1` est posée.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select
 
 from app.agents import veille_metier
 from app.models import AgentJob, MarketRequirement, Skill
-from app.models.enums import AgentJobStatus
+from app.models.enums import AgentJobStatus, SkillSource
 from app.services.llm.base import ReponseLLM
 from app.services.websearch import ResultatWeb
 from app.worker import executer
@@ -171,11 +172,17 @@ class VeilleMetierDouble:
         )
 
 
-def _deposer(session, *, donnees_reelles: bool = False):
-    """Dépose la veille métier et renvoie le compte rendu."""
+def _deposer(session, *, donnees_reelles: bool = False, competences=None):
+    """Dépose la veille métier et renvoie le compte rendu.
+
+    Par défaut, la veille porte **tout le référentiel professionnel**. Les
+    tests qui portent sur l'ancrage d'une exigence demandent un périmètre
+    explicite : c'est le même chemin de code, avec un périmètre borné.
+    """
     return veille_metier.deposer_veille(
         session,
         donnees_reelles=donnees_reelles,
+        competences=competences,
     )
 
 
@@ -198,7 +205,7 @@ def test_la_charge_transmise_ne_porte_aucune_donnee_personnelle(session, compete
     from app.services import agent_registry
     from app.worker import _construire_requete
 
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     job = _job(session)
     requete = _construire_requete(agent_registry.obtenir(veille_metier.AGENT), dict(job.payload))
@@ -211,6 +218,24 @@ def test_la_charge_transmise_ne_porte_aucune_donnee_personnelle(session, compete
     # et elle est donc toujours déclarée synthétique.
     assert charge.get("donnees_reelles") is not True
     assert "employee_id" not in corps
+
+
+def test_la_veille_porte_le_referentiel_professionnel(session) -> None:
+    """La veille quotidienne ne se limite pas aux compétences déclarées.
+
+    Une veille qui n'observerait que les compétences déjà suivies ne
+    verrait jamais apparaître un besoin nouveau : le référentiel
+    professionnel est donc observé dans son ensemble.
+    """
+    from app.services import market
+
+    resultat = _deposer(session)
+
+    assert resultat.lots > 0
+    surveillees = {entree["code"] for entree in market.competences_veille(session)}
+    assert "docker" in surveillees
+    assert "sql" in surveillees
+    assert len(surveillees) > 10
 
 
 def test_une_veille_de_donnees_reelles_est_refusee(session, competence) -> None:
@@ -229,7 +254,7 @@ def test_les_competences_sans_registre_ne_produisent_aucun_travail(session) -> N
     session.add(Skill(code="inconnu", label="Competence inconnue", category="Autre"))
     session.commit()
 
-    resultat = _deposer(session)
+    resultat = _deposer(session, competences=["inconnu"])
 
     assert resultat.lots == 0
     assert resultat.requetes == 0
@@ -242,7 +267,7 @@ def test_les_competences_sans_registre_ne_produisent_aucun_travail(session) -> N
 
 def test_une_exigence_est_ecrite_avec_sa_source(session, competence, registres_doubles) -> None:
     """L'exigence conservée porte son URL, ses dates et son modèle."""
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     resultats = executer(session, fournisseur_llm=VeilleMetierDouble(), max_jobs=1)
 
@@ -276,7 +301,7 @@ def test_une_source_inventee_fait_refuser_la_production(
             }
         ]
 
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     executer(
         session,
@@ -298,7 +323,7 @@ def test_une_competence_inventee_fait_refuser_la_production(
     def mutateur(exigences, outils):
         exigences[0]["competence"] = "competence-inventee"
 
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     executer(
         session,
@@ -319,7 +344,7 @@ def test_une_date_reecrite_fait_refuser_la_production(
     def mutateur(exigences, outils):
         exigences[0]["sources"][0]["date"] = "2020-01-01"
 
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     executer(
         session,
@@ -340,7 +365,7 @@ def test_une_exigence_sans_source_fait_refuser_la_production(
     def mutateur(exigences, outils):
         exigences[0]["sources"] = []
 
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     executer(
         session,
@@ -357,7 +382,7 @@ def test_les_nouveaux_outils_sont_conserves_comme_exigences(
     session, competence, registres_doubles
 ) -> None:
     """Un outil nouveau devient une exigence de nature `OUTIL`."""
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     executer(session, fournisseur_llm=VeilleMetierDouble(), max_jobs=1)
     session.flush()
@@ -376,7 +401,7 @@ def test_la_veille_rafraichit_au_lieu_d_empiler(
     session, competence, registres_doubles
 ) -> None:
     """Une seconde veille identique ne duplique pas les exigences."""
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     executer(session, fournisseur_llm=VeilleMetierDouble(), max_jobs=1)
     session.flush()
@@ -395,6 +420,57 @@ def test_la_veille_rafraichit_au_lieu_d_empiler(
     assert len(list(session.query(MarketRequirement).all())) == premier
 
 
+def test_la_veille_projectionne_des_signaux_sur_les_collaborateurs(
+    session, competence, registres_doubles
+) -> None:
+    """La veille quotidienne produit aussi les signaux de veille technologique.
+
+    Les exigences établies par la veille sont **projetées** sur les
+    collaborateurs qui suivent la compétence concernée : le signal porte la
+    source réellement consultée, et il n'est pas dupliqué quand la veille
+    se répète.
+    """
+    from app.models import SkillEstimate, TechSignal
+
+    #: Le collaborateur porte une estimation sur la compétence surveillée :
+    #: c'est ce qui fait qu'un signal a quelqu'un à qui s'adresser.
+    collaborateur = "emp-veille-signaux"
+    session.add(
+        SkillEstimate(
+            employee_id=collaborateur,
+            skill_id=competence.id,
+            level=30,
+            target=70,
+            confidence=0.5,
+            trend=0,
+            source=SkillSource.DECLARED,
+            last_assessed_at=datetime.now(UTC),
+        )
+    )
+    session.flush()
+
+    _deposer(session, competences=["docker"])
+    executer(session, fournisseur_llm=VeilleMetierDouble(), max_jobs=1)
+    session.flush()
+
+    signaux = list(session.query(TechSignal).all())
+    assert signaux, "la veille doit produire des signaux pour le collaborateur"
+    assert all(signal.employee_id == collaborateur for signal in signaux)
+    assert all(signal.url for signal in signaux)
+    assert all(signal.skill_code == "docker" for signal in signaux)
+
+    #: Une veille identique ne duplique pas les signaux.
+    premier = len(signaux)
+    job = _job(session)
+    job.status = AgentJobStatus.PENDING
+    job.error_code = None
+    session.flush()
+    executer(session, fournisseur_llm=VeilleMetierDouble(), max_jobs=1)
+    session.flush()
+
+    assert len(list(session.query(TechSignal).all())) == premier
+
+
 def test_un_echec_ne_laisse_aucune_exigence_a_moiitie_ecrite(
     session, competence, registres_doubles
 ) -> None:
@@ -411,7 +487,7 @@ def test_un_echec_ne_laisse_aucune_exigence_a_moiitie_ecrite(
             }
         ]
 
-    _deposer(session)
+    _deposer(session, competences=["docker"])
 
     executer(
         session,

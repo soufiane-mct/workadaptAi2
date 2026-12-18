@@ -201,6 +201,85 @@ def test_une_reponse_de_tuteur_est_acceptee_sans_catalogue() -> None:
 
 
 # ---------------------------------------------------------------------------
+# ITEM — la relecture qualitative des réponses libres
+# ---------------------------------------------------------------------------
+
+
+def _charge_relecture() -> dict:
+    """Charge utile de l'agent « relecteur » : les items du serveur."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.agents import relecteur
+
+    evaluation = SimpleNamespace(
+        id=uuid4(), method=SimpleNamespace(value="CASE_ANALYSIS")
+    )
+    return relecteur.preparer_charge(
+        evaluation=evaluation,
+        items=[
+            {
+                "id": "ca-q1",
+                "question": "Quels faits retenez-vous ?",
+                "attendu": ["faits observés", "hypothèses"],
+                "reponse": "Les faits observés sont les mesures ; les hypothèses restent à confirmer.",
+            },
+            {
+                "id": "ca-q2",
+                "question": "Quelle décision prenez-vous ?",
+                "attendu": ["décision conditionnelle"],
+                "reponse": "La décision reste conditionnelle à la vérification des mesures.",
+            },
+        ],
+        donnees_reelles=False,
+    )
+
+
+def _sortie_relecture(item_ids: list[str]) -> dict:
+    """Sortie conforme de l'agent : un item relu par item du catalogue."""
+    return {
+        "items": [
+            {
+                "item": identifiant,
+                "verdict": "SOLIDE",
+                "resume": "La réponse distingue les faits observés et les hypothèses à confirmer.",
+                "points_forts": ["Les faits observés sont nommés."],
+                "points_a_ameliorer": [],
+                "citations": [{"extrait": "Les faits observés"}],
+            }
+            for identifiant in item_ids
+        ]
+    }
+
+
+def test_une_relecture_ancree_sur_les_items_du_serveur_est_acceptee() -> None:
+    """Chaque item relu désigne un item réellement proposé par le serveur."""
+    charge = _charge_relecture()
+    sortie = _sortie_relecture(["ca-q1", "ca-q2"])
+    _controler_ancrages(sortie, charge, "ITEM")
+
+
+def test_une_relecture_d_un_item_non_propose_est_refusee() -> None:
+    """Le relecteur ne peut pas relire un item absent du catalogue."""
+    charge = _charge_relecture()
+    sortie = _sortie_relecture(["ca-q1", "ca-q2", "ca-q99"])
+    with pytest.raises(SortieInvalide, match="serveur"):
+        _controler_ancrages(sortie, charge, "ITEM")
+
+
+def test_la_sortie_du_relecteur_passe_le_schema_strict_et_l_ancrage() -> None:
+    """La sortie du relecteur valide le schéma puis l'ancrage de sa politique."""
+    from app.agents import relecteur
+    from app.worker import _valider
+
+    agent = agent_registry.obtenir(relecteur.AGENT)
+    charge = _charge_relecture()
+    sortie = json.dumps(_sortie_relecture(["ca-q1", "ca-q2"]), ensure_ascii=False)
+    valide = _valider(sortie, agent)
+    _controler_ancrages(valide, charge, agent.politique_citations)
+
+
+# ---------------------------------------------------------------------------
 # FAIT + MARCHE — l'inférence d'écart
 # ---------------------------------------------------------------------------
 

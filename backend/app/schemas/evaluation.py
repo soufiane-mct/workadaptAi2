@@ -170,3 +170,40 @@ class FinalizationOut(BaseModel):
     serial: str | None = None
     remediation_id: UUID | None = None
     report: dict[str, Any] = Field(default_factory=dict)
+
+
+class RelectureItemOut(BaseModel):
+    """Appréciation qualitative d'une réponse libre.
+
+    Le verdict est une **lecture** : il ne modifie ni la note, ni le seuil,
+    ni la décision, qui restent ceux du serveur.
+    """
+
+    item: str
+    verdict: str
+    resume: str
+    points_forts: list[str] = Field(default_factory=list)
+    points_a_ameliorer: list[str] = Field(default_factory=list)
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RelectureOut(BaseModel):
+    """Relecture qualitative des réponses libres, et son état.
+
+    L'interface sait **ce qu'elle affiche** : une relecture produite par un
+    agent, ou un repli explicite. Elle ne recompose jamais l appreciation,
+    et ne la présente jamais comme une note.
+    """
+
+    status: str = "NON_DEMANDE"
+    message: str = ""
+    code_erreur: str | None = None
+    job_id: UUID | None = None
+    termine_le: str | None = None
+    #: Relecture portée par le rapport, si elle existe.
+    items: list[RelectureItemOut] = Field(default_factory=list)
+    #: Origine de la relecture : règles du serveur, ou lecture par un agent.
+    origin: str | None = None
+    #: Modèle qui a produit la relecture, tel que la base l'a enregistré.
+    model: str | None = None
+    generated_at: str | None = None

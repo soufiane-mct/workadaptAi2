@@ -301,10 +301,11 @@ def test_le_code_catalogue_des_outils_est_recalcule_par_le_serveur(session, prof
 
     assert outils["Docker"]["competence_code"] == "docker"
     assert outils["Docker"]["statut_catalogue"] == "suivie"
-    # PostgreSQL est connu du produit, mais n'est pas une compétence suivie :
-    # il est tracé comme proposition, jamais rattaché par approximation.
-    assert outils["PostgreSQL"]["competence_code"] is None
-    assert outils["PostgreSQL"]["statut_catalogue"] == "proposition"
+    # PostgreSQL est explicitement rattaché à la compétence `sql` par le
+    # catalogue : le serveur le rattache, et ne se contente pas de le
+    # tracer comme proposition.
+    assert outils["PostgreSQL"]["competence_code"] == "sql"
+    assert outils["PostgreSQL"]["statut_catalogue"] == "suivie"
 
 
 # --------------------------------------------------------------------------

@@ -33,6 +33,8 @@ from app.schemas.evaluation import (
     EvaluationOut,
     EvaluationRecordOut,
     FinalizationOut,
+    RelectureItemOut,
+    RelectureOut,
     RemediationOut,
     TeamEvaluationOut,
 )
@@ -416,6 +418,68 @@ def rapport(
             detail="Cette épreuve n’a pas encore été corrigée.",
         )
     return _record(record)
+
+
+@router.get("/epreuves/{evaluation_id}/relecture", response_model=RelectureOut)
+def relecture(
+    evaluation_id: uuid.UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> RelectureOut:
+    """Relecture qualitative des réponses libres, et son état.
+
+    La relecture est un **retour** : elle explique ce que la réponse
+    démontre. Elle ne modifie **ni** la note, **ni** le seuil, **ni** la
+    décision : la correction reste celle du serveur, calculée avant l'appel.
+
+    Le repli est **explicite** : quand aucune relecture n'a été produite, la
+    route le dit, avec la cause — accord retiré, transfert bloqué, agent en
+    échec — et le collaborateur garde la correction du serveur.
+    """
+    from app.agents import relecteur as agent_relecteur
+
+    try:
+        item = evaluation.evaluation_du_collaborateur(session, evaluation_id, employee_id)
+    except evaluation.UnknownEvaluation as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Épreuve introuvable.",
+        ) from error
+    except evaluation.NotEvaluationOwner as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cette épreuve ne vous appartient pas.",
+        ) from error
+
+    etat = agent_relecteur.etat(session, item.id)
+    portee = evaluation.relecture_de(session, item.id)
+
+    items: list[RelectureItemOut] = []
+    for element in (portee.get("items") or []):
+        items.append(
+            RelectureItemOut(
+                item=str(element.get("item") or ""),
+                verdict=str(element.get("verdict") or ""),
+                resume=str(element.get("resume") or ""),
+                points_forts=[str(valeur) for valeur in (element.get("points_forts") or [])],
+                points_a_ameliorer=[
+                    str(valeur) for valeur in (element.get("points_a_ameliorer") or [])
+                ],
+                citations=[dict(citation) for citation in (element.get("citations") or [])],
+            )
+        )
+
+    return RelectureOut(
+        status=str(etat.get("statut")),
+        message=str(etat.get("message") or ""),
+        code_erreur=etat.get("code_erreur"),
+        job_id=etat.get("job_id"),
+        termine_le=etat.get("termine_le"),
+        items=items,
+        origin=portee.get("origin"),
+        model=portee.get("modele"),
+        generated_at=portee.get("genereLe"),
+    )
 
 
 @router.post("/epreuves/{evaluation_id}/finaliser", response_model=FinalizationOut)

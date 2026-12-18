@@ -35,6 +35,7 @@ import {
   GapPriority,
   InterviewCitation,
   InterviewDiagnosticResult,
+  InterviewContextQuestion,
   InterviewRelance,
   InterviewSession,
   InferenceOrigin,
@@ -60,6 +61,7 @@ import {
   SkillTrendSeries,
   TeamMemberProfile,
   TeamMemberSkill,
+  TechSignal,
   TrainingFormat,
   TrainingNeed,
   TrainingProgress,
@@ -90,6 +92,8 @@ import {
   ServerEvaluationRecord,
   ServerExport,
   ServerGap,
+  ServerInterviewAncrage,
+  ServerInterviewQuestion,
   ServerInterviewRelance,
   ServerKpi,
   ServerMarketRequirement,
@@ -107,6 +111,7 @@ import {
   ServerTeamEvaluation,
   ServerTeamMember,
   ServerTeamSkill,
+  ServerTechSignal,
   ServerTrainingNeed,
   ServerTrainingProgress,
   ServerTrainingRequest,
@@ -426,6 +431,37 @@ export function toInterviewRelance(dto: ServerInterviewRelance): InterviewRelanc
     maxRelances: typeof dto.max_relances === 'number' ? dto.max_relances : 2,
     codeErreur: dto.code_erreur ?? null,
     message: dto.message ?? null,
+  };
+}
+
+/**
+ * Question contextuelle d'un thème d'entretien.
+ *
+ * La source est normalisée : une valeur inattendue retombe sur la source
+ * déterministe, qui est la plus prudente — elle n'attribue rien au
+ * modèle. Les ancrages ne sont repris que s'ils portent un extrait : une
+ * ancre sans extrait n'est pas une source vérifiable.
+ */
+export function toInterviewContextQuestion(dto: ServerInterviewQuestion): InterviewContextQuestion {
+  return {
+    theme: dto.theme,
+    question: dto.question ?? '',
+    source: dto.source === 'agent' ? 'agent' : 'deterministe',
+    libelle: dto.libelle ?? '',
+    statut: oneOf(dto.statut, AGENT_STATUS, 'INDISPONIBLE'),
+    codeErreur: dto.code_erreur ?? null,
+    message: dto.message ?? null,
+    elementsAttendus: Array.isArray(dto.elements_attendus)
+      ? dto.elements_attendus.filter((item): item is string => typeof item === 'string')
+      : [],
+    ancrages: Array.isArray(dto.ancrages)
+      ? dto.ancrages
+          .filter(
+            (item): item is ServerInterviewAncrage =>
+              typeof item === 'object' && item !== null && typeof item.extrait === 'string',
+          )
+          .map((item) => ({ source: item.source ?? '', extrait: item.extrait ?? '' }))
+      : [],
   };
 }
 
@@ -1105,6 +1141,42 @@ export function toCertificate(dto: ServerCertificate, employeeName: string): Cer
     revokedAt: dto.revoked_at ?? null,
     revokedReason: dto.revoked_reason ?? null,
     dossier: toCertificateDossier(dto.dossier),
+  };
+}
+
+/**
+ * Signal de veille technologique, tel que le serveur le sert.
+ *
+ * La conversion ne fabrique rien : la pertinence et son libellé viennent
+ * du serveur, la provenance aussi. L'interface ne recalcule pas la
+ * première, et n'invente pas la seconde.
+ */
+export function toTechSignal(dto: ServerTechSignal, employeeId: string): TechSignal {
+  return {
+    id: dto.id,
+    employeeId: dto.employee_id || employeeId,
+    title: dto.title,
+    summary: dto.summary,
+    source: dto.source ?? null,
+    url: dto.url ?? null,
+    relevance: dto.relevance,
+    relevanceLabel: oneOf(dto.relevance_label, ['HAUTE', 'MOYENNE', 'FAIBLE'], 'FAIBLE'),
+    skillCode: dto.skill_code,
+    skillLabel: dto.skill_label,
+    nature: oneOf(
+      dto.nature,
+      ['TECHNOLOGIE', 'CADRE', 'OUTIL', 'PRATIQUE', 'EXIGENCE'],
+      'EXIGENCE',
+    ),
+    importance: oneOf(dto.importance, ['CRITIQUE', 'IMPORTANTE', 'EMERGENTE'], 'IMPORTANTE'),
+    explicite: dto.explicite ?? '',
+    sourceTitle: dto.source_title ?? '',
+    sourceDate: dto.source_date ?? null,
+    retrievedAt: dto.retrieved_at ?? null,
+    detectedAt: dto.detected_at,
+    status: oneOf(dto.status, ['NOUVEAU', 'ECARTE', 'PROMU'], 'NOUVEAU'),
+    suggestedFormats: (dto.suggested_formats ?? []).map((format) => String(format)),
+    hasGap: dto.has_gap === true,
   };
 }
 

@@ -44,6 +44,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from sqlalchemy import select
+
 #: Fichier de catalogue, versionné avec le code.
 CHEMIN = Path(__file__).resolve().parent.parent / "data" / "outils.json"
 
@@ -318,8 +320,6 @@ def rafraichir(session: Any, *, force: bool = False) -> bool:
     if not force and _ETAT.maj_le and (maintenant - _ETAT.maj_le) < DELAI_RAFRAICHISSEMENT_S:
         return False
 
-    from sqlalchemy import select
-
     from app.models import CatalogueVersion
 
     try:
@@ -423,6 +423,43 @@ def reinitialiser() -> None:
     installation fraîche. Elle sert au tests et à une réinstallation.
     """
     _remplacer(_lire())
+
+
+def publier_fichier(session: Any, *, note: str | None = None) -> str:
+    """Publie le catalogue **embarqué** comme nouvelle version en base.
+
+    Le catalogue en base fait foi dès qu'il existe. Cette fonction sert
+    lorsqu'un lot de correspondances est livré avec le code — par exemple
+    l'extension du catalogue aux dix domaines professionnels : les
+    correspondances humanement approuvées restent dans l'historique, et la
+    version publiée en conserve les decisions deja prises.
+    """
+    from app.models import CatalogueVersion
+
+    contenu = _lire()
+    _valider(contenu)
+    version = str(contenu["version"])
+    empreinte = _empreinte(contenu)
+    existante = session.scalar(
+        select(CatalogueVersion).where(CatalogueVersion.sha256 == empreinte).limit(1)
+    )
+    if existante is not None:
+        _remplacer(contenu)
+        return version
+    contenu["version"] = _version_suivante(version)
+    contenu["updatedAt"] = date.today().isoformat()
+    ligne = CatalogueVersion(
+        version=str(contenu["version"]),
+        sha256=_empreinte(contenu),
+        contenu=contenu,
+        origine="REFERENTIEL_LIVRE",
+        proposal_id=None,
+        note=note,
+    )
+    session.add(ligne)
+    session.flush()
+    _remplacer(contenu)
+    return str(contenu["version"])
 
 
 def versions(session: Any, *, maximum: int = 20) -> list[dict[str, Any]]:

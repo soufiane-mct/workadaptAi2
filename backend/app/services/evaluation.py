@@ -57,7 +57,11 @@ from app.models.enums import (
 )
 from app.services import analysis, audit, examination, notifications, training
 from app.services.evaluation_content import build_evaluation_document, program_topics
-from app.services.profile import consentement_ia, transfert_ia_autorise
+from app.services.profile import (
+    chemin_transfert_ia,
+    consentement_ia,
+    transfert_ia_autorise,
+)
 
 # Libellés français des méthodes, repris du contrat frontend.
 LIBELLES_METHODES: dict[str, str] = {
@@ -989,6 +993,262 @@ def preparer_evaluation_deterministe(
     return item
 
 
+# --- Relecture des réponses libres -------------------------------------------
+
+#: Longueur maximale d'une question transmise au relecteur.
+MAX_INTITULE_RELECTURE = 600
+
+#: Longueur maximale d'une réponse transmise au relecteur, par item.
+MAX_REPONSE_RELECTURE = 6_000
+
+
+def _forme_de_comparaison(texte: str) -> str:
+    """Forme de comparaison : casse, accents et espaces normalisés.
+
+    Un extrait cité avec une ponctuation différente reste un extrait
+    **présent** dans la réponse. Ce qui n'y est pas — un mot inventé, un
+    fait absent — ne passe pas.
+    """
+    sans_accents = unicodedata.normalize("NFKD", texte or "")
+    sans_accents = "".join(c for c in sans_accents if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", sans_accents).strip().lower()
+
+
+def items_libres(
+    document: dict[str, Any], answers: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Items dont la réponse est **libre**, et qui peuvent donc être relus.
+
+    Les questions à choix en sont exclues : leur correction est entièrement
+    automatique, et il n'y a rien à relire dans un choix d'option.
+
+    Chaque item porte ce que l'agent doit lire : la question posée, les
+    notions attendues par le serveur, et **le texte même de la réponse**.
+    """
+    items: list[dict[str, Any]] = []
+
+    def _ajouter(
+        identifiant: Any,
+        question: Any,
+        attendu: list[Any],
+        reponse: Any,
+    ) -> None:
+        texte = reponse if isinstance(reponse, str) else ""
+        if not texte.strip():
+            return
+        identifiant = str(identifiant or "")
+        if not identifiant:
+            return
+        items.append(
+            {
+                "id": identifiant,
+                "question": str(question or "")[:MAX_INTITULE_RELECTURE],
+                "attendu": [
+                    str(notion)[:200]
+                    for notion in (attendu or [])
+                    if str(notion or "").strip()
+                ][:8],
+                "reponse": texte[:MAX_REPONSE_RELECTURE],
+            }
+        )
+
+    for section in document.get("sections", []):
+        for question in section.get("questions", []):
+            if question.get("type") in examination.TYPES_FERMES:
+                continue
+            _ajouter(
+                question.get("id"),
+                question.get("prompt"),
+                [question.get("explanation")],
+                answers.get(question.get("id")),
+            )
+
+    for task in document.get("tasks", []):
+        for suffixe, libelle in (
+            ("::note", "note de réalisation"),
+            ("::log", "journal des commandes"),
+        ):
+            _ajouter(
+                f"{task.get('id')}{suffixe}",
+                f"{task.get('title')} — {libelle}",
+                list(task.get("successCriteria") or []),
+                answers.get(f"{task.get('id')}{suffixe}"),
+            )
+
+    for question in document.get("questions", []):
+        _ajouter(
+            question.get("id"),
+            question.get("prompt"),
+            list(question.get("expectedThemes") or []),
+            answers.get(question.get("id")),
+        )
+
+    for requirement in document.get("requirements", []):
+        _ajouter(
+            requirement.get("id"),
+            requirement.get("label"),
+            [requirement.get("description")],
+            answers.get(requirement.get("id")),
+        )
+
+    for question in document.get("defenseQuestions", []):
+        _ajouter(
+            question.get("id"),
+            question.get("prompt"),
+            list(question.get("expectedThemes") or []),
+            answers.get(question.get("id")),
+        )
+
+    return items
+
+
+def valider_relecture(
+    relecture: dict[str, Any],
+    items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Vérifie la relecture proposée par l'agent.
+
+    Trois règles, appliquées dans l'ordre :
+
+    1. chaque item reçu est relu **exactement une fois** — ni absent, ni
+       inventé, ni dupliqué ;
+    2. chaque citation est **verbatim** : l'extrait se retrouve mot pour mot
+       dans la réponse reçue ;
+    3. aucune valeur de décision n'est lue : le verdict est une appréciation
+       qualitative, et il ne modifie **ni** la note, **ni** le seuil, **ni**
+       la décision du serveur.
+
+    Une relecture refusée ne modifie pas le rapport : la correction
+    déterministe reste ce qu'elle est.
+    """
+    relus = list(relecture.get("items") or [])
+    if not relus:
+        raise CompositionRefusee(
+            "La relecture ne contient aucun item.",
+            code="RELECTURE_VIDE",
+        )
+
+    connus = {str(item.get("id")) for item in items}
+    vus: dict[str, int] = {}
+    for element in relus:
+        identifiant = str(element.get("item") or "")
+        if identifiant not in connus:
+            raise CompositionRefusee(
+                "La relecture cite un item que le serveur n’a pas proposé.",
+                code="ITEM_INCONNU",
+            )
+        vus[identifiant] = vus.get(identifiant, 0) + 1
+        if vus[identifiant] > 1:
+            raise CompositionRefusee(
+                "La relecture cite deux fois le même item.",
+                code="ITEM_DOUBLONNE",
+            )
+
+    manquants = [str(item.get("id")) for item in items if str(item.get("id")) not in vus]
+    if manquants:
+        raise CompositionRefusee(
+            "La relecture ne couvre pas tous les items proposés par le serveur.",
+            code="ITEM_MANQUANT",
+        )
+
+    reponses = {
+        str(item.get("id")): str(item.get("reponse") or "") for item in items
+    }
+    for element in relus:
+        identifiant = str(element.get("item") or "")
+        texte = reponses.get(identifiant, "")
+        for citation in (element.get("citations") or []):
+            extrait = str(citation.get("extrait") or "")
+            if not extrait.strip():
+                raise CompositionRefusee(
+                    "Une citation de la relecture est vide.",
+                    code="CITATION_VIDE",
+                )
+            if _forme_de_comparaison(extrait) not in _forme_de_comparaison(texte):
+                raise CompositionRefusee(
+                    "Une citation de la relecture ne se retrouve pas dans la "
+                    "réponse du collaborateur.",
+                    code="CITATION_INCONNUE",
+                )
+
+    return relus
+
+
+def porter_relecture(
+    session: Session,
+    *,
+    evaluation_id: uuid.UUID,
+    relecture: list[dict[str, Any]],
+    run_id: uuid.UUID,
+) -> EvaluationRecord:
+    """Attache la relecture qualitative au rapport de correction.
+
+    Le rapport garde **sa** correction : la relecture s'y ajoute, elle ne
+    la remplace pas. Le score, le seuil et la décision restent ceux que le
+    serveur a calculés avant l'appel.
+    """
+    record = session.scalar(
+        select(EvaluationRecord).where(EvaluationRecord.evaluation_id == evaluation_id)
+    )
+    if record is None:
+        raise ValueError("Le rapport visé est introuvable.")
+    rapport = dict(record.report or {})
+    rapport["relecture"] = {
+        "items": list(relecture),
+        "origin": EvaluationOrigin.AGENT.value,
+        "modele": _modele_de(session, run_id),
+        "genereLe": _now().isoformat(),
+    }
+    record.report = rapport
+    return record
+
+
+def demander_relecture(
+    session: Session,
+    *,
+    item: Evaluation,
+    answers: dict[str, Any],
+) -> Any:
+    """Dépose le travail de relecture des réponses libres dans la file.
+
+    Le travail n'est déposé que si le **chemin de transfert** est ouvert :
+    accord du collaborateur, puis — pour une organisation réelle — retention
+    zéro prouvée. Dans une organisation explicitement synthétique, le chemin
+    synthétique est retenu : la charge utile y est déclarée synthétique.
+
+    Le serveur a **déjà** calculé la note à ce stade : la relecture s'y
+    ajoute, elle ne la modifie pas.
+    """
+    items = items_libres(dict(item.document or {}), answers)
+    if not items:
+        return None
+
+    autorise, donnees_reelles = chemin_transfert_ia(session, item.employee_id)
+    if not autorise:
+        return None
+
+    from app.agents import relecteur
+
+    return relecteur.deposer_relecture(
+        session,
+        evaluation=item,
+        items=items,
+        donnees_reelles=donnees_reelles,
+    )
+
+
+def relecture_de(session: Session, evaluation_id: uuid.UUID | str) -> dict[str, Any]:
+    """Relecture qualitative portée par le rapport, si elle existe."""
+    record = session.scalar(
+        select(EvaluationRecord).where(EvaluationRecord.evaluation_id == evaluation_id)
+    )
+    if record is None:
+        return {}
+    rapport = dict(record.report or {})
+    relecture = rapport.get("relecture")
+    return dict(relecture) if isinstance(relecture, dict) else {}
+
+
 # --- Dossier de certification ------------------------------------------------
 
 
@@ -1254,6 +1514,13 @@ def remettre_evaluation(
 
     request.evaluation_id = item.id
 
+    #: La relecture qualitative des réponses libres est confiée à l'agent,
+    #: **après** le calcul du score. Elle ne le modifie pas : le serveur a
+    #: déjà corrigé, et c'est sa note qui fait foi. Le travail n'est déposé
+    #: que si le chemin de transfert est ouvert — sinon le rapport reste
+    #: celui des règles du serveur, sans relecture.
+    demander_relecture(session, item=item, answers=answers)
+
     audit.journaliser(
         session,
         actor="Agent d’évaluation et de certification",
@@ -1440,6 +1707,15 @@ def _delivrer_certificat(
     )
     session.add(certificat)
     session.flush()
+    #: Le dossier est **d'abord** rédigé par les règles du serveur : un
+    #: certificat délivré porte toujours un dossier, même si aucun agent ne
+    #: peut le rédiger. Le dossier de l'agent, s'il arrive, le remplace.
+    record = session.scalar(
+        select(EvaluationRecord).where(EvaluationRecord.evaluation_id == evaluation_id)
+    )
+    certificat.dossier = dossier_deterministe(
+        session, certificat=certificat, record=record
+    )
     request.certificate_id = certificat.id
     return certificat
 
@@ -1564,23 +1840,111 @@ def _creer_remediation(
     return remediation
 
 
+def dossier_deterministe(
+    session: Session,
+    *,
+    certificat: Certificate,
+    record: EvaluationRecord | None,
+) -> dict[str, Any]:
+    """Dossier de certification rédigé par les **règles du serveur**.
+
+    Le dossier existe **toujours** : un certificat délivré porte toujours un
+    dossier, même lorsqu'aucun agent n'a pu le rédiger — accord retiré,
+    transfert bloqué, agent en échec.
+
+    Ce dossier n'invente rien : il ne fait que reformuler les faits que le
+    serveur a mesurés — compétence, formation, méthode, niveaux, score,
+    seuil, et les critères effectivement remplis. Quand l'agent certificateur
+    produit son dossier, celui-ci **remplace** celui-ci et en devient la
+    version rédigée ; les deux décrivent les mêmes faits mesurés.
+    """
+    rapport = dict((record.report if record is not None else {}) or {})
+    criteres = list((record.criterion_results if record is not None else []) or [])
+    niveau_avant = int(certificat.level_before or 0)
+    niveau_apres = int(certificat.level_after or 0)
+    score = int(certificat.score or 0)
+    seuil = int(rapport.get("passScore") or 0)
+    methode = str(getattr(certificat.method, "value", certificat.method) or "")
+    competence = str(certificat.skill_label or "")
+    formation = str(certificat.formation_title or "")
+
+    preuves = [
+        {
+            "preuve": critere.get("id") or f"c{index}",
+            "portee": (
+                f"{critere.get('label')} : {critere.get('earned')} / "
+                f"{critere.get('max')} points vérifiés par le serveur."
+            ),
+        }
+        for index, critere in enumerate(criteres, start=1)
+        if float(critere.get("max") or 0) > 0
+    ]
+
+    resume = (
+        f"Le collaborateur a démontré la compétence « {competence} » par "
+        f"{LIBELLES_METHODES.get(methode, methode)}, en obtenant {score}/100 "
+        f"lors de l’évaluation de la formation « {formation} ». Le score, le "
+        "seuil et les critères retenus ont été calculés et vérifiés par le "
+        "serveur, à partir des réponses remises."
+    )
+    perimetre = (
+        f"Attestation limitée à la compétence « {competence} », évaluée par "
+        f"{LIBELLES_METHODES.get(methode, methode)}, sur le périmètre de la "
+        f"formation « {formation} ». Le niveau attesté va de {niveau_avant} à "
+        f"{niveau_apres}."
+    )
+    niveau = (
+        f"Niveau {niveau_apres} sur 100, soit {niveau_apres}% de maîtrise "
+        f"mesurée par le serveur (score {score}/100, seuil de réussite "
+        f"{seuil if seuil else 'non applicable'})."
+    )
+    limites = [
+        "Le certificat atteste du périmètre décrit ci-dessus, et de rien "
+        "d'autre : il ne vaut pas qualification professionnelle réglementaire.",
+        "Seuls les critères effectivement remplis lors de cette évaluation "
+        "sont attestés ; les autres compétences du poste ne sont pas couvertes.",
+    ]
+
+    return {
+        "resume": resume,
+        "perimetre": perimetre,
+        "niveau": niveau,
+        "preuves": preuves,
+        "limites": limites,
+        "origin": EvaluationOrigin.DETERMINISTE.value,
+        "modele": None,
+        "genereLe": _now().isoformat(),
+    }
+
+
 def _demander_dossier(
     session: Session,
     certificat: Certificate,
-    donnees_reelles: bool = True,
+    donnees_reelles: bool | None = None,
 ) -> None:
     """Dépose le travail de rédaction du dossier de certification.
 
     Le dossier est rédigé par l'agent, **après** la délivrance : il décrit
-    ce qui est attesté, il ne délivre rien. Sans accord de transfert IA,
-    le certificat reste valable sans dossier — et l'interface le dit.
+    ce qui est attesté, il ne délivre rien. Le certificat porte **déjà** un
+    dossier rédigé par les règles du serveur : le dossier de l'agent, s'il
+    arrive, le remplace et en devient la version rédigée.
 
-    Quand les données réelles sont bloquées, on ne dépose pas un travail qui
-    ne peut aboutir : le certificat reste valable, sans dossier.
+    Le chemin de transfert est retenu **par le serveur** : accord du
+    collaborateur, puis — pour une organisation réelle — retention zéro
+    prouvée. Dans une organisation explicitement synthétique, le chemin
+    synthétique est retenu : la charge utile y est déclarée synthétique.
+
+    `donnees_reelles` permet à l'appelant de **fixer** le chemin attendu ;
+    `None` — le cas par défaut — laisse le serveur le retenir. Un chemin
+    fixé qui ne correspond pas au chemin du serveur ne dépose rien : on ne
+    dépose pas un travail qui ne peut aboutir.
     """
     if not consentement_ia(session, certificat.employee_id):
         return
-    if donnees_reelles and not transfert_ia_autorise(session, certificat.employee_id):
+    autorise, reel = chemin_transfert_ia(session, certificat.employee_id)
+    if not autorise:
+        return
+    if donnees_reelles is not None and donnees_reelles != reel:
         return
     preuves = preuves_du_dossier(session, certificat=certificat)
     if not preuves:
@@ -1591,7 +1955,7 @@ def _demander_dossier(
         session,
         certificat=certificat,
         preuves=preuves,
-        donnees_reelles=donnees_reelles,
+        donnees_reelles=reel,
     )
 
 
@@ -1600,13 +1964,16 @@ def finaliser_evaluation(
     *,
     evaluation_id: uuid.UUID,
     employee_id: str,
-    donnees_reelles: bool = True,
+    donnees_reelles: bool | None = None,
 ) -> dict[str, Any]:
     """Clôture le cycle après correction.
 
     - réussite → certificat, niveau certifié, écart recalculé, remédiations
       closes ;
     - échec → aucun certificat, remédiation non bloquante, relecture possible.
+
+    `donnees_reelles` fixe le chemin de transfert attendu pour la rédaction
+    du dossier ; `None` — le cas par défaut — laisse le serveur le retenir.
     """
     item = evaluation_du_collaborateur(session, evaluation_id, employee_id)
     record = record_de_evaluation(session, item.id)

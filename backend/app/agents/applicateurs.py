@@ -115,6 +115,7 @@ def charger() -> None:
         certifier,
         examiner,
         formateur,
+        relecteur,
         trainer,
         tuteur,
         veille_metier,

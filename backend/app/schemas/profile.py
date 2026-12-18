@@ -206,6 +206,37 @@ class RelanceOut(BaseModel):
     message: str | None = None
 
 
+class AncrageQuestionOut(BaseModel):
+    """Source utilisée par l'agent pour formuler sa question.
+
+    `extrait` est le fragment **verbatim** que le serveur a retrouvé dans la
+    source : c'est ce contrôle qui garantit qu'aucune expérience n'est
+    inventée.
+    """
+
+    source: str
+    extrait: str
+
+
+class QuestionEntretienOut(BaseModel):
+    """État de la question contextuelle d'un thème d'entretien.
+
+    Même contrat que la relance : `source` dit **d'où vient** la question,
+    `libelle` le dit en clair, et le repli déterministe du serveur est
+    toujours servi, jamais un silence.
+    """
+
+    theme: str
+    question: str
+    source: str
+    libelle: str
+    statut: str
+    code_erreur: str | None = None
+    message: str | None = None
+    elements_attendus: list[str] = Field(default_factory=list)
+    ancrages: list[AncrageQuestionOut] = Field(default_factory=list)
+
+
 class SkillHistoryOut(BaseModel):
     """Trace d'une évolution de niveau, telle que l'interface la restitue."""
 

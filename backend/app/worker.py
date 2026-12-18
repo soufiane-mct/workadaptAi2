@@ -338,6 +338,7 @@ POLITIQUES_ANCRAGE: dict[str, tuple[str, str]] = {
     "ANCRE": ("ancres", "ancre"),
     "UNITE": ("unites", "unite"),
     "ELEMENT": ("items", "element"),
+    "ITEM": ("items", "item"),
     "PREUVE": ("preuves", "preuve"),
 }
 

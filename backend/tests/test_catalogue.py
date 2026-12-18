@@ -109,19 +109,29 @@ def test_le_cv_releve_les_occurrences_de_ci_cd() -> None:
 
 
 def test_le_cv_trace_les_outils_sans_competence_suivie() -> None:
-    """PostgreSQL et VS Code sont cités, tracés, et jamais rattachés."""
+    """VS Code est cité, tracé, et jamais rattaché.
+
+    PostgreSQL, lui, **est** rattaché : le catalogue extended le rattache
+    explicitement à la compétence `sql`. Un rattachement reste toujours
+    explicite — il n'est jamais déduit d'une ressemblance de nom.
+    """
     texte = "Usage de PostgreSQL en production et de VS Code au quotidien."
 
     trouves = cv.mentions(texte)
     propositions = cv.propositions(texte)
 
-    # Aucun rattachement implicite : ces outils ne deviennent pas une
-    # compétence suivie.
-    assert all(item.code not in ("postgres", "vscode") for item in trouves)
+    # VS Code reste un outil connu sans compétence suivie : le dire ne
+    # crée aucun niveau.
+    assert all(item.code != "vscode" for item in trouves)
 
     termes = {proposition.terme for proposition in propositions}
-    assert "postgresql" in termes
     assert "vs code" in termes
+    assert "postgresql" not in termes
+
+    # PostgreSQL est rattaché, explicitement, à la compétence `sql`.
+    mention = next((item for item in trouves if item.code == "sql"), None)
+    assert mention is not None
+    assert mention.terme == "postgresql"
 
 
 def test_la_charge_utile_du_cv_conserve_les_propositions() -> None:
@@ -134,7 +144,7 @@ def test_la_charge_utile_du_cv_conserve_les_propositions() -> None:
 
     propositions = charge["catalogue"]
     termes = {item["terme"] for item in propositions}
-    assert {"postgresql", "n8n", "spring boot", "chrome", "terminal"} <= termes
+    assert {"n8n", "spring boot", "chrome", "terminal"} <= termes
     for item in propositions:
         assert item["libelle"]
         assert item["famille"]
@@ -185,10 +195,22 @@ def test_les_outils_du_catalogue_ne_produisent_aucun_niveau(session) -> None:
 def test_les_outils_du_catalogue_sont_connus_du_produit() -> None:
     """Ils sont connus : l'interface peut dire « outil cité, sans
     compétence suivie correspondante »."""
-    for outil in ("VS Code", "Chrome", "Terminal", "n8n", "PostgreSQL", "Spring Boot"):
+    for outil in ("VS Code", "Chrome", "Terminal", "n8n", "Spring Boot"):
         assert catalogue.est_outil_catalogue(outil) is True
         assert catalogue.proposition_pour(outil) is not None
         assert catalogue.code_pour(outil) is None
+
+
+def test_un_outil_rattache_a_une_competence_suivie_n_est_pas_une_proposition() -> None:
+    """Un outil explicitement rattaché n'est pas une proposition.
+
+    PostgreSQL est rattaché à `sql` : il est donc une compétence suivie
+    citée, et non un « outil connu sans compétence ». Le catalogue ne
+    peut pas dire les deux.
+    """
+    assert catalogue.est_outil_catalogue("PostgreSQL") is True
+    assert catalogue.code_pour("PostgreSQL") == "sql"
+    assert catalogue.proposition_pour("PostgreSQL") is None
 
 
 def test_un_outil_inconnu_n_est_pas_un_proposition() -> None:

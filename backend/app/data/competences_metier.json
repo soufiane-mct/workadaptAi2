@@ -1,0 +1,1041 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-16",
+  "description": "Referentiel des competences professionnelles suivies, par domaine metier. Ce fichier ne contient aucune donnee de collaborateur : il decrit le socle de competences que le serveur sait evaluer, avec sa cible, son vocabulaire et les outils reels qui y conduisent. Les contenus pedagogiques derives sont produits par le LLM (agent formateur) a partir de ce socle et des exigences de marche verifiees.",
+  "commun": {
+    "libelle": "Competences professionnelles transversales",
+    "vocabulaire": {
+      "unit": "activite professionnelle",
+      "actor": "professionnel",
+      "artefact": "livrable documente",
+      "measure": "qualite du livrable"
+    },
+    "competences": [
+      {
+        "key": "excel",
+        "label": "Tableur (Excel)",
+        "category": "Outils",
+        "target": 75,
+        "subject": "Traitement de donnees dans un tableur",
+        "notions": [
+          "Tables et references absolues, recopie sans erreur de decalage",
+          "Formules de recherche (RECHERCHEV), conditions et SOMME.SI",
+          "Tableaux croises dynamiques et consolidation de donnees",
+          "Nettoyage : valeurs manquantes, doublons, formats hetero genes"
+        ],
+        "outils": ["excel", "libreoffice calc", "google sheets"]
+      },
+      {
+        "key": "redaction",
+        "label": "Redaction de documents professionnels",
+        "category": "Communication",
+        "target": 70,
+        "subject": "Production de documents professionnels clairs et conformes",
+        "notions": [
+          "Structure d'un document : objet, corps, pieces jointes",
+          "Styles, modeles et gestion des versions",
+          "Numerotation, sommaire et renvois",
+          "Orthographe, relecture et homogeneite du vocabulaire"
+        ],
+        "outils": ["word", "google docs", "libreoffice writer"]
+      },
+      {
+        "key": "messagerie",
+        "label": "Gestion de la correspondance professionnelle",
+        "category": "Communication",
+        "target": 70,
+        "subject": "Traitement des courriels et de leur priorite",
+        "notions": [
+          "Redaction d'un courriel professionnel : objet, formules, formule de politesse",
+          "Classification, filtrage et regles de transfert",
+          "Accuses de reception et suivi des demandes",
+          "Conservation et archivage des echanges"
+        ],
+        "outils": ["outlook", "gmail", "thunderbird"]
+      },
+      {
+        "key": "presentation",
+        "label": "Presentation et soutenance",
+        "category": "Communication",
+        "target": 65,
+        "subject": "Construction et defense d'une presentation professionnelle",
+        "notions": [
+          "Structure narrative : message cle, demonstration, decision attendue",
+          "Supports visuels : hierarchie, densite, lisibilite",
+          "Preparation et deroulement des questions",
+          "Adaptation du message a l'auditoire"
+        ],
+        "outils": ["powerpoint", "keynote", "google slides"]
+      },
+      {
+        "key": "reporting",
+        "label": "Reporting et tableaux de bord",
+        "category": "Pilotage",
+        "target": 70,
+        "subject": "Production d'un reporting fidele et decisionnel",
+        "notions": [
+          "Definition d'un indicateur : perimetre, frequence, unite",
+          "Modele de donnees et chaines de agregation",
+          "Restitution : tableaux de bord, filtres, exports",
+          "Qualite : controle de coherence et piste d'audit"
+        ],
+        "outils": ["power bi", "tableau", "excel"]
+      },
+      {
+        "key": "processus",
+        "label": "Pilotage des processus",
+        "category": "Organisation",
+        "target": 70,
+        "subject": "Organisation et suivi des activites d'une equipe",
+        "notions": [
+          "Decoupage des activites, dependances et jalons",
+          "Tickets, demandes de changement et priorisation",
+          "Suivi de l'avancement et gestion des retards",
+          "Documentation du processus et transfert"
+        ],
+        "outils": ["jira", "trello", "asana", "monday"]
+      },
+      {
+        "key": "documentation",
+        "label": "Documentation et tracabilite",
+        "category": "Organisation",
+        "target": 65,
+        "subject": "Production d'une documentation utilisable et tracable",
+        "notions": [
+          "Documentation d'usage : procedure, captures, exemples",
+          "Referentiel documentaire : nommage, version, acces",
+          "Piste d'audit : horodatage, auteur, validation",
+          "Cycle de vie : creation, mise a jour, retrait"
+        ],
+        "outils": ["confluence", "sharepoint", "notion", "onedrive"]
+      },
+      {
+        "key": "crm",
+        "label": "CRM et relation client",
+        "category": "Relation client",
+        "target": 70,
+        "subject": "Exploitation d'un CRM pour piloter la relation client",
+        "notions": [
+          "Fiche contact : donnees, historique, segments",
+          "Pipeline commercial et etapes de qualification",
+          "Taches, rappels et relances",
+          "Qualite des donnees et respect du RGPD"
+        ],
+        "outils": ["salesforce", "hubspot", "pipedrive", "zoho crm"]
+      },
+      {
+        "key": "erp",
+        "label": "Administration d'un ERP",
+        "category": "Outils",
+        "target": 65,
+        "subject": "Saisie et exploitation d'un ERP dans un processus metier",
+        "notions": [
+          "Referentiels : articles, comptes tiers, centres de cout",
+          "Flux de documents : saisie, validation, comptabilisation",
+          "Controles et points de controle du workflow",
+          "Reconciliation et correction des anomalies"
+        ],
+        "outils": ["sap", "sap business one", "odoo", "erpnext", "dynamics"]
+      },
+      {
+        "key": "hcm",
+        "label": "SIRH et gestion RH",
+        "category": "Outils",
+        "target": 60,
+        "subject": "Utilisation d'un systeme d'information RH",
+        "notions": [
+          "Dossier collaborateur : donnees, parcours, documents",
+          "Referentiel des postes, des contrats et des temps",
+          "Workflows d'approbation et collecte des donnees",
+          "Protection des donnees personnelles dans l'outil"
+        ],
+        "outils": ["workday", "bamboohr", "sap successfactors", "juniper"]
+      },
+      {
+        "key": "itsm",
+        "label": "Gestion de services et tickets",
+        "category": "Outils",
+        "target": 65,
+        "subject": "Traitement des demandes et incidents dans un outil de service",
+        "notions": [
+          "Cycle de vie d'un ticket : qualification, traitement, cloture",
+          "Categories, priorites et accords de niveau de service",
+          "Escalade, transfert et coordination des tiers",
+          "Base de connaissances et enrichissement continu"
+        ],
+        "outils": ["servicenow", "freshservice", "jira service management"]
+      },
+      {
+        "key": "conformite",
+        "label": "Conformite et protection des donnees",
+        "category": "Conformite",
+        "target": 65,
+        "subject": "Application des regles de conformite a une activite professionnelle",
+        "notions": [
+          "RGPD : finalite, base legale, minimisation, duree de conservation",
+          "Habilitations et controle d'acces aux donnees",
+          "Obligations de preuve et piste d'audit",
+          "Signalement d'incident et reponse_documentee"
+        ],
+        "outils": []
+      }
+    ]
+  },
+  "domaines": {
+    "DATA_AI": {
+      "libelle": "Data et intelligence artificielle",
+      "vocabulaire": {
+        "unit": "pipeline de donnees",
+        "actor": "data engineer",
+        "artefact": "jeu de donnees valide et reproductible",
+        "measure": "fiabilite des resultats"
+      },
+      "competences": [
+        {
+          "key": "python-data",
+          "label": "Python pour la data",
+          "category": "Developpement",
+          "target": 75,
+          "subject": "Traitement de donnees en Python",
+          "notions": [
+            "pandas : DataFrame, selection, filtres et jointures",
+            "numpy : tableaux, indexation et calcul vectorise",
+            "Nettoyage : types, valeurs manquantes, doublons",
+            "Qualite : tests, validation et reproductibilite"
+          ],
+          "outils": ["python", "pandas", "jupyter"]
+        },
+        {
+          "key": "sql",
+          "label": "SQL et modelisation relationnelle",
+          "category": "Developpement",
+          "target": 75,
+          "subject": "Interrogation et modelisation des donnees relationnelles",
+          "notions": [
+            "Modele relationnel : tables, cles, relations et cardinalites",
+            "SELECT : projection, filtrage, jointures, sous-requetes",
+            "Fonctions d'agregation et fenetres",
+            "Performance : index, plans d'execution, requetes lentes"
+          ],
+          "outils": ["sql", "postgresql", "mysql"]
+        },
+        {
+          "key": "machine-learning",
+          "label": "Machine learning applique",
+          "category": "Intelligence artificielle",
+          "target": 70,
+          "subject": "Construction et evaluation de modeles predictifs",
+          "notions": [
+            "Preparation des donnees : encodage, normalisation, donnees manquantes",
+            "Apprentissage supervise : regression, classification, validation croisee",
+            "Metriques : precision, rappel, F1, AUC, RMSE",
+            "Surapprentissage, desequilibre et interpretabilite"
+          ],
+          "outils": ["scikit-learn", "xgboost"]
+        },
+        {
+          "key": "deep-learning",
+          "label": "Deep learning et modeles de langage",
+          "category": "Intelligence artificielle",
+          "target": 60,
+          "subject": "Entrainement et usage de modeles profonds",
+          "notions": [
+            "Reseaux de neurones, tenseurs, epochs et lot d'entrainement",
+            "Transfert learning et ajustement fin",
+            "Generation de texte : contexte, temperature, evaluation",
+            "Limites : hallucinations, biais, cout et confidentialite"
+          ],
+          "outils": ["pytorch", "tensorflow", "hugging face"]
+        },
+        {
+          "key": "mlops",
+          "label": "Industrialisation des modeles (MLOps)",
+          "category": "Intelligence artificielle",
+          "target": 60,
+          "subject": "De la maquette a la mise en service d'un modele",
+          "notions": [
+            "Versionnage des donnees et des modeles",
+            "Pipelines d'entrainement reproductibles",
+            "Deploiement, surveillance de la derive et rollback",
+            "Tests et qualite des predictions en production"
+          ],
+          "outils": ["mlflow", "dvc", "airflow"]
+        },
+        {
+          "key": "nlp",
+          "label": "Traitement automatique du langage",
+          "category": "Intelligence artificielle",
+          "target": 60,
+          "subject": "Traitement de documents et de dialogues en langue naturelle",
+          "notions": [
+            "Pretraitement : segmentation, normalisation, stopwords",
+            "Representation : embeddings, similarite, classification de documents",
+            "Extraction d'information et reconnaissance d'entites",
+            "Recherche documentaire et generation assistee"
+          ],
+          "outils": ["spacy", "nltk", "hugging face"]
+        }
+      ]
+    },
+    "ECOMMERCE": {
+      "libelle": "Commerce en ligne",
+      "vocabulaire": {
+        "unit": "parcours d'achat",
+        "actor": "responsable e-commerce",
+        "artefact": "tableau de bord commercial",
+        "measure": "taux de conversion"
+      },
+      "competences": [
+        {
+          "key": "catalogue-ecommerce",
+          "label": "Gestion de catalogue en ligne",
+          "category": "Commerce",
+          "target": 70,
+          "subject": "Conception et maintenance du catalogue produits",
+          "notions": [
+            "Fiche produit : attributs, variantes, médias, prix",
+            "Reference, stock et cycle de mise en ligne",
+            "Qualite du referentiel et coherence des donnees",
+            "Indexation, filtres et recherche interne"
+          ],
+          "outils": ["woocommerce", "shopify", "magento", "prestashop"]
+        },
+        {
+          "key": "pricing",
+          "label": "Politique de prix et marges",
+          "category": "Commerce",
+          "target": 70,
+          "subject": "Construction et suivi de la politique tarifaire",
+          "notions": [
+            "Cout de revient, marge brute et prix de vente",
+            "Prix psychologique, remises et promotions",
+            "Elasticite prix et effet sur le panier moyen",
+            "Coherence des prix entre canaux"
+          ],
+          "outils": ["erp"]
+        },
+        {
+          "key": "merchandising",
+          "label": "Merchandising et experience d'achat",
+          "category": "Commerce",
+          "target": 65,
+          "subject": "Organisation de l'offre pour guider l'acheteur",
+          "notions": [
+            "Architecture de categories et navigation",
+            "Classement des references et pages de destination",
+            "Visuels, contenus et arguments de vente",
+            "Tests A/B et iteration de l'offre"
+          ],
+          "outils": ["woocommerce", "shopify", "figma"]
+        },
+        {
+          "key": "tunnel-conversion",
+          "label": "Tunnel d'achat et conversion",
+          "category": "Commerce",
+          "target": 70,
+          "subject": "Analyse et optimisation du parcours d'achat",
+          "notions": [
+            "Etapes du tunnel : visite, fiche, panier, paiement",
+            "Taux de conversion par etape et abandon",
+            "Facteurs de friction : frais de port, paiement, stock",
+            "Actions correctives et mesure de l'effet"
+          ],
+          "outils": ["power bi", "google analytics"]
+        },
+        {
+          "key": "crm-ecommerce",
+          "label": "CRM et fidélisation e-commerce",
+          "category": "Relation client",
+          "target": 65,
+          "subject": "Exploitation du CRM pour la fidélisation",
+          "notions": [
+            "Segmentation des clients et cycles de vie",
+            "Campagnes de fidelisation et de reactivation",
+            "Panier abandonne et relance",
+            "Mesure de la valeur client et du retour sur-segment"
+          ],
+          "outils": ["salesforce", "hubspot", "crm"]
+        },
+        {
+          "key": "supply-chain-ecommerce",
+          "label": "Logistique et expedition e-commerce",
+          "category": "Operations",
+          "target": 65,
+          "subject": "Gestion des stocks et des expeditions",
+          "notions": [
+            "Stock : rotation, seuils, reapprovisionnement",
+            "Preparations de commande, transporteurs et delais",
+            "Retours, avoirs et litiges de livraison",
+            "Indicateurs de service : taux de service, delai, casse"
+          ],
+          "outils": ["erp", "sap"]
+        }
+      ]
+    },
+    "FINANCE": {
+      "libelle": "Finance et comptabilite",
+      "vocabulaire": {
+        "unit": "cycle financier",
+        "actor": "comptable",
+        "artefact": "dossier comptable",
+        "measure": "fiabilite des comptes"
+      },
+      "competences": [
+        {
+          "key": "comptabilite-generale",
+          "label": "Comptabilite generale",
+          "category": "Finance",
+          "target": 75,
+          "subject": "Tenue de la comptabilite et construction des comptes",
+          "notions": [
+            "Plan comptable general : classes, comptes, ecritures",
+            "Ecritures : acquisition, vente, charges, produits",
+            "Rapprochement bancaire et lettrage",
+            "Travail de cloture et balance"
+          ],
+          "outils": ["sage", "sage 100", "quickbooks", "zoho books"]
+        },
+        {
+          "key": "preparation-compta",
+          "label": "Preparation des comptes",
+          "category": "Finance",
+          "target": 70,
+          "subject": "Preparation des etats financiers et du reporting",
+          "notions": [
+            "Ecritures de cloture : amortissements, provisions, stocks",
+            "Balance generale et balance agee",
+            "Soldes intermediaires de gestion",
+            "Compte de resultat et bilan : etat des lieux"
+          ],
+          "outils": ["excel", "sage", "erp"]
+        },
+        {
+          "key": "controle-interne",
+          "label": "Controle interne comptable",
+          "category": "Finance",
+          "target": 70,
+          "subject": "Securisation des processus comptables",
+          "notions": [
+            "Separation des taches et habilitations",
+            "Pistes d'audit, workflow et validation",
+            "Detection des anomalies : doublons, flux atypiques",
+            "Politique de pieces justificatives et conservation"
+          ],
+          "outils": ["erp", "sap"]
+        },
+        {
+          "key": "fiscalite-entreprise",
+          "label": "Fiscalite des entreprises",
+          "category": "Finance",
+          "target": 65,
+          "subject": "Collecte et production des obligations fiscales",
+          "notions": [
+            "Impot direct, TVA et taxe fonciere",
+            "Declarations et echeances : calendrier fiscal",
+            "Comptabilisation de la TVA et regime",
+            "Controle fiscal : redressement, litige, documentation"
+          ],
+          "outils": ["sage", "erp"]
+        },
+        {
+          "key": "budget-tresorerie",
+          "label": "Budget et tresorerie",
+          "category": "Finance",
+          "target": 70,
+          "subject": "Construction du budget et pilotage de la tresorerie",
+          "notions": [
+            "Budget : construction, hypotheses, arbitrages",
+            "Ecart budget-realise et analyse des derives",
+            "Tresorerie : encaissements, decaissements, solde de caisse",
+            "Plan de financement et previsionnel a 13 semaines"
+          ],
+          "outils": ["excel", "power bi", "erp"]
+        },
+        {
+          "key": "reporting-financier",
+          "label": "Reporting financier",
+          "category": "Finance",
+          "target": 70,
+          "subject": "Production d'une information financiere fiable",
+          "notions": [
+            "Tableaux de bord : marge, tresorerie, produits",
+            "Consolidation et perimetres",
+            "Restitution aux comites de direction",
+            "Qualite des sources et piste de production"
+          ],
+          "outils": ["power bi", "excel", "erp"]
+        }
+      ]
+    },
+    "RH": {
+      "libelle": "Ressources humaines",
+      "vocabulaire": {
+        "unit": "processus RH",
+        "actor": "responsable RH",
+        "artefact": "dossier RH structure",
+        "measure": "qualite du processus RH"
+      },
+      "competences": [
+        {
+          "key": "recrutement",
+          "label": "Recrutement",
+          "category": "RH",
+          "target": 70,
+          "subject": "Conduite d'un processus de recrutement",
+          "notions": [
+            "Definition du besoin : poste, competences, criteres",
+            "Sourcing, annonce et diffusion de l'offre",
+            "Entretiens structures et grille d'evaluation",
+            "Decision, onboarding et integration du nouvel arrivant"
+          ],
+          "outils": ["ats", "workday", "linkedin"]
+        },
+        {
+          "key": "gestion-paie",
+          "label": "Gestion de la paie",
+          "category": "RH",
+          "target": 70,
+          "subject": "Preparation et controle de la paie",
+          "notions": [
+            "Elements de remuneration et variables",
+            "Cotisations, declarations sociales et prelevements",
+            "Controles de coherence et echeances",
+            "Confidentialite et protection des donnees de paie"
+          ],
+          "outils": ["sage paie", "oracle hcm", "hcm"]
+        },
+        {
+          "key": "droit-social",
+          "label": "Droit social",
+          "category": "RH",
+          "target": 65,
+          "subject": "Application du droit social aux situations de travail",
+          "notions": [
+            "Contrat de travail : CDI, CDD, periode d'essai",
+            "Duree du travail, conges et absences",
+            "Regles disciplinaires et procedure",
+            "Irregularites, litiges et obligations de l'employeur"
+          ],
+          "outils": []
+        },
+        {
+          "key": "gpec",
+          "label": "Gestion des carrieres et compétences",
+          "category": "RH",
+          "target": 65,
+          "subject": "Construction des parcours professionnels",
+          "notions": [
+            "Referentiel des emplois et des competences",
+            "Entretiens professionnels et plan de developpement",
+            "Mobilite, promotion et succession",
+            "Plan de formation et suivi budgetaire"
+          ],
+          "outils": ["hcm", "excel"]
+        },
+        {
+          "key": "relation-sociale",
+          "label": "Relations sociales",
+          "category": "RH",
+          "target": 65,
+          "subject": "Animation du dialogue social dans l'entreprise",
+          "notions": [
+            "Instances et representations du personnel",
+            "Negotiation collective et accords",
+            "Conflit social : prevention, mediation, accord",
+            "Communication en situation de tension"
+          ],
+          "outils": []
+        },
+        {
+          "key": "entretien-evaluation",
+          "label": "Conduite d'entretiens et d'evaluations",
+          "category": "RH",
+          "target": 70,
+          "subject": "Preparation et animation d'entretiens professionnels",
+          "notions": [
+            "Preparation : objectif, grille, elements factuels",
+            "Techniques d'entretien : questionnement, reformulation, ecoute",
+            "Evaluation : grille d'observation, restitution ecrite",
+            "Cadre legal et ethique de l'entretien"
+          ],
+          "outils": ["hcm", "excel"]
+        }
+      ]
+    },
+    "AUDIT_QUALITY": {
+      "libelle": "Audit et qualite",
+      "vocabulaire": {
+        "unit": "chantier d'audit",
+        "actor": "auditeur",
+        "artefact": "rapport d'audit",
+        "measure": "conformite constatee"
+      },
+      "competences": [
+        {
+          "key": "audit-interne",
+          "label": "Audit interne",
+          "category": "Audit",
+          "target": 70,
+          "subject": "Conduite d'un audit interne",
+          "notions": [
+            "Preparation : referentiel, programme, echantillon",
+            "Collecte des preuves : entretiens, tests, confirmations",
+            "Evaluation des anomalies et hierarchisation",
+            "Rapport, plan d'actions et suivi"
+          ],
+          "outils": ["itsm", "excel"]
+        },
+        {
+          "key": "management-qualite",
+          "label": "Management de la qualite",
+          "category": "Qualite",
+          "target": 70,
+          "subject": "Mise en place d'un systeme de management qualite",
+          "notions": [
+            "Approche processus et cartographie",
+            "Politique qualite, objectifs et indicateurs",
+            "Revue de direction et amélioration continue",
+            "Approche par les risques et satisfaction client"
+          ],
+          "outils": ["excel", "itsm"]
+        },
+        {
+          "key": "conformite-reglementaire",
+          "label": "Conformite reglementaire",
+          "category": "Conformite",
+          "target": 65,
+          "subject": "Verification de la conformite aux obligations applicables",
+          "notions": [
+            "Identification des obligations legales et normatives",
+            "Cartographie et evaluation du niveau de conformite",
+            "Preuves, controles et reporting de conformite",
+            "Plan de remediation et veille reglementaire"
+          ],
+          "outils": ["documentation"]
+        },
+        {
+          "key": "gestion-risques",
+          "label": "Gestion des risques",
+          "category": "Audit",
+          "target": 70,
+          "subject": "Identification, evaluation et traitement des risques",
+          "notions": [
+            "Typologie des risques et strategie de traitement",
+            "Criticite : probabilite, impact, echelle",
+            "Cartographie et suivi des plans d'action",
+            "Indicateurs d'alerte et escalade"
+          ],
+          "outils": ["excel", "power bi"]
+        },
+        {
+          "key": "tracabilite",
+          "label": "Tracabilite et preuve",
+          "category": "Conformite",
+          "target": 70,
+          "subject": "Construction d'une piste d'audit fiable",
+          "notions": [
+            "Identification unique des evenements et des documents",
+            "Horodatage, auteur, version et validation",
+            "Conservation et integrite des pieces",
+            "Revue de la piste et conclusion d'audit"
+          ],
+          "outils": ["itsm", "erp"]
+        },
+        {
+          "key": "reporting-audit",
+          "label": "Reporting d'audit",
+          "category": "Audit",
+          "target": 65,
+          "subject": "Redaction et presentation des constats d'audit",
+          "notions": [
+            "Structure du rapport : constat, critere, cause, effet",
+            "Qualification des anomalies et niveau de gravite",
+            "Recommandations realistes et plan d'action",
+            "Presentation au comite et suivi de la mise en oeuvre"
+          ],
+          "outils": ["word", "excel", "power bi"]
+        }
+      ]
+    },
+    "MARKETING": {
+      "libelle": "Marketing",
+      "vocabulaire": {
+        "unit": "campagne",
+        "actor": "responsable marketing",
+        "artefact": "plan de campagne",
+        "measure": "performance des campagnes"
+      },
+      "competences": [
+        {
+          "key": "strategie-marketing",
+          "label": "Strategie marketing",
+          "category": "Marketing",
+          "target": 70,
+          "subject": "Construction d'une strategie marketing",
+          "notions": [
+            "Analyse de la demande, du marche et des concurrents",
+            "Positionnement et proposition de valeur",
+            "Segmentation, ciblage et persona",
+            "Mix marketing et plan d'action commercial"
+          ],
+          "outils": ["excel", "power bi"]
+        },
+        {
+          "key": "seo",
+          "label": "Referencement naturel (SEO)",
+          "category": "Acquisition",
+          "target": 65,
+          "subject": "Amelioration de la visibilite naturelle",
+          "notions": [
+            "Mots-cles : intention, volume, concurrence",
+            "SEO technique : balises, indexation, performance",
+            "SEO de contenu : structure, profondeur, fraîcheur",
+            "Mesure : positions, trafic organique, conversions"
+          ],
+          "outils": ["google search console", "wordpress"]
+        },
+        {
+          "key": "sea",
+          "label": "Publicite payante (SEA)",
+          "category": "Acquisition",
+          "target": 65,
+          "subject": "Pilotage de campagnes payantes",
+          "notions": [
+            "Structures de campagne : campagnes, groupes, annonces",
+            "Ciblage, enchere et budget",
+            "Indicateurs : CPC, CTR, CPA, ROAS",
+            "Optimisation et arbitrage entre canaux"
+          ],
+          "outils": ["google ads", "linkedin ads", "meta ads"]
+        },
+        {
+          "key": "marketing-contenu",
+          "label": "Marketing de contenu",
+          "category": "Marketing",
+          "target": 65,
+          "subject": "Production et diffusion de contenus marketing",
+          "notions": [
+            "Editorial : personas, tons, calendar",
+            "Formats : articles, newsletters, reseaux sociaux",
+            "Production et relecture des contenus",
+            "Distribution, mesure et optimisation"
+          ],
+          "outils": ["mailchimp", "brevo", "hubspot"]
+        },
+        {
+          "key": "crm-marketing",
+          "label": "CRM et automatisations marketing",
+          "category": "Relation client",
+          "target": 65,
+          "subject": "Automatisation de la relation et des campagnes",
+          "notions": [
+            "Segmentation des contacts et scoring",
+            "Scenarios d'automatisation et declencheurs",
+            "Qualite des bases et consentement",
+            "Mesure des parcours et du retour sur campagne"
+          ],
+          "outils": ["hubspot", "salesforce", "mailchimp"]
+        },
+        {
+          "key": "analyse-marche",
+          "label": "Analyse de marche et de la performance",
+          "category": "Marketing",
+          "target": 70,
+          "subject": "Etude du marche et analyse de la performance",
+          "notions": [
+            "Collecte de donnees : sources, panels, retours terrain",
+            "Tableaux de bord et attribution des conversions",
+            "Analyse de la concurrence et des tendances",
+            "Recommandation d'actions et suivi"
+          ],
+          "outils": ["google analytics", "power bi", "excel"]
+        }
+      ]
+    },
+    "DESIGN": {
+      "libelle": "Design",
+      "vocabulaire": {
+        "unit": "parcours utilisateur",
+        "actor": "designer",
+        "artefact": "maquette testee",
+        "measure": "usabilite"
+      },
+      "competences": [
+        {
+          "key": "design-system",
+          "label": "Design system",
+          "category": "Design",
+          "target": 65,
+          "subject": "Construction et maintien d'un design system",
+          "notions": [
+            "Principes : hierarchie, espacement, typographie, couleur",
+            "Composants, variantes et etats",
+            "Jetons de style et documentation",
+            "Governance, versions et contribution"
+          ],
+          "outils": ["figma", "storybook"]
+        },
+        {
+          "key": "maquettage",
+          "label": "Maquettage d'interface",
+          "category": "Design",
+          "target": 70,
+          "subject": "Conception d'interfaces et de parcours",
+          "notions": [
+            "Flux utilisateur et arborescence",
+            "Maquettes basse puis haute fidelite",
+            "Prototypage et interactions",
+            "Annotations et transmission aux developpeurs"
+          ],
+          "outils": ["figma", "sketch", "adobe xd"]
+        },
+        {
+          "key": "recherche-utilisateur",
+          "label": "Recherche utilisateur",
+          "category": "Design",
+          "target": 65,
+          "subject": "Conduite d'etudes utilisateurs",
+          "notions": [
+            "Construction du protocole et des guides d'entretien",
+            "Recrutement et organisation des sessions",
+            "Observation, restitution et verbatims",
+            "Synthese et recommandations prioritisees"
+          ],
+          "outils": ["maze", "typeform"]
+        },
+        {
+          "key": "accessibilite",
+          "label": "Accessibilite numerique",
+          "category": "Design",
+          "target": 60,
+          "subject": "Application des regles d'accessibilite",
+          "notions": [
+            "WCAG : principes de percevabilite, operabilite, comprensibilite",
+            "Contrastes, tailles de texte et Alternatives textuelles",
+            "Navigation clavier et focus",
+            "Tests d'accessibilite et corrections"
+          ],
+          "outils": ["axe devtools", "lighthouse"]
+        },
+        {
+          "key": "prototypage",
+          "label": "Prototypage et tests d'usage",
+          "category": "Design",
+          "target": 65,
+          "subject": "Validation d'une interface par le prototype",
+          "notions": [
+            "Prototype cliquable et niveau de fidelite",
+            "Tests d'utilisabilite : taches, criteres, metriques",
+            "Analyse des erreurs et priorisation",
+            "Itération et mesure de l'amelioration"
+          ],
+          "outils": ["figma", "maze"]
+        },
+        {
+          "key": "design-production",
+          "label": "Production graphique et livrables",
+          "category": "Design",
+          "target": 65,
+          "subject": "Production des supports visuels finaux",
+          "notions": [
+            "Preparation des fichiers : formats, resolution, profils colorimetriques",
+            "Retouche et photomontage",
+            "Export et controle de conformite des livrables",
+            "Droits, sources et credits"
+          ],
+          "outils": ["photoshop", "illustrator", "canva"]
+        }
+      ]
+    },
+    "CUSTOMER_SERVICE": {
+      "libelle": "Relation et service client",
+      "vocabulaire": {
+        "unit": "demande client",
+        "actor": "conseiller client",
+        "artefact": "reponse client tracee",
+        "measure": "satisfaction client"
+      },
+      "competences": [
+        {
+          "key": "relation-client",
+          "label": "Relation client",
+          "category": "Relation client",
+          "target": 75,
+          "subject": "Qualite de la relation avec le client",
+          "notions": [
+            "Accueil, ecoute active et reformulation",
+            "Diagnostic de la demande et questions de clarification",
+            "Reponses completes, honnetes et delais annonces",
+            "Gestion de la colere et des expectations"
+          ],
+          "outils": ["crm", "itsm"]
+        },
+        {
+          "key": "gestion-tickets",
+          "label": "Gestion des tickets et des demandes",
+          "category": "Operations",
+          "target": 70,
+          "subject": "Traitement structure des demandes entrantes",
+          "notions": [
+            "Qualification : categorie, urgence, impact",
+            "Recherche et historique du client",
+            "Resolution, relance et cloture",
+            "Qualite du ticket : motif, resolution, satisfaction"
+          ],
+          "outils": ["zendesk", "freshdesk", "chatwoot", "itsm"]
+        },
+        {
+          "key": "escalade",
+          "label": "Escalade et traitement des litiges",
+          "category": "Operations",
+          "target": 65,
+          "subject": "Prise en charge des situations degradees",
+          "notions": [
+            "Detection des signaux de litige et de non-conformite",
+            "Regles d'escalade et delais de prise en charge",
+            "Coordination avec les fonctions support",
+            "Communication de resolution et cloture"
+          ],
+          "outils": ["itsm", "crm"]
+        },
+        {
+          "key": "sla-relation-client",
+          "label": "Accords de niveau de service",
+          "category": "Operations",
+          "target": 65,
+          "subject": "Application et suivi des engagements de service",
+          "notions": [
+            "Definition des niveaux de service et des priorites",
+            "Delais de prise en charge et de resolution",
+            "Indicateurs de respect des engagements",
+            "Alerte et gestion des depassements"
+          ],
+          "outils": ["servicenow", "zendesk"]
+        },
+        {
+          "key": "csat",
+          "label": "Satisfaction et qualite du service",
+          "category": "Relation client",
+          "target": 65,
+          "subject": "Mesure et amelioration de la satisfaction client",
+          "notions": [
+            "Enquete de satisfaction et taux de reponse",
+            "Analyse des verbatims et des causes d'insatisfaction",
+            "Tableaux de bord du service",
+            "Plans d'action et suivi de l'amelioration"
+          ],
+          "outils": ["excel", "power bi", "zendesk"]
+        },
+        {
+          "key": "base-connaissance-client",
+          "label": "Base de connaissances client",
+          "category": "Relation client",
+          "target": 60,
+          "subject": "Constitution et maintien d'une base de connaissances",
+          "notions": [
+            "Redaction d'une reponse type et de sa procedure",
+            "Recherche et tagging des articles",
+            "Validation et cycle de vie du contenu",
+            "Analyse des recherches sans reponse"
+          ],
+          "outils": ["confluence", "zendesk"]
+        }
+      ]
+    },
+    "ADMINISTRATION": {
+      "libelle": "Administration et gestion administrative",
+      "vocabulaire": {
+        "unit": "dossier administratif",
+        "actor": "gestionnaire administratif",
+        "artefact": "dossier administratif complet",
+        "measure": "qualite et conformite du dossier"
+      },
+      "competences": [
+        {
+          "key": "gestion-administrative",
+          "label": "Gestion administrative des dossiers",
+          "category": "Administration",
+          "target": 70,
+          "subject": "Tenue et suivi des dossiers administratifs",
+          "notions": [
+            "Dossier type : pieces, mentions obligatoires, mises a jour",
+            "Saisie, verification et correction des donnees",
+            "Delais, relances et echeances",
+            "Acces, confidentialite et conservation"
+          ],
+          "outils": ["erp", "itsm"]
+        },
+        {
+          "key": "archivage",
+          "label": "Archivage et gestion documentaire",
+          "category": "Administration",
+          "target": 65,
+          "subject": "Conservation et acces aux documents",
+          "notions": [
+            "Plan de classement et regles de nommage",
+            "Durees de conservation et purge",
+            "Numerisation, indexation et recherche",
+            "Acces securise et tracabilite des emprunts"
+          ],
+          "outils": ["sharepoint", "onedrive", "documentation"]
+        },
+        {
+          "key": "courrier-administration",
+          "label": "Traitement du courrier et des ecritures",
+          "category": "Administration",
+          "target": 60,
+          "subject": "Reception, enregistrement et distribution des ecritures",
+          "notions": [
+            "Reception, ouverture, enregistrement et diffusion",
+            "Delais de traitement et bordereaux",
+            "Classement et classement chronologique",
+            "Copies, mentions et signatures"
+          ],
+          "outils": ["outlook", "messagerie"]
+        },
+        {
+          "key": "saisie-facturation",
+          "label": "Saisie et facturation",
+          "category": "Administration",
+          "target": 70,
+          "subject": "Production et controle des factures",
+          "notions": [
+            "Saisie des pieces : quantites, prix, TVA",
+            "Numerotation, mentions obligatoires et echeances",
+            "Controle de coherence avec la commande et la livraison",
+            "Suivi des impayes et relances"
+          ],
+          "outils": ["erp", "sage", "excel"]
+        },
+        {
+          "key": "achats-administration",
+          "label": "Achats et gestion des fournisseurs",
+          "category": "Administration",
+          "target": 65,
+          "subject": "Suivi des achats et des relations fournisseurs",
+          "notions": [
+            "Expression du besoin, devis et comparaison",
+            "Bon de commande et suivi de livraison",
+            "Reception, controle quantitatif et qualitatif",
+            "Evaluation des fournisseurs et litiges"
+          ],
+          "outils": ["erp", "excel"]
+        },
+        {
+          "key": "organisation-agenda",
+          "label": "Organisation de l'agenda et des reunions",
+          "category": "Organisation",
+          "target": 60,
+          "subject": "Planification et suivi des activites collectives",
+          "notions": [
+            "Ordre du jour, convocation et participants",
+            "Reservation des ressources et des salles",
+            "Compte rendu, decisions et actions",
+            "Gestion des convocations et de la ponctualite"
+          ],
+          "outils": ["outlook", "google calendar", "processus"]
+        }
+      ]
+    }
+  }
+}

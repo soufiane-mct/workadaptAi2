@@ -27,13 +27,37 @@ l'exigence de la personne concernée.
 from __future__ import annotations
 
 import hashlib
+import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import MarketRequirement, Skill
+from app.services import knowledge
+
+#: Fichier des sources publiques declarees, competence par competence.
+CHEMIN_SOURCES = Path(__file__).resolve().parent.parent / "data" / "sources_metier.json"
+
+
+@lru_cache(maxsize=1)
+def sources_declarees() -> dict[str, list[str]]:
+    """Sources publiques declarees pour les competences suivies.
+
+    Le fichier est la seule declaration : une competence absente de ce
+    fichier n'est pas surveillee. Le serveur ne devine aucune adresse.
+    """
+    with CHEMIN_SOURCES.open(encoding="utf-8") as fichier:
+        contenu = json.load(fichier)
+    sources = contenu.get("sources") or {}
+    return {
+        str(code).strip().lower(): [str(q).strip() for q in requetes if str(q).strip()]
+        for code, requetes in sources.items()
+    }
 
 #: Registres publics à interroger, par compétence suivie.
 #:
@@ -41,15 +65,10 @@ from app.models import MarketRequirement, Skill
 #: serveur choisit la source ; une source choisie se refait à l'identique.
 #: C'est ce qui distingue une veille **reproductible** d'une recherche
 #: par mot-clé, dont le résultat change d'un jour à l'autre.
-REQUETES_PAR_COMPETENCE: dict[str, list[str]] = {
-    "docker": ["github:docker/docker"],
-    "cicd": ["github:github/actions"],
-    "kubernetes": ["github:kubernetes/kubernetes"],
-    "tests": ["npm:jest", "pypi:pytest"],
-    "angular": ["npm:@angular/core"],
-    "git": ["github:git/git"],
-    "devops": ["pypi:ansible"],
-}
+#:
+#: Ce dictionnaire n'est plus la declaration : les sources sont declarees
+#: dans `app/data/sources_metier.json`, et vérifiées sur le réseau.
+REQUETES_PAR_COMPETENCE: dict[str, list[str]] = {}
 
 #: Nombre maximal d'exigences renvoyées pour une compétence.
 MAXIMUM_EXIGENCES = 50
@@ -68,7 +87,10 @@ def requetes_pour_competence(code: str) -> list[str]:
     serveur ne devine pas une adresse, et une veille sur une source
     inventée n'est pas une veille.
     """
-    return list(REQUETES_PAR_COMPETENCE.get(str(code or "").strip().lower(), []))
+    cle = str(code or "").strip().lower()
+    if cle in REQUETES_PAR_COMPETENCE:
+        return list(REQUETES_PAR_COMPETENCE[cle])
+    return list(sources_declarees().get(cle, []))
 
 
 def empreinte_exigence(skill_code: str, exigence: str) -> str:
@@ -84,22 +106,50 @@ def empreinte_exigence(skill_code: str, exigence: str) -> str:
     return hashlib.sha256(charge.encode("utf-8")).hexdigest()
 
 
-def competences_veille(session: Session) -> list[dict[str, Any]]:
+def competences_veille(
+    session: Session, codes: Sequence[str] | None = None
+) -> list[dict[str, Any]]:
     """Compétences suivies et registres à interroger pour chacune.
 
     Le référentiel des compétences est **global** : la veille s'applique à
     toutes les compétences suivies du produit, pas à un sous-ensemble
     choisi par une organisation.
+
+    Elle couvre les compétences **déclarées** (celles que des
+    collaborateurs suivent réellement) **et** celles du référentiel
+    professionnel : une veille qui n'observerait que les compétences déjà
+    déclarées ne verrait jamais apparaître un besoin nouveau. Le résultat
+    reste rattaché à une compétence, jamais à une personne.
+
+    `codes` restreint la veille à un périmètre — un métier, un lot de
+    compétences. Le périmètre ne change pas la règle : une compétence sans
+    registre déclaré n'est jamais surveillée, quelle que soit la demande.
     """
-    resultats: list[dict[str, Any]] = []
+    libelles: dict[str, str] = {}
     for skill in session.scalars(select(Skill).order_by(Skill.code)).all():
-        requetes = requetes_pour_competence(skill.code)
+        libelles[skill.code] = skill.label
+    for pack in knowledge.packs():
+        code = str(pack.get("key") or "").strip().lower()
+        if code and code not in libelles:
+            libelles[code] = str(pack.get("label") or code)
+
+    if codes is not None:
+        demandees = {str(code).strip().lower() for code in codes if str(code).strip()}
+        libelles = {
+            code: libelle
+            for code, libelle in libelles.items()
+            if code in demandees
+        }
+
+    resultats: list[dict[str, Any]] = []
+    for code in sorted(libelles):
+        requetes = requetes_pour_competence(code)
         if not requetes:
             continue
         resultats.append(
             {
-                "code": skill.code,
-                "libelle": skill.label,
+                "code": code,
+                "libelle": libelles[code],
                 "requetes": requetes,
             }
         )

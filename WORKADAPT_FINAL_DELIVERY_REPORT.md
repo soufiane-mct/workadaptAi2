@@ -1,14 +1,17 @@
 # WORKADAPT AI — RAPPORT DE LIVRAISON FINAL
 
-**Date** : 2026-12-13
+**Date** : 2026-12-18 (révision ; livraison initiale du 2026-12-13 conservée pour l'historique)
 **Dépôt** : `C:\Users\LENOVO\Desktop\workadapt-agent`
 **Branche** : `feature/collecteur-api` (jamais `main`, jamais de push, aucun changement de branche)
 **Base de comparaison** : `main` = `575ee83` (intacte)
 
 Ce rapport décrit **exactement** ce qui a été livré, comment cela a été vérifié,
-et ce qui reste ouvert. Les documents d'audit qui servent de feuille de route
-(`WORKADAPT_COMPLETE_PROJECT_ATLAS.md`, `WORKADAPT_FINAL_ACTION_PLAN.md`) restent
-inchangés : ils décrivent l'état **avant** cette livraison.
+et ce qui reste ouvert. La révision du 2026-12-18 ajoute les compléments livrés
+depuis le 2026-12-13 (référentiel multi-domaines, veille sourcée et signaux,
+tuteur conversationnel, relecture qualitative, questions d'entretien
+contextualisées, isolation du mode démo, correctif de purge de conservation).
+Les documents d'audit `WORKADAPT_COMPLETE_PROJECT_ATLAS.md` et
+`WORKADAPT_FINAL_ACTION_PLAN.md` sont eux aussi mis à jour au 2026-12-18.
 
 ---
 
@@ -16,7 +19,7 @@ inchangés : ils décrivent l'état **avant** cette livraison.
 
 | Niveau | État | Condition |
 |---|---|---|
-| **DEMO** (vitrine, données simulées) | ✅ **PRÊT** | `npm run build` produit un produit autonome, sans serveur. Un badge permanent « Démonstration » signale que les données affichées ne sont pas celles de l'utilisateur. |
+| **DEMO** (vitrine, données simulées) | ✅ **PRÊT** | `npm run build:demo` produit un produit autonome, sans serveur. Un badge permanent « Démonstration » signale que les données affichées ne sont pas celles de l'utilisateur. |
 | **DEMO** (API réelle, jeu de démonstration seedé) | ✅ **PRÊT** | Base + API + worker + interface en mode serveur : parcours complet Inscription → Évaluation → Certificat → PDF → Vérification → Révocation, proofs à l'appui. |
 | **CONTROLLED PILOT** (pilote encadré, données réelles) | ⚠️ **CONDITIONNEL** | Possible **uniquement** avec : ZDR Groq prouvée et `LLM_ALLOW_REAL_DATA=true`, DPA fournisseur signée, service PostgreSQL enregistré, worker supervisé, données de test explicitement synthétiques. Voir `WORKADAPT_REMAINING_EXTERNAL_BLOCKERS.md`. |
 | **COMMERCIAL** | ❌ **NON PRÊT** | Pilote non réalisé, pas de supervision/alerting en exploitation, pas d'expiration de certificat, pas d'intégrations SI, réversibilité fournisseur non garantissable. Voir § 7. |
@@ -103,6 +106,18 @@ le niveau de traçabilité réellement atteint.
 plus « PDF » en mode serveur. Une constante qui annonce un format non produit est une
 dette trompeuse : elle est supprimée.
 
+### 2.8 Compléments livrés et vérifiés le 2026-12-18
+
+| Chantier | Ce qui est livré | Preuve |
+|---|---|---|
+| **Référentiel métier multi-domaines** | 10 domaines couverts : DEV (`commun`) + `DATA_AI`, `ECOMMERCE`, `FINANCE`, `RH`, `AUDIT_QUALITY`, `MARKETING`, `DESIGN`, `CUSTOMER_SERVICE`, `ADMINISTRATION` (`competences_metier.json`). Catalogue outil→compétence 2.1.0 d'origine `REFERENTIEL_LIVRE`. **71 compétences / 137 requêtes** déclarées dans `sources_metier.json`. Aucune ressource, date ou exigence inventée. | Tests catalogue/marché + sources réelles interrogées en direct ; migration additive `a1b2c3d4e5f6` |
+| **Veille métier sourcée + signaux** | Collecte réelle sur registres keyless (npm, PyPI, GitHub) et sources déclarées par compétence ; exigences persistées dans `market_requirements` avec URL, date de source et date de consultation. `tech_signals` branchée : projection idempotente, promotion en écart `VERIFIED` sourcé ou rejet `ECARTE` conservé, visible dans l'interface. | `scripts/preuve_veille_e2e.py` **vert en exécution fraîche et en rejeu** sur `preuve-t7` (4 signaux sourcés avec URL, date de source et date de consultation, projection idempotente, promotion `angular` vers l'écart `VERIFIED` 2→4 avec preuve `TECH_WATCH`, signaux rejetés conservés `ECARTE`, aucun doublon) ; `backend/tests/test_signaux_veille.py`, `frontend/.../tech-watch.spec.ts` |
+| **Tuteur conversationnel + formateur** | Fil multi-tours persisté (`tutor_turns`) et reprenable après rechargement ; contenu pédagogique réellement généré par `formateur` pour les **7 formats** ; le parcours déterministe reste l'autorité (durées, seuils, critères). | `backend/tests/agents/test_tuteur.py`, `test_formateur.py` ; `scripts/preuve_tuteur_e2e.py` **vert en rejeu le 2026-12-18** sur `preuve-t7` : messages `202`/`EN_ATTENTE` → worker → Groq (`openai/gpt-oss-120b`), tours persistés en base avec `agent_run_id` pour chaque réponse du tuteur, reprise de la conversation vérifiée ; script rendu rejouable |
+| **Relecture qualitative (`relecteur`)** | Nouvel agent `relecteur` : verdict qualitatif `SOLIDE`/`PARTIEL`/`INSUFFISANT`, résumé, points forts, points à améliorer, citations **verbatim**. Politique d'ancrage dédiée `ITEM` (`items`/`item`). Schéma strict avec listes non nullables. Le serveur valide la couverture exacte, refuse doublons/inconnus/citations non verbatim, et n'écrit jamais dans score, seuil ou décision. | `scripts/preuve_relecture_e2e.py` **vert en exécution fraîche et en rejeu** : score serveur 100/100, seuil 75, décision `REUSSI` avant relecture ; relecture `origin=AGENT`, modèle `openai/gpt-oss-20b`, 6 items couverts, 12 citations verbatim, `EvaluationRecord` inchangé en base, job `relecteur` `SUCCEEDED` avec `donnees_reelles=False` et charge sans identité. Tests `tests/agents/test_relecteur.py`, `tests/test_worker_politiques_citations.py` (3 tests ITEM) |
+| **Questions d'entretien contextualisées** | Agent `interviewer_questions` : question initiale ancrée sur le CV, le domaine, les objectifs et les éléments autorisés ; sources citées verbatim, repli déterministe sinon. | `backend/tests/agents/test_interviewer_questions.py`, `backend/tests/test_entretien_metier.py`, `frontend/.../entretien-question.spec.ts` |
+| **Frontend opérationnel / démo isolée** | Mode démo isolé dans `environment.demo.ts` ; builds serveur/déploiement contrôlés par `scripts/check-build.mjs` ; tableau de bord agents réel, message d'indisponibilité IA affiché, écran signaux de veille, relecture et questions d'entretien branchés sur l'API ; aucun compteur factice sur les écrans opérationnels. | `npm run lint` propre, **67 fichiers / 425 tests verts**, `build:demo`, `build`, `check:build` |
+| **Correctif worker / conservation** | La purge de conservation valide (`flush`) dans le contexte de chaque entreprise : plus de `TenantNonDefini` au démarrage du worker. | Démarrage worker vérifié : `purge de conservation : 5 entreprise(s) concernee(s), 40 ligne(s) retiree(s)` ; `tests/test_retention.py` vert |
+
 ---
 
 ## 3. Vérification : ce qui a été exécuté, et son résultat
@@ -112,31 +127,31 @@ après l'intégralité des modifications.
 
 | # | Commande | Résultat |
 |---|---|---|
-| 1 | `backend\.venv\Scripts\python.exe -m pytest` (suite complète) | **800 passed**, 0 failed, 1 warning (dépréciation Starlette externe) — 17 min 49 s |
-| 2 | `backend\.venv\Scripts\python.exe -m alembic current` | `d1e2f3a4b567 (head)` |
+| 1 | `backend\.venv\Scripts\python.exe -m pytest` (suite complète, 2026-12-18) | **998 tests (984 verts, 14 ignor?s, 0 ?chec)** |
+| 2 | `backend\.venv\Scripts\python.exe -m alembic current` | `b2c3d4e5f607 (head)` |
 | 3 | `backend\.venv\Scripts\python.exe -m alembic check` | `No new upgrade operations detected.` |
-| 4 | `backend\.venv\Scripts\python.exe -m tools.scan_secrets_t9` | 511 fichiers analysés, 11 valeurs publiques reconnues, **0 secret détecté** (code 0) |
+| 4 | `backend\.venv\Scripts\python.exe -m tools.scan_secrets_t9` | 571 fichiers analysés, 11 valeurs publiques reconnues, **0 secret détecté** (code 0) |
 | 5 | `frontend: npm run lint` | **All files pass linting.** |
-| 6 | `frontend: npm run test:ci` | **62 fichiers, 396 tests, 100 % verts** |
-| 7 | `frontend: npm run build:deploiement` | Build OK (587 Ko initial) **+ contrôle de build conforme** |
-| 8 | `frontend: npm run build` puis `check-build.mjs` | **Refusé** — le build de démonstration ne peut pas être livré (code 1) |
+| 6 | `frontend: npm run test:ci` | **67 fichiers, 425 tests, 100 % verts** |
+| 7 | `frontend: npm run build` (configuration `production` → `environment.deploiement.ts`) et `npm run build:deploiement` | Build OK **+ contrôle de build conforme** (marqueur `DEPLOIEMENT`) |
+| 8 | `frontend: npm run build:demo` puis `check-build.mjs --dist dist/frontend` | **Refusé** — le build de démonstration ne peut pas être livré (code 1) ; build de déploiement reconstruit ensuite (conforme) |
+| 9 | `scripts/preuve_veille_e2e.py` | **PREUVE VEILLE E2E : OK** (exécution fraîche + rejeu) |
+| 10 | `scripts/preuve_relecture_e2e.py` | **PREUVE RELECTURE E2E : OK** (exécution fraîche + rejeu) |
+| 11 | `scripts/preuve_tuteur_e2e.py` | **9. conversation reprenable et complete : OK** — 2 échanges réels persistés le 2026-12-18, chaque réponse du tuteur rattachée à un `agent_run` (script rendu rejouable) |
+| 12 | Scan d'encodage (U+FFFD / plages CJK) | 424 fichiers scannés, **0 suspect** |
 
-### 3.1 Évolution des compteurs
+### 3.1 Compteurs au 2026-12-18
 
-| Indicateur | Avant | Après | Écart |
-|---|---|---|---|
-| Tests backend | 791 | **800** | +9 (4 agents, 5 cycle de vie certificat) |
-| Tests frontend | 383 (59 fichiers) | **396** (62 fichiers) | +13 (5 certificats, 3 exports RH, 3 agents, 2 badge démo) |
-| Opérations d'API | 93 + `/health` | **97 + `/health`** | **+4** (`agents/etat`, PDF, `certificats/verifier`, `certificats/{id}/revoquer`) |
-| Chemins d'API | 82 | **86** | **+4** (une opération par chemin nouveau) |
-| Révisions Alembic | 18 | **19** | +1 (additive) |
-| Tables | 35 | **35** | inchangé (aucune table ajoutée ni supprimée) |
-
-> Les valeurs « avant » (93 opérations, 82 chemins) ont été **recomptées** sur le
-> commit de base `7a0c7cd`, dans un worktree détaché jetable : elles ne sont pas
-> estimées. L'écart de routes est de **4**, pas de 5 : une seule opération a été
-> ajoutée par chemin, et les quatre chemins listés ci-dessus sont exactement les
-> quatre décorateurs de route ajoutés par le diff.
+| Indicateur | Valeur vérifiée |
+|---|---|
+| Tests backend | **998 tests (984 verts, 14 ignor?s, 0 ?chec)** |
+| Tests frontend | **67 fichiers / 425 tests verts** |
+| Opérations d'API | **109 opérations / 95 chemins** (+ `/health`) |
+| Agents déclarés | **12** |
+| Révisions Alembic | **22** (tête `b2c3d4e5f607`) |
+| Tables | **37 tables applicatives** (+ `alembic_version`, soit 38 en base) |
+| Domaines métier couverts | **10** (DEV + 9 domaines) / **71 compétences** déclarées sur sources réelles |
+| Scan de secrets | **0 secret** (571 fichiers) |
 
 ---
 
@@ -149,17 +164,21 @@ exécuté** de ce qui est une illusion d'interface.
 |---|---|---|
 | Correction d'épreuve, score, seuil | **BACKEND_RULES** | `app/services/evaluation.py` — moyenne pondérée /100, exigences éliminatoires déclarées |
 | Barème et corrigés | **DATABASE_CONTENT** | `evaluations.document` — jamais envoyé au client |
-| Contenu des parcours de formation | **STATIC_CONTENT** + **DATABASE_CONTENT** | `training_content.py` sur `knowledge.json` ; l'agent `trainer` ne fait qu'ordonner et justifier |
+| Contenu des parcours de formation | **REAL_LLM** (`formateur`, 7 formats) + **BACKEND_RULES** | `training_content.py` : structure/barème serveur ; `formateur` ajoute le contenu personnalisé par unité |
 | Composition d'épreuve ouverte | **REAL_LLM** (conditionnel) + repli déterministe étiqueté | agent `examiner`, `POST /evaluations/.../epreuves` |
 | Dossier de certification rédigé | **REAL_LLM** (facultatif) + **BACKEND_RULES** | agent `certifier` ; le certificat lui-même est délivré par le serveur |
+| Relecture qualitative des réponses libres | **REAL_LLM** (`relecteur`) + **BACKEND_RULES** (autorité et invariants) | `app/agents/relecteur.py`, `evaluation.valider_relecture` / `porter_relecture` ; n'écrit que `report["relecture"]` |
+| Questions d'entretien contextualisées | **REAL_LLM** (conditionnel, ancré sur sources) + repli déterministe | agent `interviewer_questions`, `app/services/interview.py` |
+| Veille métier sourcée + signaux | **REAL_EXTERNAL_SOURCES** (registres npm/PyPI/GitHub + `sources_metier.json`) + **REAL_LLM** (`veille_metier`) | `app/services/market.py`, `tech_signals.py`, `veille_metier.py` |
 | Attestation PDF | **BACKEND_RULES** | `app/services/certificate_pdf.py` — production réelle, sans IA |
 | Vérification / révocation | **BACKEND_RULES** | `app/api/v1/evaluation.py` + audit |
 | Tableau de bord des agents | **DATABASE_CONTENT** | `GET /admin/agents/etat` — lecture de `agent_jobs` / `agent_runs` |
 | Page agents en mode démonstration | **STATIC_CONTENT** | panneaux explicitement étiquetés « Données de démonstration » |
 | Export RH CSV | **BACKEND_RULES** + fichier réel | `pilotage.generer_export` (anonymisation des comptes) + `Blob` côté navigateur |
 | Export RH PDF | **NOT_IMPLEMENTED** | annoncé nulle part ; `FORMATS_EXPORT = ("CSV",)` |
-| Veille technologique | **HYBRID** — bloquée sans clé | `websearch.py` : `CLE_ABSENTE`, aucun appel émis |
-| Tuteur IA, format collaboratif | **STATIC_CONTENT** | gabarits socratiques et revue par les pairs simulée — jamais présentés comme du dialogue LLM |
+| Veille technologique | **HYBRID** — keyless réel, Brave/Tavily si clés | `websearch.py` : registres publics sans clé ; `CLE_ABSENTE` pour la recherche généraliste sans clé |
+| Tuteur conversationnel | **REAL_LLM** + **DATABASE_CONTENT** (`tutor_turns`) | fil multi-tours persisté et reprenable ; aucune réponse simulée en mode démo |
+| Format collaboratif (revue par les pairs) | **STATIC_CONTENT / simulé, explicitement signalé** | pas de second utilisateur réel ; jamais présenté comme un dialogue LLM |
 | Badge de démonstration, contrôle de build | **BACKEND_RULES** (build) | `shell.html`, `scripts/check-build.mjs` |
 
 **Règle tenue sans exception pendant cette livraison** : aucun contenu statique n'a été
@@ -179,9 +198,13 @@ réel, aucun « taux de succès » n'a été inventé pour un agent qui n'a jama
 | Journal d'audit | **élargi** | la révocation de certificat y est écrite (qui, quand, pourquoi) |
 
 Aucune charge utile réelle n'a été envoyée à un fournisseur pendant cette session :
-`LLM_ALLOW_REAL_DATA` est resté à `false`, le worker n'a jamais été lancé contre la
-base de développement, et les seuls traitements exécutés sont la suite de tests locale
-(base `workadapt_test`), les constructions de bundle et le scan de secrets.
+`LLM_ALLOW_REAL_DATA` est resté à `false`, `backend/.env` n'a pas été modifié, et
+les seuls appels Groq réels ont été émis sur l'organisation **déclarée synthétique**
+`preuve-t7` (`LLM_SYNTHETIC_ORGANIZATION_SLUGS=preuve-t7` fixé au lancement), avec
+`donnees_reelles=False` inscrit dans la charge et vérifié en base. Aucun nom,
+e-mail ou matricule ne figure dans les charges relecteur. Les autres traitements
+exécutés sont la suite de tests locale (base `workadapt_test`), les constructions
+de bundle et le scan de secrets.
 
 ---
 
@@ -209,14 +232,15 @@ base de développement, et les seuls traitements exécutés sont la suite de tes
 | `WORKADAPT_FINAL_DELIVERY_REPORT.md` | Ce rapport : ce qui est livré, comment c'est vérifié, ce qui reste ouvert |
 | `WORKADAPT_STARTUP_GUIDE.md` | Guide exécutable : base, API, worker supervisé, interface, tests, dépannage |
 | `WORKADAPT_ENVIRONMENT_CONFIGURATION.md` | Référence exhaustive des variables d'environnement (backend, frontend, collecteur) |
-| `WORKADAPT_REMAINING_EXTERNAL_BLOCKERS.md` | Les 5 blocages externes, leur preuve, leur condition de levée, le backlog interne |
-| `WORKADAPT_COMPLETE_PROJECT_ATLAS.md` | Audit read-only de l'état **avant** cette livraison (feuille de route) |
-| `WORKADAPT_FINAL_ACTION_PLAN.md` | Plan d'action ordonné correspondant à cet audit (feuille de route) |
+| `WORKADAPT_REMAINING_EXTERNAL_BLOCKERS.md` | Les blocages externes restants (6 au 2026-12-18), leur preuve, leur condition de levée, le backlog interne |
+| `WORKADAPT_COMPLETE_PROJECT_ATLAS.md` | Atlas technique de l'application, remis à jour au 2026-12-18 (référentiel multi-domaines, veille, relecture) |
+| `WORKADAPT_FINAL_ACTION_PLAN.md` | Plan d'action ordonné, remis à jour au 2026-12-18 (état réel des chantiers et des blocages) |
 
-Les deux derniers documents sont les audits qui ont servi de feuille de route : ils
-décrivent l'état **antérieur** à cette livraison et sont laissés inchangés.
+Les documents d'audit ont été remis à jour le 2026-12-18 pour refléter l'état
+final vérifié (12 agents, 37 tables applicatives / 38 en base, 22 migrations,
+109 opérations HTTP, 998 tests (984 verts, 14 ignor?s, 0 ?chec) backend, 67 fichiers / 425 tests frontend).
 
-### 6.2 Fichiers modifiés
+### 6.2 Fichiers modifiés lors de la livraison du 2026-12-13
 
 `backend/app/api/v1/admin.py`, `backend/app/api/v1/evaluation.py`,
 `backend/app/models/evaluation.py`, `backend/app/schemas/evaluation.py`,
@@ -231,11 +255,32 @@ décrivent l'état **antérieur** à cette livraison et sont laissés inchangés
 `frontend/src/app/shared/layout/{shell.html,shell.scss,shell.spec.ts}`,
 `frontend/src/environments/*.ts`, `frontend/package.json`.
 
-### 6.3 Non touché, volontairement
+Plusieurs de ces fichiers ont de nouveau été modifiés le 2026-12-18 ; la liste
+ci-dessus conserve la trace de la livraison initiale.
+
+### 6.3 Fichiers ajoutés ou modifiés le 2026-12-18
+
+- Backend : `app/services/agent_registry.py`, `app/worker.py`, `app/services/evaluation.py`,
+  `app/services/retention.py`, `app/services/market.py`, `app/services/knowledge.py`,
+  `app/services/catalogue.py`, `app/services/interview.py`, `app/services/tech_signals.py`,
+  `app/agents/relecteur.py`, `app/agents/interviewer_questions.py`, `app/agents/tuteur.py`,
+  `app/agents/veille_metier.py`, `app/api/v1/evaluation.py`, `app/api/v1/profile.py`,
+  `app/schemas/{evaluation,profile,signals}.py`, `app/data/{competences_metier,outils,sources_metier}.json`,
+  migrations additives `a1b2c3d4e5f6` et `b2c3d4e5f607`, prompts `relecteur_v1.md` et
+  `interviewer_questions_v1.md`, tests agents/évaluation/veille/signaux/worker.
+- Frontend : `environment.demo.ts`, `angular.json`, `package.json`, `scripts/check-build.mjs`,
+  services et contrats serveur (`server-data.service.ts`, `server.contract.ts`, `server.mappers.ts`,
+  `http-server.api.ts`, `data.service.ts`, `tech-watch.service.ts`), écrans `evaluation-workspace.ts`,
+  `tech-watch.ts`, `interview.ts`, tests associés.
+- Scripts de preuve : `prep_veille_e2e.py`, `preuve_veille_e2e.py`, `prep_relecture_e2e.py`,
+  `preuve_relecture_e2e.py`, `prep_tuteur_e2e.py`, `preuve_tuteur_e2e.py`.
+
+### 6.4 Non touché, volontairement
 
 `main`, la branche, l'historique distant, `backend/.env` (jamais écrasé), la table
-`tech_signals` (documentée, pas supprimée : une suppression de table n'était pas
-demandée), les données des collaborateurs, `services/catalogue.py` et
+`tech_signals` (conservée puis **étendue** par migration additive `b2c3d4e5f607` :
+elle est désormais branchée sur la veille sourcée, aucune ligne supprimée), les
+données des collaborateurs, `services/catalogue.py` et
 `services/catalogue_proposals.py` (qui ne sont **pas** des doublons).
 
 ---
@@ -251,9 +296,11 @@ demandée), les données des collaborateurs, `services/catalogue.py` et
 | 5 | Réversibilité octet-pour-octet impossible chez le fournisseur | **Externe par nature** | À acter au contrat, pas à corriger |
 | 6 | Expiration automatique des certificats | Interne | 1 jour de développement |
 | 7 | Alimentation et supervision en exploitation (alertes, APM) | Interne | 2–3 jours + infrastructure |
-| 8 | `tech_signals` (table morte) | Interne | Supprimer ou brancher — décision produit |
+| 8 | ~~`tech_signals` (table morte)~~ — **branchée le 2026-12-18** | Résolu | Projection sourcée, promue en écart ou écartée via `GET /profil/signaux` |
 | 9 | Double client HTTP (`HttpServerApi` / `HttpWorkAdaptApi`) | Interne | 1–2 jours |
 | 10 | Intégrations SI (GitHub, Jira, M365) | Interne / produit | Décision commerciale |
+| 11 | Plafond du palier Groq gratuit (8 000 tokens/min, budget de veille quotidien) | **Externe** — plan fournisseur | Augmentation de quota ; en attendant, les lots sont clos `BUDGET_JOUR_ATTEINT` sans appel modèle |
+| 12 | Recherche généraliste non-dev sans clé (`droit-social`, `relation-sociale` notamment) | **Externe** — clés Brave/Tavily | Achat de clés ; le chemin keyless couvre 71 compétences / 137 requêtes, le reste est refusé sans invention |
 
 Le détail opérationnel de chaque point figure dans
 **`WORKADAPT_REMAINING_EXTERNAL_BLOCKERS.md`**.
@@ -299,19 +346,27 @@ Trois raisons, dans l'ordre d'importance :
 ```powershell
 # Backend
 cd C:\Users\LENOVO\Desktop\workadapt-agent\backend
-.\.venv\Scripts\python.exe -m pytest -q --tb=line -p no:cacheprovider   # 800 passed
+.\.venv\Scripts\python.exe -m pytest -q --tb=line -p no:cacheprovider   # 998 tests (984 verts, 14 ignor?s, 0 ?chec)
 .\.venv\Scripts\python.exe -m alembic check                               # aucune dérive
-.\.venv\Scripts\python.exe -m tools.scan_secrets_t9                       # 0 secret
+.\.venv\Scripts\python.exe -m tools.scan_secrets_t9                       # 0 secret (571 fichiers)
+
+# Preuves E2E (API + worker actifs, org synthétique preuve-t7)
+cd ..
+.\backend\.venv\Scripts\python.exe scripts\preuve_veille_e2e.py           # PREUVE VEILLE E2E : OK
+.\backend\.venv\Scripts\python.exe scripts\preuve_relecture_e2e.py        # PREUVE RELECTURE E2E : OK
+.\backend\.venv\Scripts\python.exe scripts\preuve_tuteur_e2e.py           # conversation reprenable et complete : OK
 
 # Frontend
-cd ..\frontend
+cd frontend
 npm run lint                                                               # 0 erreur
-npm run test:ci                                                           # 396 tests
+npm run test:ci                                                            # 67 fichiers / 425 tests
+npm run build                                                              # production → déploiement, conforme
 npm run build:deploiement                                                 # build + contrôle
 
-# Contrôle du build inverse (doit échouer)
-npm run build
+# Contrôle du build inverse : le build vitrine doit être refusé
+npm run build:demo
 node ../scripts/check-build.mjs --dist dist/frontend                       # code 1 attendu
+npm run build:deploiement                                                 # reconstruit l'artefact livrable
 ```
 
 ---

@@ -7,11 +7,11 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agents import cv_reader, interviewer
+from app.agents import cv_reader, interviewer, interviewer_questions
 from app.api.deps import employee_id_de
 from app.core.db import get_db
-from app.models import Skill, SkillEstimateHistory
-from app.models.enums import CollectionEventType, CollectionSource
+from app.models import Skill, SkillEstimateHistory, SkillGap
+from app.models.enums import CollectionEventType, CollectionSource, Domain
 from app.schemas.profile import (
     AgentCvStatusOut,
     ConsentOut,
@@ -24,12 +24,14 @@ from app.schemas.profile import (
     ProfileOut,
     ProfileUpdate,
     PurgeReportOut,
+    QuestionEntretienOut,
     RelanceIn,
     RelanceOut,
     SkillHistoryOut,
 )
 from app.schemas.skills import GapOut, MarketRequirementOut, SkillsOverview
-from app.services import analysis, collection, cv, interview, market
+from app.schemas.signals import TechSignalOut
+from app.services import analysis, collection, cv, interview, market, tech_signals
 from app.services.origines import contenus_du_collaborateur
 from app.services.origines import resume as resume_origines
 from app.services.profile import (
@@ -62,6 +64,27 @@ def _vers_schema(profil) -> ProfileOut:
         preferences=dict(profil.preferences or {}),
         onboarding_completed_at=profil.onboarding_completed_at,
     )
+
+
+def _domaine_de(session: Session, employee_id: str) -> Domain | None:
+    """Métier du collaborateur, tel que le serveur l'a enregistré.
+
+    C'est le serveur qui décide du questionnaire d'entretien : un
+    collaborateur de gestion administrative ne reçoit pas les questions du
+    questionnaire de développement. Un profil sans métier reçoit le
+    questionnaire par défaut, et non un questionnaire inventé.
+    """
+    try:
+        profil, _compte = profil_complet(session, employee_id)
+    except UnknownProfile:
+        return None
+    domaine = profil.domain
+    if isinstance(domaine, Domain):
+        return domaine
+    try:
+        return Domain(str(domaine))
+    except ValueError:
+        return None
 
 
 @router.get("", response_model=ProfileOut)
@@ -193,13 +216,15 @@ def lire_entretien(
     """Questionnaire d'entretien et dernier entretien conservé.
 
     Le questionnaire est servi par le serveur : c'est lui qui décide des
-    thèmes et des relances. Le dernier entretien est relu depuis la base, afin
+    thèmes et des relances — et il tient compte du **métier** du
+    collaborateur. Le dernier entretien est relu depuis la base, afin
     qu'un rechargement de page ne fasse pas disparaître les réponses.
     """
-    derniere = interview.derniere_session(session, employee_id)
+    domaine = _domaine_de(session, employee_id)
+    derniere = interview.derniere_session(session, employee_id, domaine)
     citations = (derniere or {}).get("citations") or []
     return InterviewOut(
-        script=interview.script_public(),
+        script=interview.script_public(domaine),
         session=derniere,
         diagnostic=(derniere or {}).get("diagnostic"),
         event_id=UUID(str(derniere["id"])) if derniere else None,
@@ -220,14 +245,20 @@ def enregistrer_entretien(
     réponses alimentent la boucle d'analyse comme des déclarations, avec la
     source `INTERVIEW` : elles ne prouvent jamais une maîtrise.
     """
+    domaine = _domaine_de(session, employee_id)
     evenement, compte = interview.enregistrer(
-        session, employee_id, donnees.answers, donnees.statuses, donnees.relances
+        session,
+        employee_id,
+        donnees.answers,
+        donnees.statuses,
+        donnees.relances,
+        domaine,
     )
     session.commit()
     session.refresh(evenement)
     return InterviewOut(
-        script=interview.script_public(),
-        session=interview.derniere_session(session, employee_id),
+        script=interview.script_public(domaine),
+        session=interview.derniere_session(session, employee_id, domaine),
         diagnostic=compte,
         event_id=evenement.id,
         declared_skills=[str(code) for code in evenement.skill_codes],
@@ -275,7 +306,7 @@ def demander_relance(
     question déterministe du serveur est renvoyée **immédiatement** et
     **étiquetée** : elle ne se déguise jamais en analyse.
     """
-    if interview.etape_par_id(donnees.theme) is None:
+    if interview.etape_par_id(donnees.theme, _domaine_de(session, employee_id)) is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Thème d'entretien inconnu.",
@@ -302,13 +333,60 @@ def lire_relance(
     question : tant qu'il travaille, la question déterministe reste
     affichée, avec son étiquette.
     """
-    if interview.etape_par_id(theme) is None:
+    if interview.etape_par_id(theme, _domaine_de(session, employee_id)) is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Thème d'entretien inconnu.",
         )
     etat = interviewer.etat_relance(session, employee_id, theme, "")
     return RelanceOut(**etat)
+
+
+@router.post("/entretien/question", response_model=QuestionEntretienOut)
+def demander_question_entretien(
+    donnees: RelanceIn,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> QuestionEntretienOut:
+    """Demande la question contextuelle d'un thème d'entretien.
+
+    Le serveur reste l'autorité : il choisit le chemin de transfert, ne
+    dépose aucun travail si le transfert n'est pas autorisé, et sert la
+    question déterministe du questionnaire dans ce cas — **en le disant**.
+    """
+    domaine = _domaine_de(session, employee_id)
+    if interview.etape_par_id(donnees.theme, domaine) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Thème d'entretien inconnu.",
+        )
+    etat = interviewer_questions.etat_question(
+        session, employee_id, donnees.theme, demander=True
+    )
+    session.commit()
+    return QuestionEntretienOut(**etat)
+
+
+@router.get("/entretien/question", response_model=QuestionEntretienOut)
+def lire_question_entretien(
+    theme: str = Query(..., min_length=1, max_length=120),
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> QuestionEntretienOut:
+    """Question contextuelle d'un thème, relue sans rien déposer.
+
+    L'interface s'en sert pour savoir si l'agent a terminé : tant qu'il
+    travaille, la question du questionnaire reste affichée, avec son
+    étiquette.
+    """
+    domaine = _domaine_de(session, employee_id)
+    if interview.etape_par_id(theme, domaine) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Thème d'entretien inconnu.",
+        )
+    etat = interviewer_questions.etat_question(session, employee_id, theme)
+    return QuestionEntretienOut(**etat)
 
 
 @router.get("/consentements", response_model=ConsentOut)
@@ -433,6 +511,165 @@ def lire_exigences_marche(
         MarketRequirementOut(**exigence)
         for exigence in market.exigences_pour_ecart(session, skill.code)
     ]
+
+
+@router.get("/signaux", response_model=list[TechSignalOut])
+def lire_signaux(
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> list[TechSignalOut]:
+    """Signaux de veille technologique du collaborateur connecté.
+
+    Un signal est la **projection** d'une exigence de marché réellement
+    consultée sur les compétences que le collaborateur suit. La projection
+    est **matérialisée à la lecture** : elle est idempotente — un signal
+    déjà connu est rafraîchi, pas dupliqué — et elle ne touche qu'aux
+    signaux de ce collaborateur.
+
+    Cette matérialisation est ce qui permet à l'écran d'être juste même
+    juste après une veille : la veille quotidienne rafraîchit les signaux
+    de tous les collaborateurs, et la lecture rattrape ce qui aurait pu
+    être manqué.
+
+    La liste est **vide** quand la veille n'a rien établi sur ses
+    compétences : c'est un état normal, et l'interface le dit. Aucun
+    signal n'est inventé pour occuper l'écran.
+    """
+    tech_signals.projeter(session, employee_id)
+    session.commit()
+    signaux = tech_signals.signaux_pour_collaborateur(session, employee_id)
+    if not signaux:
+        return []
+
+    codes_avec_ecart = {
+        str(skill.code)
+        for skill in session.scalars(
+            select(Skill)
+            .join(SkillGap, SkillGap.skill_id == Skill.id)
+            .where(SkillGap.employee_id == employee_id)
+        ).all()
+    }
+
+    return [
+        TechSignalOut(
+            id=signal.id,
+            employee_id=signal.employee_id,
+            title=signal.title,
+            summary=signal.summary,
+            source=signal.source,
+            url=signal.url,
+            relevance=signal.relevance,
+            relevance_label=tech_signals.libelle_pertinence(signal.relevance),
+            skill_code=signal.skill_code,
+            skill_label=signal.competence_label,
+            nature=signal.nature,
+            importance=signal.importance,
+            explicite=signal.explicite,
+            source_title=signal.source_title,
+            source_date=signal.source_date,
+            retrieved_at=signal.retrieved_at,
+            detected_at=signal.detected_at,
+            status=signal.status,
+            suggested_formats=list(signal.suggested_formats or []),
+            has_gap=signal.skill_code in codes_avec_ecart,
+            market_requirement_id=signal.market_requirement_id,
+        )
+        for signal in signaux
+    ]
+
+
+@router.post("/signaux/{signal_id}/promouvoir", response_model=GapOut)
+def promouvoir_signal(
+    signal_id: UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> GapOut:
+    """Transforme un signal de veille en écart actionnable.
+
+    L'écart produit est **sourcé et daté** : il porte l'URL réellement
+    consultée par la veille, la date de publication de la source, la date
+    de consultation, et le niveau que le collaborateur porte déjà dans son
+    profil. Aucun niveau n'est inventé, et un écart déjà ouvert sur la
+    compétence n'est pas dupliqué.
+    """
+    try:
+        ecart = tech_signals.promouvoir(session, signal_id, employee_id)
+    except tech_signals.SignalInconnu as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Signal introuvable.",
+        ) from error
+    except tech_signals.SignalDejaEcarte as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ce signal a été écarté : il ne produira aucun écart.",
+        ) from error
+    except tech_signals.EcartDejaExistant as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Un écart existe déjà sur cette compétence.",
+        ) from error
+
+    session.commit()
+    session.refresh(ecart)
+    for ecart_servi in ecarts_du_collaborateur(session, employee_id):
+        if ecart_servi.id == ecart.id:
+            return ecart_servi
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Écart introuvable.",
+    )
+
+
+@router.post("/signaux/{signal_id}/ecarter", response_model=TechSignalOut)
+def ecarter_signal(
+    signal_id: UUID,
+    employee_id: str = Depends(employee_id_de),
+    session: Session = Depends(get_db),
+) -> TechSignalOut:
+    """Écarte un signal : il ne produira ni écart, ni formation.
+
+    L'observation est **conservée** : le signal reste en base, avec sa
+    source et ses dates. Seul son état change.
+    """
+    try:
+        signal = tech_signals.ecarter(session, signal_id, employee_id)
+    except tech_signals.SignalInconnu as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Signal introuvable.",
+        ) from error
+    except tech_signals.SignalDejaEcarte as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ce signal a déjà été écarté.",
+        ) from error
+
+    session.commit()
+    session.refresh(signal)
+    return TechSignalOut(
+        id=signal.id,
+        employee_id=signal.employee_id,
+        title=signal.title,
+        summary=signal.summary,
+        source=signal.source,
+        url=signal.url,
+        relevance=signal.relevance,
+        relevance_label=tech_signals.libelle_pertinence(signal.relevance),
+        skill_code=signal.skill_code,
+        skill_label=signal.competence_label,
+        nature=signal.nature,
+        importance=signal.importance,
+        explicite=signal.explicite,
+        source_title=signal.source_title,
+        source_date=signal.source_date,
+        retrieved_at=signal.retrieved_at,
+        detected_at=signal.detected_at,
+        status=signal.status,
+        suggested_formats=list(signal.suggested_formats or []),
+        has_gap=False,
+        market_requirement_id=signal.market_requirement_id,
+    )
 
 
 @router.get("/origines", response_model=OriginsOut)

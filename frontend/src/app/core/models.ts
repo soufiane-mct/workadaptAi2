@@ -216,6 +216,37 @@ export interface InterviewRelance {
   message?: string | null;
 }
 
+/**
+ * Source utilisée par l'agent pour formuler une question d'entretien.
+ *
+ * `extrait` est le fragment verbatim que le serveur a retrouvé dans la
+ * source : c'est ce contrôle qui garantit qu'aucune expérience n'est
+ * inventée.
+ */
+export interface InterviewAncrage {
+  source: string;
+  extrait: string;
+}
+
+/**
+ * État de la question contextuelle d'un thème d'entretien.
+ *
+ * Même contrat que la relance : `source` dit d'où vient la question,
+ * `libelle` le dit en clair, et le repli déterministe du serveur est
+ * toujours servi — jamais un silence.
+ */
+export interface InterviewContextQuestion {
+  theme: string;
+  question: string;
+  source: 'agent' | 'deterministe';
+  libelle: string;
+  statut: AgentTaskStatus;
+  codeErreur?: string | null;
+  message?: string | null;
+  elementsAttendus: string[];
+  ancrages: InterviewAncrage[];
+}
+
 /** Une occurrence d'un outil connu, relevée dans le texte du CV. */
 export interface CvMention {
   /** Terme cité dans le document, tel qu'il y figure. */
@@ -1636,6 +1667,48 @@ export interface CertificateDossier {
   genereLe?: string;
 }
 
+/**
+ * Appréciation qualitative d'une réponse libre.
+ *
+ * C'est une **lecture**, pas une note : le verdict ne modifie ni le score,
+ * ni le seuil, ni la décision, qui restent ceux du serveur. Les citations
+ * sont des extraits **verbatim** de la réponse du collaborateur — le
+ * serveur les a revérifiées avant de les servir.
+ */
+export interface EvaluationRelectureItem {
+  /** Identifiant de la question relue. */
+  item: string;
+  /** Appréciation qualitative : `SOLIDE`, `PARTIEL` ou `INSUFFISANT`. */
+  verdict: 'SOLIDE' | 'PARTIEL' | 'INSUFFISANT';
+  /** Ce que la réponse démontre effectivement. */
+  resume: string;
+  /** Ce qui est acquis dans cette réponse. */
+  pointsForts: string[];
+  /** Ce qui reste à préciser ou à justifier. */
+  pointsAameliorer: string[];
+  /** Extraits verbatim de la réponse, revérifiés par le serveur. */
+  citations: { extrait: string }[];
+}
+
+/**
+ * Relecture qualitative des réponses libres, et son état.
+ *
+ * L'interface sait **ce qu'elle affiche** : une relecture produite par un
+ * agent, ou un repli explicite. Elle ne recompose jamais l'appréciation, et
+ * ne présente jamais une appreciation comme une note.
+ */
+export interface EvaluationRelecture {
+  status: string;
+  message: string;
+  codeErreur?: string | null;
+  items: EvaluationRelectureItem[];
+  /** Origine de la relecture : règles du serveur, ou lecture par un agent. */
+  origin?: EvaluationOrigin | null;
+  /** Modèle **réellement** utilisé, si la relecture en vient d'un agent. */
+  model?: string | null;
+  generatedAt?: string | null;
+}
+
 export interface EvaluationRecord {
   id: string;
   requestId: string;
@@ -1788,20 +1861,59 @@ export interface AppNotification {
  * Veille technologique (agent dédié, CDC §9.3)
  * ------------------------------------------------------------------ */
 
+/**
+ * Signal de veille technologique.
+ *
+ * Un signal est la **projection** d'une exigence de marché réellement
+ * consultée sur les compétences que le collaborateur suit. Il porte donc
+ * sa provenance complète : la source, son adresse, la date de
+ * **publication** et la date de **consultation**.
+ *
+ * Un signal ne dit **jamais** que le collaborateur maîtrise ou ignore la
+ * technologie : il dit que le marché l'exige aujourd'hui. Le niveau reste
+ * mesuré par l'évaluation.
+ */
 export interface TechSignal {
-  /** Employé destinataire du signal. */
-  employeeId: string;
+  /** Identifiant du signal. */
   id: string;
-  technology: string;
-  category: string;
+  /** Collaborateur destinataire du signal. */
+  employeeId: string;
+  /** Ce que le marché exige aujourd'hui, formulé par la veille. */
+  title: string;
+  /** Pourquoi cette exigence compte. */
+  summary: string;
+  /** Source consultée : titre du document, ou fournisseur du registre. */
+  source: string | null;
+  /** Adresse de la source — elle est obligatoire côté veille. */
+  url: string | null;
+  /** Pertinence calculée par le serveur, entre 0 et 1. */
+  relevance: number;
+  /** Libellé de la pertinence, selon les seuils du serveur. */
+  relevanceLabel: 'HAUTE' | 'MOYENNE' | 'FAIBLE';
+  /** Code de la compétence concernée. */
   skillCode: string;
+  /** Libellé de la compétence concernée. */
   skillLabel: string;
-  maturity: 'EMERGENTE' | 'ADOPTION' | 'MATURE';
-  relevance: 'HAUTE' | 'MOYENNE' | 'FAIBLE';
-  why: string;
-  source: string;
-  at: string;
-  suggestedAction: string;
+  /** Nature de l'exigence : technologie, cadre, outil, pratique, exigence. */
+  nature: 'TECHNOLOGIE' | 'CADRE' | 'OUTIL' | 'PRATIQUE' | 'EXIGENCE';
+  /** Importance selon le marché : critique, importante, émergente. */
+  importance: 'CRITIQUE' | 'IMPORTANTE' | 'EMERGENTE';
+  /** Pourquoi cette exigence compte, telle que la veille l'a formulée. */
+  explicite: string;
+  /** Titre de la source. */
+  sourceTitle: string;
+  /** Date de **publication** de la source. */
+  sourceDate: string | null;
+  /** Date de **consultation** de la source. */
+  retrievedAt: string | null;
+  /** Date à laquelle le signal a été constaté. */
+  detectedAt: string;
+  /** État du signal : nouveau, écarté, promu en écart. */
+  status: 'NOUVEAU' | 'ECARTE' | 'PROMU';
+  /** Formats de formation recommandés par le serveur. */
+  suggestedFormats: string[];
+  /** Vrai si un écart existe déjà sur la compétence concernée. */
+  hasGap: boolean;
 }
 
 /* ------------------------------------------------------------------ *

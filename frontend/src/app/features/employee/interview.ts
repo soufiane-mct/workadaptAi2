@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import {
   InterviewDiagnosticResult,
   InterviewMessage,
+  InterviewContextQuestion,
   InterviewSession,
 } from '../../core/models';
 import { DataService } from '../../core/data/data.service';
@@ -79,9 +80,10 @@ const SCRIPT: ScriptStep[] = [
         <div>
           <h1>Entretien de diagnostic</h1>
           <p>
-            Cet entretien complète la collecte technique. Les questions sont fixes et les
-            relances reposent sur des mots-clés : le serveur repère les zones à confirmer par
-            évaluation. Vos réponses restent déclaratives jusqu’à preuve.
+            Cet entretien complète la collecte. Le serveur pose les questions, adaptées à votre
+            métier, et les relances sont produites par un agent à partir de vos réponses — ou par
+            ses propres règles, ce qui est toujours indiqué. Le serveur repère ensuite les zones
+            à confirmer par évaluation. Vos réponses restent déclaratives jusqu’à preuve.
           </p>
         </div>
         <div class="page-head__actions">
@@ -182,6 +184,25 @@ const SCRIPT: ScriptStep[] = [
                 <span class="wa-chip wa-chip--neutral">{{ current().theme }}</span>
                 <span class="wa-small wa-muted">{{ current().hint }}</span>
               </div>
+              @if (questionCourante(); as question) {
+                @if (question.theme === current().id) {
+                  <p class="note" style="margin: 0 0 9px">
+                    <span class="material-symbols-outlined">help</span>
+                    {{ question.question }}
+                    <br />
+                    <span class="wa-small wa-muted">{{ question.libelle }}</span>
+                    @if (question.ancrages.length > 0) {
+                      <br />
+                      <span class="wa-small wa-muted">
+                        Ancrages vérifiés :
+                        @for (ancre of question.ancrages; track ancre.source) {
+                          <span class="wa-chip wa-chip--info">{{ ancre.source }}</span>
+                        }
+                      </span>
+                    }
+                  </p>
+                }
+              }
               @if (statusOf(current().id) === 'RELANCE') {
                 <p class="note" style="margin: 0 0 9px">
                   <span class="material-symbols-outlined">replay</span>
@@ -202,7 +223,7 @@ const SCRIPT: ScriptStep[] = [
                 rows="4"
                 [value]="draft()"
                 (input)="draft.set($any($event.target).value)"
-                [placeholder]="current().prompt"
+                [placeholder]="questionAffichee()"
               ></textarea>
               <div class="composer__foot">
                 <span class="wa-small" [class.wa-muted]="draft().trim().length < 40">
@@ -525,6 +546,7 @@ export class InterviewPage {
         return;
       }
       this.messages.set([this.aiMessage(servi[0].prompt)]);
+      void this.demanderQuestionServeur(servi[0].id);
     });
 
     // Un entretien déjà conduit est relu : les réponses et le diagnostic
@@ -673,6 +695,15 @@ export class InterviewPage {
     statut: string;
   } | undefined>(undefined);
 
+  /**
+   * Question contextuelle du thème courant, si le serveur en a produit une.
+   *
+   * Le serveur reste l'autorité : il dépose le travail, applique le chemin
+   * de transfert, et sert la question du questionnaire tant que rien de
+   * vérifiable n'est prêt. Le repli est **étiqueté**.
+   */
+  readonly questionCourante = signal<InterviewContextQuestion | undefined>(undefined);
+
   /** Relance affichée pour le thème courant, si elle existe. */
   readonly relanceCourante = computed(() => {
     const relance = this.relanceQuestion();
@@ -681,6 +712,74 @@ export class InterviewPage {
     }
     return relance;
   });
+
+  /**
+   * Question effectivement posée au collaborateur.
+   *
+   * C'est la question contextuelle de l'agent quand elle existe : le
+   * collaborateur répond à la question qui tient compte de son parcours.
+   * Sinon, c'est la question du questionnaire servie par le serveur.
+   */
+  readonly questionAffichee = computed(() => {
+    const question = this.questionCourante();
+    const step = this.current();
+    if (question && question.theme === step.id && question.source === 'agent') {
+      return question.question;
+    }
+    return step.prompt;
+  });
+
+  /**
+   * Demande au serveur la question contextuelle du thème, puis la relit
+   * tant que l'agent n'a rien produit.
+   *
+   * Le serveur reste l'autorité : c'est lui qui décide si un travail part,
+   * et c'est lui qui sert le repli déterministe du questionnaire. La
+   * surveillance est **bornée** : elle s'arrête au bout de quinze
+   * relances, et dès que le collaborateur change de thème.
+   */
+  private async demanderQuestionServeur(theme: string): Promise<void> {
+    if (!this.serverMode || typeof this.data.requestInterviewContextQuestion !== 'function') {
+      return;
+    }
+    const etat = await this.data.requestInterviewContextQuestion(theme);
+    if (etat) {
+      // Le serveur peut répondre pour un thème qui n'est plus le thème
+      // courant : le collaborateur a changé d'avis pendant l'appel. Une
+      // question qui ne correspond pas au thème est **ignorée** — elle
+      // ne doit jamais être affichée à la place de la bonne question.
+      if (etat.theme !== theme) {
+        return;
+      }
+      this.questionCourante.set(etat);
+      if (etat.source === 'agent') {
+        return;
+      }
+    }
+    this.surveillerQuestion(theme, 0);
+  }
+
+  /** Relit la question contextuelle jusqu'à ce que l'agent réponde. */
+  private surveillerQuestion(theme: string, essai: number): void {
+    if (essai > 15 || typeof this.data.refreshInterviewContextQuestion !== 'function') {
+      return;
+    }
+    window.setTimeout(() => {
+      if (this.current().id !== theme) {
+        return;
+      }
+      void Promise.resolve(this.data.refreshInterviewContextQuestion(theme)).then((etat) => {
+        if (!etat || etat.theme !== theme) {
+          this.surveillerQuestion(theme, essai + 1);
+          return;
+        }
+        this.questionCourante.set(etat);
+        if (etat.source !== 'agent') {
+          this.surveillerQuestion(theme, essai + 1);
+        }
+      });
+    }, 2000);
+  }
 
   /**
    * Échappatoire : le thème peut être passé sans réponse. L’entretien se
@@ -724,6 +823,8 @@ export class InterviewPage {
     this.index.set(next);
     this.statuses.update((map) => ({ ...map, [script[next].id]: 'EN_COURS' }));
     this.messages.update((list) => [...list, this.aiMessage(script[next].prompt)]);
+    this.questionCourante.set(undefined);
+    void this.demanderQuestionServeur(script[next].id);
   }
 
   /**
@@ -822,6 +923,8 @@ export class InterviewPage {
     this.result.set(undefined);
     this.savedByServer.set(false);
     this.saveError.set('');
+    this.questionCourante.set(undefined);
+    void this.demanderQuestionServeur(this.script()[0].id);
   }
 
   private buildDiagnostic(): void {

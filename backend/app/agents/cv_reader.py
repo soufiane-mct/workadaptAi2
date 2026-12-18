@@ -242,11 +242,19 @@ def _coder_les_outils(contenu: dict[str, Any]) -> dict[str, Any]:
     return contenu
 
 
-def extraction(session: Session, employee_id: str) -> dict[str, Any] | None:
+def extraction(
+    session: Session, employee_id: str, *, pseudonymiser: bool = True
+) -> dict[str, Any] | None:
     """Extraction produite par l'agent, restaurée et codée par le serveur.
 
     Renvoie `None` tant que l'agent n'a rien produit : mieux vaut pas de
     contenu qu'un contenu vide présenté comme une lecture.
+
+    `pseudonymiser` vaut `True` par défaut : les valeurs réelles sont
+    restaurées, pour que le collaborateur relise **son** document. Un agent
+    qui doit transmettre ce contenu à un fournisseur externe demande
+    `pseudonymiser=False` : les jetons `[PERSONNE_1]` restent en place, et
+    aucun nom ne sort du serveur.
     """
     travail = dernier_travail(
         session,
@@ -259,8 +267,10 @@ def extraction(session: Session, employee_id: str) -> dict[str, Any] | None:
     resultat = resultat_de(session, travail)
     if resultat.contenu is None:
         return None
-    table = _table_de_restauration(dict(travail.payload or {}))
-    contenu = _restaurer(dict(resultat.contenu), table)
+    contenu = dict(resultat.contenu)
+    if pseudonymiser:
+        table = _table_de_restauration(dict(travail.payload or {}))
+        contenu = _restaurer(contenu, table)
     contenu = _coder_les_outils(contenu)
     return {
         "experiences": list(contenu.get("experiences") or []),

@@ -659,6 +659,96 @@ def test_une_reponse_solide_reussit_et_donne_un_certificat(session) -> None:
     assert certificat.criteria
 
 
+def test_le_certificat_delivre_porte_toujours_un_dossier(session) -> None:
+    """Un certificat délivré porte **toujours** un dossier.
+
+    Le dossier est d'abord rédigé par les règles du serveur : même sans
+    agent, même sans transfert autorisé, le certificat décrit ce qui a été
+    attesté. C'est le dossier de l'agent, s'il arrive, qui le remplace.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    rapport = remettre(
+        entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST")
+    )
+    issue = finaliser(entetes, epreuve)
+
+    session.expire_all()
+    certificat = session.get(Certificate, UUID(issue["certificate_id"]))
+    assert certificat is not None
+    dossier = certificat.dossier or {}
+    assert dossier
+    assert dossier["resume"]
+    assert dossier["perimetre"]
+    assert dossier["niveau"]
+    assert dossier["limites"]
+    assert dossier["preuves"]
+    # Le dossier ne décrit que des faits mesurés par le serveur.
+    assert str(int(rapport["score"])) in dossier["resume"]
+    assert dossier["origin"] in ("DETERMINISTE", "AGENT")
+
+
+def test_le_dossier_du_serveur_ne_depend_d_aucun_agent(session) -> None:
+    """Le dossier des règles du serveur se construit sans l'agent.
+
+    C'est ce qui garantit qu'un certificat n'est jamais délivré « sans
+    dossier » : le dossier existe avant que l'agent ne soit sollicité.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "KNOWLEDGE_TEST"))
+    issue = finaliser(entetes, epreuve)
+
+    session.expire_all()
+    certificat = session.get(Certificate, UUID(issue["certificate_id"]))
+    assert certificat is not None
+    dossier = certificat.dossier or {}
+    assert dossier["origin"] == "DETERMINISTE"
+    # Aucun travail de l'agent n'est nécessaire pour que le dossier existe.
+    preuve = dossier["preuves"][0]
+    assert preuve["preuve"]
+    assert preuve["portee"]
+
+
+def test_la_relecture_qualitative_est_exposee_par_le_serveur(session) -> None:
+    """La route de relecture est explicite, même quand rien n'a été produit.
+
+    Le collaborateur doit savoir **ce qui** l'arrête : rien n'est présenté
+    comme une analyse qui n'a pas eu lieu.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+    epreuve = ouvrir_epreuve(entetes, request, "CASE_ANALYSIS")
+    remettre(entetes, epreuve, reponses_solides(bareme(session, epreuve), "CASE_ANALYSIS"))
+
+    reponse = client.get(
+        f"/api/v1/evaluations/epreuves/{epreuve['id']}/relecture", headers=entetes
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["status"] in (
+        "NON_DEMANDE",
+        "EN_ATTENTE",
+        "EN_COURS",
+        "PRET",
+        "INDISPONIBLE",
+    )
+    assert corps["message"]
+    # Le rapport porte la note du serveur : la relecture ne la remplace pas.
+    rapport = client.get(
+        f"/api/v1/evaluations/epreuves/{epreuve['id']}/rapport", headers=entetes
+    ).json()
+    assert rapport["score"] >= 0
+    assert rapport["decision"] in ("REUSSI", "ECHOUE")
+
+
 def test_le_score_est_une_moyenne_ponderee_sur_cent(session) -> None:
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()

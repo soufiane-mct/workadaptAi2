@@ -208,12 +208,21 @@ def test_les_exigences_sont_lues_par_competence(session, competence) -> None:
 
 
 def test_une_competence_sans_registre_n_est_pas_surveillee(session) -> None:
-    """Le serveur ne devine pas une adresse de registre."""
+    """Le serveur ne devine pas une adresse de registre.
+
+    La veille porte désormais **tout le référentiel professionnel** : une
+    compétence déclarée n'a pas besoin d'être suivie pour que le marché
+    soit observé. Mais une compétence **sans registre déclaré** n'est
+    jamais surveillée : le serveur n'invente pas d'adresse.
+    """
     session.add(Skill(code="inconnu", label="Compétence inconnue", category="Autre"))
     session.commit()
 
     assert market.requetes_pour_competence("inconnu") == []
-    assert market.competences_veille(session) == []
+    surveillees = {entree["code"] for entree in market.competences_veille(session)}
+    assert "inconnu" not in surveillees
+    for entree in market.competences_veille(session):
+        assert entree["requetes"], f"« {entree['code']} » est surveillée sans registre"
 
 
 def test_les_registres_declares_sont_interrogeables() -> None:

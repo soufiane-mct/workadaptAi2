@@ -13,8 +13,11 @@ import {
   DataSource,
   DrillVerdict,
   EvaluationMethod,
+  EvaluationOrigin,
   EvaluationRecord,
+  EvaluationRelecture,
   EvaluationReport,
+  InterviewContextQuestion,
   InterviewRelance,
   InterviewSession,
   InterviewStep,
@@ -32,6 +35,7 @@ import {
   SkillTrendSeries,
   TeamMemberProfile,
   TeamMemberSkill,
+  TechSignal,
   TrainingFormat,
   TrainingNeed,
   TrainingProgram,
@@ -61,6 +65,7 @@ import {
   toEvaluation,
   toGap,
   toHistoryEntry,
+  toInterviewContextQuestion,
   toInterviewRelance,
   toInterviewSession,
   toKpi,
@@ -81,6 +86,7 @@ import {
   toSkillTrend,
   toTeamMember,
   toTeamReport,
+  toTechSignal,
   toTrainingNeed,
   toTrainingRequest,
   toTutorConversation,
@@ -128,6 +134,8 @@ export class ServerDataService {
   private readonly _agentCv = signal<AgentCvStatus | undefined>(undefined);
   /** État de la dernière relance d'entretien demandée ou relue. */
   private readonly _relance = signal<InterviewRelance | undefined>(undefined);
+  /** État de la dernière question contextuelle d'entretien demandée ou relue. */
+  private readonly _question = signal<InterviewContextQuestion | undefined>(undefined);
   private readonly _skills = signal<SkillEstimate[]>([]);
   private readonly _history = signal<SkillHistoryEntry[]>([]);
   private readonly _gaps = signal<SkillGap[]>([]);
@@ -143,6 +151,8 @@ export class ServerDataService {
   private readonly _evaluations = signal<EvaluationRecord[]>([]);
   private readonly _reports = signal<EvaluationReport[]>([]);
   private readonly _certificates = signal<Certificate[]>([]);
+  /** Signaux de veille technologique, projetés par le serveur. */
+  private readonly _techSignals = signal<TechSignal[]>([]);
   /** Compétences suivies des membres de l'équipe, lues sur l'espace d'encadrement. */
   private readonly _teamSkills = signal<TeamMemberSkill[]>([]);
   /** Collaborateurs directs de l'encadrant, avec leur identité professionnelle. */
@@ -173,6 +183,8 @@ export class ServerDataService {
   readonly agentCv = this._agentCv.asReadonly();
   /** État de la dernière relance d'entretien. */
   readonly relance = this._relance.asReadonly();
+  /** État de la dernière question contextuelle d'entretien. */
+  readonly question = this._question.asReadonly();
   readonly skills = this._skills.asReadonly();
   readonly skillHistory = this._history.asReadonly();
   readonly gaps = this._gaps.asReadonly();
@@ -189,6 +201,14 @@ export class ServerDataService {
   readonly evaluations = this._evaluations.asReadonly();
   readonly evaluationReports = this._reports.asReadonly();
   readonly certificates = this._certificates.asReadonly();
+  /**
+   * Signaux de veille technologique.
+   *
+   * Ils sont **projetés par le serveur** à partir des exigences de marché
+   * réellement consultées : l'interface ne les fabrique pas, et ne
+   * recompose ni leur pertinence ni leur provenance.
+   */
+  readonly techSignals = this._techSignals.asReadonly();
   /**
    * Compétences des membres de l'équipe.
    *
@@ -300,6 +320,7 @@ export class ServerDataService {
       demandes,
       certificats,
       entretien,
+      signaux,
     ] = await Promise.all([
       this.api.profile(),
       this.api.consent(),
@@ -311,6 +332,7 @@ export class ServerDataService {
       this.api.trainingRequests(),
       this.api.certificates(),
       this.api.interview(),
+      this.api.techSignals(),
     ]);
 
     this._profile.set(toProfile(profil, consent));
@@ -332,6 +354,9 @@ export class ServerDataService {
     );
     this._certificates.set(
       certificats.map((certificat) => toCertificate(certificat, this.employeeName())),
+    );
+    this._techSignals.set(
+      signaux.map((signal) => toTechSignal(signal, employeeId)),
     );
     this._interviewScript.set(
       entretien.script.map((etape) => ({
@@ -997,6 +1022,35 @@ export class ServerDataService {
   }
 
   /**
+   * Relecture qualitative des réponses libres, et son état.
+   *
+   * L'information vient du **serveur** : l'interface ne recompose jamais
+   * une appréciation, et ne présente jamais une relecture absente comme
+   * une analyse.
+   */
+  async evaluationRelecture(evaluationId: string): Promise<EvaluationRelecture> {
+    const relecture = await this.api.evaluationRelecture(evaluationId);
+    return {
+      status: relecture.status,
+      message: relecture.message,
+      codeErreur: relecture.code_erreur ?? null,
+      items: (relecture.items ?? []).map((item) => ({
+        item: item.item,
+        verdict: (item.verdict ?? 'PARTIEL') as 'SOLIDE' | 'PARTIEL' | 'INSUFFISANT',
+        resume: item.resume,
+        pointsForts: item.points_forts ?? [],
+        pointsAameliorer: item.points_a_ameliorer ?? [],
+        citations: (item.citations ?? []).map((citation) => ({
+          extrait: citation.extrait,
+        })),
+      })),
+      origin: (relecture.origin ?? null) as EvaluationOrigin | null,
+      model: relecture.model ?? null,
+      generatedAt: relecture.generated_at ?? null,
+    };
+  }
+
+  /**
    * Relit l'épreuve dont la composition est en cours.
    *
    * Une épreuve confiée à un agent passe par le statut `GENERATION` : le
@@ -1119,6 +1173,53 @@ export class ServerDataService {
   }
 
   /**
+   * Signaux de veille technologique, relus sur le serveur.
+   *
+   * Le serveur **projette** les exigences de marché réelles sur les
+   * compétences du collaborateur : l'interface ne fabrique aucun signal,
+   * et ne recalcule pas la pertinence.
+   */
+  async refreshTechSignals(): Promise<TechSignal[]> {
+    const signaux = await this.tryOrUndefined(() => this.api.techSignals());
+    if (!signaux) {
+      return this._techSignals();
+    }
+    const employeeId = this.employeeId();
+    const convertis = signaux.map((signal) => toTechSignal(signal, employeeId));
+    this._techSignals.set(convertis);
+    return convertis;
+  }
+
+  /**
+   * Transforme un signal en écart actionnable.
+   *
+   * Le serveur produit l'écart : il porte la source réellement consultée,
+   * et le niveau que le collaborateur porte déjà dans son profil. L'interface
+   * ne fabrique aucun écart — elle relaît le verdict du serveur.
+   */
+  async promoteTechSignal(signalId: string): Promise<SkillGap | undefined> {
+    const ecart = await this.tryOrUndefined(() => this.api.promoteTechSignal(signalId));
+    if (!ecart) {
+      return undefined;
+    }
+    await this.refreshGaps();
+    await this.refreshTechSignals();
+    return this._gaps().find((item) => item.id === ecart.id);
+  }
+
+  /** Écarte un signal : il ne produira ni écart, ni formation. */
+  async dismissTechSignal(signalId: string): Promise<TechSignal | undefined> {
+    const signal = await this.tryOrUndefined(() => this.api.dismissTechSignal(signalId));
+    if (!signal) {
+      return undefined;
+    }
+    this._techSignals.update((signaux) =>
+      signaux.filter((item) => item.id !== signal.id),
+    );
+    return toTechSignal(signal, this.employeeId());
+  }
+
+  /**
    * Demande une relance contextuelle au serveur.
    *
    * Le serveur reste l'autorité : il compte les relances, refuse la
@@ -1143,6 +1244,34 @@ export class ServerDataService {
     const relance = toInterviewRelance(etat);
     this._relance.set(relance);
     return relance;
+  }
+
+  /**
+   * Demande au serveur la question contextuelle d'un thème.
+   *
+   * Le serveur choisit le chemin de transfert : s'il n'est pas autorisé,
+   * il ne dépose aucun travail et sert la question du questionnaire, en
+   * le disant.
+   */
+  async requestInterviewContextQuestion(theme: string): Promise<InterviewContextQuestion | undefined> {
+    const etat = await this.tryOrUndefined(() => this.api.requestInterviewContextQuestion(theme));
+    if (!etat) {
+      return undefined;
+    }
+    const question = toInterviewContextQuestion(etat);
+    this._question.set(question);
+    return question;
+  }
+
+  /** État de la question contextuelle d'un thème, sans rien déclencher. */
+  async refreshInterviewContextQuestion(theme: string): Promise<InterviewContextQuestion | undefined> {
+    const etat = await this.tryOrUndefined(() => this.api.interviewContextQuestion(theme));
+    if (!etat) {
+      return undefined;
+    }
+    const question = toInterviewContextQuestion(etat);
+    this._question.set(question);
+    return question;
   }
 
   /** Suspend ou rétablit un consentement ; la trace est conservée côté serveur. */

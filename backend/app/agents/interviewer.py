@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.base import (
@@ -32,6 +33,8 @@ from app.agents.base import (
     dernier_travail,
     resultat_de,
 )
+from app.models import EmployeeProfile
+from app.models.enums import Domain
 from app.services import interview, redaction
 from app.worker import deposer
 
@@ -66,6 +69,27 @@ def _themes_relances(session: Session, employee_id: str) -> dict[str, int]:
     return interview.relances_par_theme(session, employee_id)
 
 
+def _domaine(session: Session, employee_id: str) -> Domain | None:
+    """Métier du collaborateur, tel que le serveur l'a enregistré.
+
+    C'est lui qui détermine le questionnaire, les mots-clés et le contexte
+    métier remis à l'agent. Un profil sans métier reste servi par le
+    questionnaire par défaut : aucun métier n'est inventé.
+    """
+    profil = session.scalar(
+        select(EmployeeProfile).where(EmployeeProfile.employee_id == employee_id).limit(1)
+    )
+    if profil is None:
+        return None
+    domaine = profil.domain
+    if isinstance(domaine, Domain):
+        return domaine
+    try:
+        return Domain(str(domaine))
+    except ValueError:
+        return None
+
+
 def preparer_charge(
     employee_id: str,
     theme: str,
@@ -73,6 +97,9 @@ def preparer_charge(
     relances_precedentes: int,
     *,
     donnees_reelles: bool = True,
+    domaine: Domain | None = None,
+    question_theme: str | None = None,
+    mots_cles: tuple[str, ...] | list[str] = (),
 ) -> dict[str, Any]:
     """Charge utile de l'agent de relance.
 
@@ -93,6 +120,9 @@ def preparer_charge(
         "relances_precedentes": relances_precedentes,
         "max_relances": MAX_RELANCES,
         "donnees_reelles": donnees_reelles,
+        "domaine": domaine.value if isinstance(domaine, Domain) else "",
+        "question_du_theme": question_theme or "",
+        "mots_cles": [str(mot) for mot in mots_cles if str(mot).strip()],
     }
 
 
@@ -112,12 +142,17 @@ def deposer_relance(
     thème sont donc toujours deux travaux distincts.
     """
     relances = _themes_relances(session, employee_id).get(theme, 0)
+    domaine = _domaine(session, employee_id)
+    etape = interview.etape_par_id(theme, domaine)
     charge = preparer_charge(
         employee_id,
         theme,
         reponse,
         relances,
         donnees_reelles=donnees_reelles,
+        domaine=domaine,
+        question_theme=str((etape or {}).get("prompt") or ""),
+        mots_cles=tuple((etape or {}).get("keywords") or ()),
     )
     return deposer(
         session,
@@ -147,7 +182,9 @@ def relance_de(resultat: ResultatAgent) -> str | None:
     return question or None
 
 
-def relance_deterministe(theme: str, reponse: str) -> str:
+def relance_deterministe(
+    theme: str, reponse: str, domaine: Domain | None = None
+) -> str:
     """Relance déterministe, rappel des mots-clés du thème.
 
     C'est le **filet de sécurité** : quand l'agent est indisponible, la
@@ -155,7 +192,7 @@ def relance_deterministe(theme: str, reponse: str) -> str:
     du questionnaire, sans aucun modèle, et elle est **étiquetée** comme
     telle à l'écran.
     """
-    return interview.relance_deterministe(theme, reponse)
+    return interview.relance_deterministe(theme, reponse, domaine)
 
 
 def peut_relancer(session: Session, employee_id: str, theme: str) -> bool:
@@ -173,6 +210,7 @@ def _reponse(
     theme: str,
     reponse: str,
     relances: int,
+    domaine: Domain | None = None,
 ) -> dict[str, Any]:
     """Réponse de l'interface, pour un état d'agent donné.
 
@@ -198,7 +236,7 @@ def _reponse(
     if resultat.statut in (StatutAgent.EN_ATTENTE, StatutAgent.EN_COURS):
         return {
             "theme": theme,
-            "question": relance_deterministe(theme, reponse),
+            "question": relance_deterministe(theme, reponse, domaine),
             "source": "deterministe",
             "libelle": LIBELLE_DETERMINISTE,
             "statut": resultat.statut.value,
@@ -209,7 +247,7 @@ def _reponse(
         }
     return {
         "theme": theme,
-        "question": relance_deterministe(theme, reponse),
+        "question": relance_deterministe(theme, reponse, domaine),
         "source": "deterministe",
         "libelle": LIBELLE_DETERMINISTE,
         "statut": resultat.statut.value,
@@ -262,7 +300,7 @@ def demander_relance(
         donnees_reelles=donnees_reelles,
     )
     resultat = resultat_de(session, travail)
-    return _reponse(resultat, theme, reponse, relances + 1)
+    return _reponse(resultat, theme, reponse, relances + 1, _domaine(session, employee_id))
 
 
 def etat_relance(
@@ -286,7 +324,7 @@ def etat_relance(
             "code_erreur": None,
             "message": "Aucune relance n'a été demandée pour ce thème.",
         }
-    return _reponse(resultat, theme, reponse, relances)
+    return _reponse(resultat, theme, reponse, relances, _domaine(session, employee_id))
 
 
 def statut_lisible(resultat: ResultatAgent) -> str:

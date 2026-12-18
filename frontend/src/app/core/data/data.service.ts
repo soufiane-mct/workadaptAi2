@@ -20,9 +20,11 @@ import {
   EvaluationAnswers,
   EvaluationMethod,
   EvaluationRecord,
+  EvaluationRelecture,
   EvaluationReport,
   FORMAT_LABELS,
   GAP_LIFECYCLE_LABELS,
+  InterviewContextQuestion,
   InterviewRelance,
   InterviewSession,
   InterviewStep,
@@ -269,6 +271,10 @@ export class DataService {
   /** État de la dernière relance d'entretien demandée ou relue. */
   readonly relance = computed<InterviewRelance | undefined>(() =>
     this.server ? this.server.relance() : undefined,
+  );
+  /** État de la dernière question contextuelle d'entretien demandée ou relue. */
+  readonly question = computed<InterviewContextQuestion | undefined>(() =>
+    this.server ? this.server.question() : undefined,
   );
   readonly fullName = computed(() => {
     const profile = this.profile();
@@ -579,7 +585,21 @@ export class DataService {
     return this.collectionLastRun()?.status === 'FAILED';
   });
 
-  readonly techSignals = this.techWatchService.signals;
+  /**
+   * Signaux de veille technologique du collaborateur.
+   *
+   * En mode **serveur**, ce sont les signaux que le serveur a projetés à
+   * partir des exigences de marché réellement consultées : ils portent
+   * leur provenance complète. En mode **démonstration**, ce sont des
+   * fixtures isolées, stockées localement — et rien d'autre.
+   *
+   * L'interface ne fabrique jamais de signal : elle ne fait que nommer
+   * ce que le serveur a produit, ou ce que la vitrine de démonstration
+   * contient.
+   */
+  readonly techSignals = computed(() =>
+    this.server ? this.server.techSignals() : this.techWatchService.signals(),
+  );
   readonly notifications = computed(() =>
     this.server ? this.server.notifications() : this.notificationService.notifications(),
   );
@@ -1615,6 +1635,28 @@ export class DataService {
   }
 
   /**
+   * Relecture qualitative des réponses libres, et son état.
+   *
+   * L'information vient du **serveur**. En mode démonstration, la route
+   * n'existe pas : le service le dit franchement, plutôt que de fabriquer
+   * une appreciation.
+   */
+  evaluationRelecture(evaluationId: string): MaybePromise<EvaluationRelecture> {
+    if (this.server) {
+      return this.server.evaluationRelecture(evaluationId);
+    }
+    return Promise.resolve({
+      status: 'NON_DEMANDE',
+      message: 'La relecture de vos réponses n’est disponible qu’en mode serveur.',
+      codeErreur: null,
+      items: [],
+      origin: null,
+      model: null,
+      generatedAt: null,
+    });
+  }
+
+  /**
    * Relit l'épreuve dont la composition est en cours.
    *
    * L'épreuve passe par le statut `GENERATION` quand elle est confiée à
@@ -1678,12 +1720,55 @@ export class DataService {
     return this.server.purgeCollection();
   }
 
-  promoteSignal(signalId: string): { ok: boolean; message: string } {
+  /**
+   * Transforme un signal de veille en écart actionnable.
+   *
+   * En mode **serveur**, c'est le serveur qui produit l'écart : il porte
+   * la source réellement consultée, ses deux dates, et le niveau que le
+   * collaborateur porte déjà dans son profil. L'interface ne fabrique
+   * aucun écart — elle relaît le verdict, y compris le refus.
+   *
+   * En mode **démonstration**, l'écart est produit par les règles
+   * locales de la vitrine : c'est une simulation assumée, isolée du mode
+   * serveur.
+   */
+  promoteSignal(signalId: string): MaybePromise<{ ok: boolean; message: string }> {
+    if (this.server) {
+      return this.server
+        .promoteTechSignal(signalId)
+        .then((ecart) =>
+          ecart
+            ? {
+                ok: true,
+                message: `Écart créé sur ${ecart.skillLabel}. Il reste à l’évaluer : un signal ne prouve pas la maîtrise.`,
+              }
+            : {
+                ok: false,
+                message: 'Le signal n’a pas pu être transformé en écart.',
+              },
+        )
+        .catch((error: unknown) => ({
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Le signal n’a pas pu être transformé en écart.',
+        }));
+    }
     return this.techWatchService.promote(signalId);
   }
 
-  dismissSignal(signalId: string): void {
+  /**
+   * Écarte un signal : il ne produira ni écart, ni formation.
+   *
+   * L'observation est **conservée** côté serveur : seul son état change.
+   */
+  dismissSignal(signalId: string): MaybePromise<void> {
+    if (this.server) {
+      return this.server.dismissTechSignal(signalId).then(() => undefined);
+    }
     this.techWatchService.dismiss(signalId);
+    return undefined;
   }
 
   markNotificationRead(id: string): MaybePromise<void> {
@@ -1765,6 +1850,28 @@ export class DataService {
   refreshRelance(theme: string): MaybePromise<InterviewRelance | undefined> {
     if (this.server) {
       return this.server.refreshRelance(theme);
+    }
+    return Promise.resolve(undefined);
+  }
+
+  /**
+   * Demande au serveur la question contextuelle d'un thème.
+   *
+   * Le serveur choisit le chemin de transfert : s'il n'est pas autorisé,
+   * il ne dépose aucun travail et sert la question du questionnaire, en
+   * le disant. En mode démonstration, la question locale reste affichée.
+   */
+  requestInterviewContextQuestion(theme: string): MaybePromise<InterviewContextQuestion | undefined> {
+    if (this.server) {
+      return this.server.requestInterviewContextQuestion(theme);
+    }
+    return Promise.resolve(undefined);
+  }
+
+  /** État de la question contextuelle d'un thème, sans rien déclencher. */
+  refreshInterviewContextQuestion(theme: string): MaybePromise<InterviewContextQuestion | undefined> {
+    if (this.server) {
+      return this.server.refreshInterviewContextQuestion(theme);
     }
     return Promise.resolve(undefined);
   }

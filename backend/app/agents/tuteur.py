@@ -105,6 +105,11 @@ def deposer_echange(
 
     Le travail est idempotent : le même message, sur la même conversation,
     ne déclenche pas deux appels.
+
+    L'historique transmis au modèle ne contient que les tours
+    **antérieurs** au message en cours : le message du collaborateur est
+    déjà porté par le champ `message`, et le voir deux fois dans la même
+    charge utile confuse le modèle sur ce qui vient d'être dit.
     """
     from app.worker import deposer
 
@@ -113,9 +118,15 @@ def deposer_echange(
         raise ValueError(f"Unité inconnue dans le parcours : « {unit_id} ».")
 
     tours = tutor.historique_recents(session, demande.id, unit_id)
+    # Le dernier tour est le message en cours : il a été écrit par le
+    # service HTTP, juste avant ce dépôt. Il n'appartient pas à
+    # l'historique.
+    anterieurs = tours
+    if tours and tours[-1].role == tutor.ROLE_COLLABORATEUR:
+        anterieurs = tours[:-1]
     historique = [
         {"role": tour.role, "contenu": tour.contenu}
-        for tour in tours
+        for tour in anterieurs
         if tour.role == tutor.ROLE_COLLABORATEUR or tour.role == tutor.ROLE_TUTEUR
     ]
     charge = preparer_charge(
@@ -125,7 +136,7 @@ def deposer_echange(
         message=message,
         exercice=unite.get("exercice"),
         reponses_precedentes=[
-            tour.contenu for tour in tours if tour.role == tutor.ROLE_COLLABORATEUR
+            tour.contenu for tour in anterieurs if tour.role == tutor.ROLE_COLLABORATEUR
         ][-5:],
         donnees_reelles=donnees_reelles,
     )

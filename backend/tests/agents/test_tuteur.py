@@ -37,8 +37,9 @@ from app.db.seed import EMPLOYEE_ID, seed
 from app.models import AgentJob, Skill, SkillGap
 from app.models.enums import Domain, GapBasis, TrainingFormat
 from app.services import training, tutor
+from app.services.llm.base import ReponseLLM
 from app.services.training import BuildContext, build_program, knowledge_for
-from app.worker import _construire_requete, SortieInvalide
+from app.worker import _construire_requete, executer, SortieInvalide
 
 #: Mot de passe du compte de démonstration de la graine.
 #:
@@ -85,6 +86,27 @@ def parcours(session, demande) -> dict:
     """
     programme = training.programme(session, demande.id)
     return dict(programme.content)
+
+
+@pytest.fixture
+def consentement_ia(session, demande):
+    """Le collaborateur autorise le transfert vers le fournisseur IA.
+
+    Le worker exige ce consentement **même sur une installation
+    synthétique** : un tour de conversation ne peut pas partir sans
+    l'accord explicite de la personne qui parle.
+    """
+    from app.models import Consent
+
+    consentement = session.scalar(
+        select(Consent).where(Consent.employee_id == EMPLOYEE_ID)
+    )
+    if consentement is None:
+        consentement = Consent(employee_id=EMPLOYEE_ID, collect=True)
+        session.add(consentement)
+    consentement.ai_transfer = True
+    session.commit()
+    return consentement
 
 
 def _demande_de_test() -> object:
@@ -369,8 +391,10 @@ def test_le_tour_du_collaborateur_est_ecrit_avant_l_appel(session, demande, parc
     job = session.scalar(select(AgentJob).where(AgentJob.agent_name == tuteur.AGENT))
     assert job is not None
     assert job.payload[tuteur.CLE_UNITE] == unite_id
-    # L'historique transmis au modèle porte déjà ce que le collaborateur a dit.
-    assert job.payload["historique"][0]["role"] == tutor.ROLE_COLLABORATEUR
+    # Le message en cours est porté par le champ `message`, et **pas**
+    # dupliqué dans l'historique : le modèle ne doit pas le lire deux fois.
+    assert job.payload["message"] == "Explique-moi le mécanisme de l'invalidation du cache."
+    assert job.payload["historique"] == []
 
 
 def test_l_applicateur_ecrit_le_tour_du_tuteur(session, demande, parcours) -> None:
@@ -411,3 +435,206 @@ def test_l_applicateur_ecrit_le_tour_du_tuteur(session, demande, parcours) -> No
     assert tour.indices == ["Commencez par le cache."]
     assert tour.comprehension == "SOLIDE"
     assert tour.exercice_supplementaire["prompt"]
+
+
+# --------------------------------------------------------------------------
+# La conversation de bout en bout : le worker répond, la conversation reprend
+# --------------------------------------------------------------------------
+
+
+class TuteurDouble:
+    """Fournisseur LLM doublé : produit une réponse conforme au schéma.
+
+    La réponse est **dérivée de la charge reçue** : le double reprend le
+    message du collaborateur et l'historique transmis, sans rien inventer
+    d'autre. Aucun appel ne part vers Groq.
+    """
+
+    def __init__(self) -> None:
+        self.appels: list = []
+        self.modele = "openai/gpt-oss-120b"
+
+    def completer(self, requete) -> ReponseLLM:
+        self.appels.append(requete)
+        charge = json.loads(requete.messages[1]["content"])
+        message = str(charge.get("message") or "")
+        tours = charge.get("historique") or []
+        reponse = (
+            f"Vous avez dit : {message}. "
+            f"Reprenons ce fil depuis {len(tours)} tour(s) deja echange(s), "
+            "et reliez-le a l'objectif de l'unite en cours."
+        )
+        return ReponseLLM(
+            contenu=json.dumps(
+                {
+                    "reponse": reponse,
+                    "indices": None,
+                    "exercice_supplementaire": None,
+                    "comprehension": "PARTIELLE",
+                    "question_suivante": None,
+                },
+                ensure_ascii=False,
+            ),
+            modele=self.modele,
+            tokens_entree=400,
+            tokens_sortie=120,
+            latence_ms=250,
+            cout_usd=0.0,
+        )
+
+
+def _echanger(
+    session,
+    demande,
+    parcours,
+    unite_id: str,
+    message: str,
+    fournisseur,
+) -> None:
+    """Un tour complet : le collaborateur écrit, le tuteur répond."""
+    tutor.enregistrer_tour(
+        session,
+        request_id=demande.id,
+        employee_id=EMPLOYEE_ID,
+        unit_id=unite_id,
+        role=tutor.ROLE_COLLABORATEUR,
+        contenu=message,
+    )
+    session.flush()
+    tuteur.deposer_echange(
+        session,
+        demande=demande,
+        programme=parcours,
+        unit_id=unite_id,
+        message=message,
+        donnees_reelles=False,
+    )
+    session.flush()
+    resultats = executer(session, fournisseur_llm=fournisseur, max_jobs=1)
+    assert resultats, "le travail du tuteur aurait dû être traité"
+    session.flush()
+
+
+def test_la_conversation_se_poursuit_tour_par_tour(
+    session, demande, parcours, consentement_ia
+) -> None:
+    """Deux échanges successifs : la conversation est **reprise**, pas recommencée.
+
+    C'est la règle centrale du tuteur : le second appel reçoit l'historique
+    du premier, et les quatre tours sont conservés dans l'ordre, avec des
+    rangs croissants.
+    """
+    unite_id = training.program_units(parcours)[0]["id"]
+    fournisseur = TuteurDouble()
+
+    _echanger(
+        session,
+        demande,
+        parcours,
+        unite_id,
+        "Explique-moi le mecanisme d'invalidation du cache.",
+        fournisseur,
+    )
+    _echanger(
+        session,
+        demande,
+        parcours,
+        unite_id,
+        "Et comment je le verifie sur mon poste ?",
+        fournisseur,
+    )
+
+    tours = tutor.historique(session, demande.id, unite_id)
+    assert [tour.role for tour in tours] == [
+        tutor.ROLE_COLLABORATEUR,
+        tutor.ROLE_TUTEUR,
+        tutor.ROLE_COLLABORATEUR,
+        tutor.ROLE_TUTEUR,
+    ]
+    assert [tour.sequence for tour in tours] == [1, 2, 3, 4]
+    assert tours[0].contenu.startswith("Explique-moi")
+    assert tours[3].agent_run_id is not None
+
+    # Le second appel porte l'historique du premier : la conversation
+    # **reprend** au lieu de repartir de zéro.
+    historique = fournisseur.appels[1].messages[1]["content"]
+    charge = json.loads(historique)
+    assert len(charge["historique"]) == 2
+    assert charge["historique"][0]["role"] == tutor.ROLE_COLLABORATEUR
+    assert charge["historique"][1]["role"] == tutor.ROLE_TUTEUR
+    assert "mecanisme d'invalidation" in charge["historique"][0]["contenu"]
+    # Le message en cours n'est pas dupliqué dans l'historique : il est
+    # porté par le champ `message`.
+    assert charge["message"] == "Et comment je le verifie sur mon poste ?"
+    assert all(
+        tour["contenu"] != charge["message"] for tour in charge["historique"]
+    )
+
+
+def test_le_tour_du_tuteur_est_relu_apres_rechargement(
+    session, demande, parcours, consentement_ia
+) -> None:
+    """La conversation est relue **depuis la base**, et pas reconstruite.
+
+    Une nouvelle session relit exactement les mêmes tours : c'est ce qui
+    permet au collaborateur de retrouver son exchange après un rechargement
+    de page.
+    """
+    unite_id = training.program_units(parcours)[0]["id"]
+    fournisseur = TuteurDouble()
+
+    _echanger(
+        session,
+        demande,
+        parcours,
+        unite_id,
+        "Une premiere question sur l'unite.",
+        fournisseur,
+    )
+
+    # Une seconde session lit la conversation de la première.
+    relus = tutor.historique(session, demande.id, unite_id)
+    assert len(relus) == 2
+    assert relus[0].role == tutor.ROLE_COLLABORATEUR
+    assert relus[1].role == tutor.ROLE_TUTEUR
+    assert relus[1].contenu
+
+
+def test_un_echec_du_tuteur_ne_perd_pas_le_tour_du_collaborateur(
+    session, demande, parcours, consentement_ia
+) -> None:
+    """Un refus du modèle laisse la conversation intacte.
+
+    Le collaborateur voit ce qu'il a écrit : un tour ne disparaît jamais,
+    et le parcours n'est jamais altéré par un échec du tuteur.
+    """
+    unite_id = training.program_units(parcours)[0]["id"]
+
+    class TuteurRefuse:
+        """Fournisseur qui produit une sortie hors contrat."""
+
+        modele = "openai/gpt-oss-120b"
+
+        def completer(self, requete) -> ReponseLLM:
+            return ReponseLLM(
+                contenu=json.dumps({"reponse": "court"}),
+                modele=self.modele,
+                tokens_entree=10,
+                tokens_sortie=5,
+                latence_ms=10,
+                cout_usd=0.0,
+            )
+
+    _echanger(
+        session,
+        demande,
+        parcours,
+        unite_id,
+        "Une question qui restera sans reponse.",
+        TuteurRefuse(),
+    )
+
+    tours = tutor.historique(session, demande.id, unite_id)
+    assert len(tours) == 1
+    assert tours[0].role == tutor.ROLE_COLLABORATEUR
+    assert tours[0].contenu == "Une question qui restera sans reponse."

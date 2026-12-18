@@ -229,8 +229,12 @@ def purger(
                     target="donnees de l'entreprise",
                     detail=rapport.resume(),
                 )
+            # La validation (flush) est faite **dans** le contexte de
+            # l'entreprise : le journal d'audit porte son organisation, et
+            # une purge lancee par le worker hors de tout contexte ne leve
+            # pas `TenantNonDefini`.
+            session.flush()
 
-    session.flush()
     return rapport_globaux
 
 

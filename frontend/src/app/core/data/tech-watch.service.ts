@@ -8,11 +8,16 @@ import { ProfileService } from './profile.service';
 import { INITIAL_TECH_SIGNALS } from './mock-data';
 
 /**
- * Veille technologique (agent dédié, CDC §9.3).
+ * Veille technologique — **mode démonstration uniquement**.
  *
- * La veille ne crée pas de formation : elle propose un signal, que
- * l'employé ou son superviseur peut transformer en écart à traiter. Les
- * signaux sont stockés dans l'espace du collaborateur concerné.
+ * Ce service ne fait que tenir la vitrine : les signaux y sont des
+ * **fixtures isolées**, stockées dans l'espace local du navigateur. En
+ * mode serveur, le service correspondant est
+ * `ServerDataService`, et la projection des exigences de marché réelles
+ * est faite par le serveur — jamais ici.
+ *
+ * La veille ne crée pas de formation : elle propose un signal, que le
+ * collaborateur peut transformer en écart à traiter ou écarter.
  */
 @Injectable({ providedIn: 'root' })
 export class TechWatchService {
@@ -31,13 +36,21 @@ export class TechWatchService {
   );
 
   readonly highRelevance = computed(() =>
-    this.signals().filter((signal) => signal.relevance === 'HAUTE'),
+    this.signals().filter((signal) => signal.relevanceLabel === 'HAUTE'),
   );
 
-  readonly byMaturity = computed(() => ({
-    emergent: this.signals().filter((signal) => signal.maturity === 'EMERGENTE').length,
-    adoption: this.signals().filter((signal) => signal.maturity === 'ADOPTION').length,
-    mature: this.signals().filter((signal) => signal.maturity === 'MATURE').length,
+  /**
+   * Répartition des signaux par **nature** de l'exigence de marché.
+   *
+   * La nature est ce que la veille a établi : une technologie, un outil,
+   * une pratique, un cadre. Elle remplace l'ancienne « maturité », qui
+   * n'était pas une donnée sourcée.
+   */
+  readonly byNature = computed(() => ({
+    technologie: this.signals().filter((signal) => signal.nature === 'TECHNOLOGIE').length,
+    outil: this.signals().filter((signal) => signal.nature === 'OUTIL').length,
+    pratique: this.signals().filter((signal) => signal.nature === 'PRATIQUE').length,
+    cadre: this.signals().filter((signal) => signal.nature === 'CADRE').length,
   }));
 
   bySkill(code: string): TechSignal[] {
@@ -63,9 +76,9 @@ export class TechWatchService {
       id: `ev-tw-${signal.id}`,
       at: new Date().toISOString(),
       source: 'TECH_WATCH',
-      statement: `${signal.technology} — ${signal.category} : ${signal.why}`,
+      statement: `${signal.title} — ${signal.nature} : ${signal.summary}`,
       observed: false,
-      confidence: 0.6,
+      confidence: signal.relevance,
     };
 
     const gap = this.gapService.createFromSignal({
@@ -74,15 +87,22 @@ export class TechWatchService {
       skillLabel: signal.skillLabel,
       currentLevel: 25,
       targetLevel: 60,
-      confidence: 0.6,
-      inference: `Règle serveur : la veille identifie ${signal.technology} comme pertinente (${signal.relevance.toLowerCase()}). Aucune pratique observée pour l’instant : le niveau est estimé bas et devra être confirmé par une évaluation.`,
+      confidence: signal.relevance,
+      inference: `Règle serveur : la veille signale « ${signal.title} » comme exigence de marché (pertinence ${signal.relevanceLabel.toLowerCase()}). Aucune pratique observée pour l’instant : le niveau est estimé bas et devra être confirmé par une évaluation.`,
       evidence,
     });
+
+    this._signals.update((signals) =>
+      signals.map((item) =>
+        item.id === signal.id ? { ...item, status: 'PROMU' as const, hasGap: true } : item,
+      ),
+    );
+    this.persist();
 
     this.notifications.notify({
       type: 'GAP_DETECTED',
       title: `Écart proposé depuis la veille : ${signal.skillLabel}`,
-      message: `${signal.technology} a été transformé en écart à traiter. Une évaluation confirmera le niveau réel.`,
+      message: `${signal.title} a été transformé en écart à traiter. Une évaluation confirmera le niveau réel.`,
       audience: ['EMPLOYEE', 'MANAGER'],
       link: `/app/ecarts/${gap.id}`,
       employeeId: signal.employeeId,
@@ -92,7 +112,7 @@ export class TechWatchService {
       actor: 'Agent de veille technologique',
       action: 'Signal transformé en écart',
       target: signal.id,
-      detail: `${signal.technology} → écart ${signal.skillCode}.`,
+      detail: `${signal.title} → écart ${signal.skillCode}.`,
     });
 
     return { ok: true, message: `Écart créé sur ${signal.skillLabel}.` };

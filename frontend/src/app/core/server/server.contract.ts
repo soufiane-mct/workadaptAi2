@@ -206,6 +206,25 @@ export interface ServerInterviewRelance {
   message?: string | null;
 }
 
+/** Source utilisée par l'agent pour formuler une question d'entretien. */
+export interface ServerInterviewAncrage {
+  source: string;
+  extrait: string;
+}
+
+/** État de la question contextuelle d'un thème d'entretien. */
+export interface ServerInterviewQuestion {
+  theme: string;
+  question: string;
+  source: string;
+  libelle: string;
+  statut: string;
+  code_erreur?: string | null;
+  message?: string | null;
+  elements_attendus: string[];
+  ancrages: ServerInterviewAncrage[];
+}
+
 /** Étape du questionnaire d'entretien, décidée par le serveur. */
 export interface ServerInterviewStep {
   id: string;
@@ -297,8 +316,39 @@ export interface ServerGap {
   detected_at: string;
 }
 
-/** Compte rendu d'une purge volontaire des données de collecte. */
-export interface ServerPurgeReport {
+/**
+ * Signal de veille technologique, tel que le serveur le sert.
+ *
+ * La provenance est complète : la source, son adresse, la date de
+ * **publication** et la date de **consultation**. La pertinence est
+ * calculée par le serveur — l'interface ne fait que nommer la valeur
+ * qu'il reçoit.
+ */
+export interface ServerTechSignal {
+  id: string;
+  employee_id: string;
+  title: string;
+  summary: string;
+  source?: string | null;
+  url?: string | null;
+  relevance: number;
+  relevance_label: string;
+  skill_code: string;
+  skill_label: string;
+  nature: string;
+  importance: string;
+  explicite?: string;
+  source_title?: string;
+  source_date?: string | null;
+  retrieved_at?: string | null;
+  detected_at: string;
+  status: string;
+  suggested_formats?: string[];
+  has_gap?: boolean;
+  market_requirement_id?: string | null;
+}
+
+/** Compte rendu d'une purge volontaire des données de collecte. */export interface ServerPurgeReport {
   employee_id: string;
   total_supprime: number;
   evenements_supprimes: number;
@@ -741,6 +791,32 @@ export interface ServerEvaluationRecord {
 }
 
 /**
+ * Relecture qualitative des réponses libres, et son état.
+ *
+ * Le `status` dit ce qui s'est passé : `NON_DEMANDE`, `EN_ATTENTE`,
+ * `EN_COURS`, `PRET` ou `INDISPONIBLE`. Le repli est **explicite** : rien
+ * n'est présenté comme une lecture qui n'a pas eu lieu.
+ */
+export interface ServerEvaluationRelecture {
+  status: string;
+  message: string;
+  code_erreur?: string | null;
+  job_id?: string | null;
+  termine_le?: string | null;
+  items: {
+    item: string;
+    verdict: string;
+    resume: string;
+    points_forts: string[];
+    points_a_ameliorer: string[];
+    citations: { extrait: string }[];
+  }[];
+  origin?: string | null;
+  model?: string | null;
+  generated_at?: string | null;
+}
+
+/**
  * Résultat d'évaluation d'un membre de l'équipe.
  *
  * L'épreuve et sa correction sont livrées ensemble : l'encadrant lit le
@@ -1168,6 +1244,18 @@ export abstract class ServerApi {
   /** État courant d'une relance, sans rien déclencher. */
   abstract relance(theme: string): Promise<ServerInterviewRelance>;
 
+  /**
+   * Demande la question contextuelle d'un thème d'entretien.
+   *
+   * Le serveur choisit le chemin de transfert : s'il n'est pas autorisé,
+   * il ne dépose aucun travail et sert la question du questionnaire, en
+   * le disant.
+   */
+  abstract requestInterviewContextQuestion(theme: string): Promise<ServerInterviewQuestion>;
+
+  /** État de la question contextuelle d'un thème, sans rien déclencher. */
+  abstract interviewContextQuestion(theme: string): Promise<ServerInterviewQuestion>;
+
   abstract consent(): Promise<ServerConsent>;
 
   abstract updateConsent(patch: {
@@ -1355,7 +1443,36 @@ export abstract class ServerApi {
    */
   abstract evaluationOrigin(evaluationId: string): Promise<ServerEvaluationOrigin>;
 
+  /**
+   * Relecture qualitative des réponses libres, et son état.
+   *
+   * Le serveur est seul juge de cette information : l'interface ne la
+   * recompose pas, et ne présente jamais une appreciation absente comme
+   * une analyse.
+   */
+  abstract evaluationRelecture(evaluationId: string): Promise<ServerEvaluationRelecture>;
+
   abstract finalizeEvaluation(evaluationId: string): Promise<ServerFinalization>;
+
+  /**
+   * Signaux de veille technologique du collaborateur connecté.
+   *
+   * Chaque signal porte sa provenance complète : la source, son adresse,
+   * la date de publication et la date de consultation. La pertinence est
+   * **décrite par le serveur** : l'interface ne la recalcule pas.
+   */
+  abstract techSignals(): Promise<ServerTechSignal[]>;
+
+  /**
+   * Transforme un signal en écart actionnable.
+   *
+   * Le serveur produit l'écart : il porte la source réellement consultée,
+   * et le niveau que le collaborateur porte déjà dans son profil.
+   */
+  abstract promoteTechSignal(signalId: string): Promise<ServerGap>;
+
+  /** Écarte un signal : il ne produira ni écart, ni formation. */
+  abstract dismissTechSignal(signalId: string): Promise<ServerTechSignal>;
 
   abstract certificates(): Promise<ServerCertificate[]>;
 
