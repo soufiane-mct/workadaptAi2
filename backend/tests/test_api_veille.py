@@ -177,6 +177,8 @@ def test_une_veille_reelle_est_bloquee_sans_zdr(session, monkeypatch) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "llm_allow_real_data", False)
+    # Organisation réelle : le chemin synthétique n'est pas ouvert.
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
     seed(session, MOT_DE_PASSE)
 
     reponse = client.post(
@@ -190,6 +192,94 @@ def test_une_veille_reelle_est_bloquee_sans_zdr(session, monkeypatch) -> None:
     assert corps["bloque"] == "DONNEES_REELLES_BLOQUEES"
     assert corps["lots"] == 0
     assert corps["jobs"] == []
+
+
+def _observation(session, outil: str = "terraform") -> None:
+    """Observation réelle du collecteur : un outil hors catalogue candidat."""
+    from datetime import UTC, datetime
+
+    from app.models import CollectionEvent
+    from app.models.enums import CollectionEventType, CollectionSource
+
+    session.add(
+        CollectionEvent(
+            employee_id="emp-t8-001",
+            event_id=f"evt-veille-{outil}",
+            source=CollectionSource.COLLECTOR,
+            event_type=CollectionEventType.APP_USAGE,
+            occurred_at=datetime.now(UTC),
+            label=f"{outil} — 1 h 00 d'activité",
+            detail="Activité de bureau relevée par le collecteur local.",
+            skill_codes=[],
+            observed=True,
+            confidence=0.6,
+            proof="Collecteur local",
+            payload={"app": {"tool": outil, "name": outil}},
+        )
+    )
+    session.flush()
+
+
+def test_la_veille_en_organisation_synthetique_depose_une_charge_synthetique(
+    session,
+) -> None:
+    """Organisation déclarée synthétique : la veille part sans exiger la ZDR."""
+    from sqlalchemy import select
+
+    from app.core.config import settings
+    from app.models import AgentJob
+
+    assert settings.llm_allow_real_data is False
+    seed(session, MOT_DE_PASSE)
+    _observation(session)
+    session.commit()
+
+    reponse = client.post(
+        "/api/v1/admin/veille/lancer",
+        headers=connexion(EMAIL_ADMIN),
+        json={"requetes_web": []},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["bloque"] is None
+    assert corps["lots"] >= 1
+    assert len(corps["jobs"]) == corps["lots"]
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "watch")).all()
+    assert travaux
+    assert all(travail.payload["donnees_reelles"] is False for travail in travaux)
+
+
+def test_la_veille_en_organisation_reelle_avec_zdr_depose_une_charge_reelle(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle avec ZDR : la charge est marquée réelle."""
+    from sqlalchemy import select
+
+    from app.core.config import settings
+    from app.models import AgentJob
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    _observation(session)
+    session.commit()
+
+    reponse = client.post(
+        "/api/v1/admin/veille/lancer",
+        headers=connexion(EMAIL_ADMIN),
+        json={"requetes_web": []},
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["bloque"] is None
+    assert corps["lots"] >= 1
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "watch")).all()
+    assert travaux
+    assert all(travail.payload["donnees_reelles"] is True for travail in travaux)
 
 
 def test_l_etat_dit_que_la_recherche_par_mot_cle_est_indisponible(session, monkeypatch) -> None:

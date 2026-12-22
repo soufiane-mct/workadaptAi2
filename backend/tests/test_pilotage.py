@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 
 from app.db.seed import EMPLOYEE_ID, seed
 from app.main import app
-from app.models import AuditEntry, Evaluation, Notification
+from app.models import AgentJob, AuditEntry, Evaluation, Notification
 from app.models.enums import AppNotificationType, GapLifecycle
 
 client = TestClient(app)
@@ -734,3 +734,116 @@ def test_les_notifications_de_formation_sont_adressees(session) -> None:
 
     total = session.scalar(select(func.count()).select_from(Notification))
     assert total is not None and total > 0
+
+
+# ---------------------------------------------------------------------------
+# Analyse quotidienne : le chemin de transfert est choisi par le serveur
+# ---------------------------------------------------------------------------
+
+
+def test_l_analyse_quotidienne_en_organisation_synthetique_depose_une_charge_synthetique(
+    session,
+) -> None:
+    """Organisation déclarée synthétique : l'analyse part sans exiger la ZDR."""
+    from app.core.config import settings
+
+    assert settings.llm_allow_real_data is False
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.post("/api/v1/rh/analyse-quotidienne", headers=entetes_rh())
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["bloque"] is None
+    assert corps["lots"] >= 1
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "analyst")).all()
+    assert travaux
+    assert all(travail.payload["donnees_reelles"] is False for travail in travaux)
+
+
+def test_l_analyse_quotidienne_en_organisation_reelle_reste_bloquee_sans_zdr(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle : sans rétention zéro, l'analyse n'est pas engagée."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    seed(session, MOT_DE_PASSE)
+
+    reponse = client.post("/api/v1/rh/analyse-quotidienne", headers=entetes_rh())
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["bloque"] == "DONNEES_REELLES_BLOQUEES"
+    assert corps["lots"] == 0
+    assert corps["jobs"] == []
+    session.expire_all()
+    assert session.scalars(select(AgentJob).where(AgentJob.agent_name == "analyst")).all() == []
+
+
+def test_l_analyse_quotidienne_en_organisation_reelle_avec_zdr_depose_une_charge_reelle(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle avec ZDR et accord : la charge est marquée réelle."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    accord = client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True},
+        headers=entetes,
+    )
+    assert accord.status_code == 200, accord.text
+
+    reponse = client.post("/api/v1/rh/analyse-quotidienne", headers=entetes_rh())
+
+    assert reponse.status_code == 200, reponse.text
+    corps = reponse.json()
+    assert corps["bloque"] is None
+    assert corps["lots"] >= 1
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "analyst")).all()
+    assert travaux
+    assert all(travail.payload["donnees_reelles"] is True for travail in travaux)
+
+
+def test_le_worker_transmet_le_chemin_synthetique_a_l_analyse_quotidienne(
+    session, monkeypatch
+) -> None:
+    """Le déclenchement planifié respecte le caractère synthétique de l'organisation."""
+    from app import worker
+    from app.core.config import settings
+
+    monkeypatch.setattr(worker, "DERNIER_ANALYSE", None)
+    assert settings.llm_allow_real_data is False
+    seed(session, MOT_DE_PASSE)
+
+    total = worker.declencher_analyse_quotidienne(session)
+
+    assert total >= 1
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "analyst")).all()
+    assert travaux
+    assert all(travail.payload["donnees_reelles"] is False for travail in travaux)
+
+
+def test_le_worker_ne_depose_rien_pour_une_organisation_reelle_sans_zdr(
+    session, monkeypatch
+) -> None:
+    """Le déclenchement planifié reste fail-closed pour une organisation réelle."""
+    from app import worker
+    from app.core.config import settings
+
+    monkeypatch.setattr(worker, "DERNIER_ANALYSE", None)
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    seed(session, MOT_DE_PASSE)
+
+    total = worker.declencher_analyse_quotidienne(session)
+
+    assert total == 0
+    session.expire_all()
+    assert session.scalars(select(AgentJob).where(AgentJob.agent_name == "analyst")).all() == []

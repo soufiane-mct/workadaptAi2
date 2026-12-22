@@ -315,4 +315,86 @@ describe('Adaptateur HTTP serveur', () => {
     await promesse;
     expect(jetons().accessToken()).toBe('access-2');
   });
+
+  it('expose les routes du collecteur ActivityWatch', async () => {
+    sessionComplete();
+
+    const statut = api().collectorStatus();
+    controller()
+      .expectOne((candidat) => chemin(candidat.url) === '/collecte/collecteur')
+      .flush({
+        active: false,
+        available: true,
+        consent: true,
+        started_at: null,
+        stopped_at: null,
+        last_attempt_at: null,
+        last_sync_at: null,
+        last_error: null,
+        device_id: 'activitywatch-emp-1',
+      });
+    await expect(statut).resolves.toMatchObject({ available: true, active: false });
+
+    const demarrage = api().startCollector();
+    const requeteDemarrage = controller().expectOne(
+      (candidat) => chemin(candidat.url) === '/collecte/collecteur/demarrer',
+    );
+    expect(requeteDemarrage.request.method).toBe('POST');
+    requeteDemarrage.flush({
+      active: true,
+      available: true,
+      consent: true,
+      started_at: '2026-12-22T10:00:00Z',
+      stopped_at: null,
+      last_attempt_at: null,
+      last_sync_at: null,
+      last_error: null,
+      device_id: 'activitywatch-emp-1',
+    });
+    await expect(demarrage).resolves.toMatchObject({ active: true });
+
+    const arret = api().stopCollector();
+    const requeteArret = controller().expectOne(
+      (candidat) => chemin(candidat.url) === '/collecte/collecteur/arreter',
+    );
+    expect(requeteArret.request.method).toBe('POST');
+    requeteArret.flush({
+      active: false,
+      available: true,
+      consent: true,
+      started_at: '2026-12-22T10:00:00Z',
+      stopped_at: '2026-12-22T10:05:00Z',
+      last_attempt_at: null,
+      last_sync_at: null,
+      last_error: null,
+      device_id: 'activitywatch-emp-1',
+    });
+    await expect(arret).resolves.toMatchObject({ active: false });
+
+    const synchronisation = api().syncCollector();
+    const requeteSync = controller().expectOne(
+      (candidat) => chemin(candidat.url) === '/collecte/collecteur/synchroniser',
+    );
+    expect(requeteSync.request.method).toBe('POST');
+    requeteSync.flush({
+      active: true,
+      available: true,
+      consent: true,
+      started_at: '2026-12-22T10:00:00Z',
+      stopped_at: null,
+      last_attempt_at: '2026-12-22T10:06:00Z',
+      last_sync_at: '2026-12-22T10:06:00Z',
+      last_error: null,
+      device_id: 'activitywatch-emp-1',
+      received: 0,
+      accepted: 0,
+      duplicates: 0,
+      rejected: 0,
+      run_id: null,
+      message: 'Aucun nouvel événement à ingérer.',
+    });
+    await expect(synchronisation).resolves.toMatchObject({
+      message: 'Aucun nouvel événement à ingérer.',
+    });
+  });
 });

@@ -36,11 +36,11 @@ from app.services.origines import contenus_du_collaborateur
 from app.services.origines import resume as resume_origines
 from app.services.profile import (
     UnknownProfile,
+    chemin_transfert_ia,
     consentement_de,
     modifier_consentement,
     modifier_profil,
     profil_complet,
-    transfert_ia_autorise,
 )
 from app.services.purge import purger_collecte
 from app.services.skills import competences_du_collaborateur, ecarts_du_collaborateur
@@ -197,11 +197,16 @@ async def deposer_cv(
     # dans un processus dédié. Le service HTTP n'attend jamais un modèle.
     #
     # Le dépôt n'a lieu que si le transfert est autorisé : consentement IA
-    # du collaborateur **et** rétention zéro du fournisseur prouvée. Sinon,
-    # le statut de l'agent l'explique (route `/profil/agents/cv`).
-    if transfert_ia_autorise(session, employee_id):
+    # du collaborateur, puis — pour une organisation réelle — rétention zéro
+    # prouvée ; une organisation déclarée synthétique emprunte le chemin
+    # synthétique. Sinon, le statut de l'agent l'explique (route
+    # `/profil/agents/cv`).
+    autorise, donnees_reelles = chemin_transfert_ia(session, employee_id)
+    if autorise:
         texte_complet = cv.extraire_texte(contenu, analyse["nature"])
-        cv_reader.deposer_lecture(session, profil, texte_complet)
+        cv_reader.deposer_lecture(
+            session, profil, texte_complet, donnees_reelles=donnees_reelles
+        )
 
     session.commit()
     session.refresh(profil)
@@ -311,11 +316,13 @@ def demander_relance(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Thème d'entretien inconnu.",
         )
+    _, donnees_reelles = chemin_transfert_ia(session, employee_id)
     etat = interviewer.demander_relance(
         session,
         employee_id,
         donnees.theme,
         donnees.reponse,
+        donnees_reelles=donnees_reelles,
     )
     session.commit()
     return RelanceOut(**etat)

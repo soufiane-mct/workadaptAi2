@@ -496,7 +496,16 @@ export class VeillePage {
     if (!this.rechercheDisponible()) {
       return 'Indisponible';
     }
-    return this.fournisseur() === 'BRAVE' ? 'Brave' : 'Tavily';
+    if (this.fournisseur() === 'BRAVE') {
+      return 'Brave';
+    }
+    if (this.fournisseur() === 'TAVILY') {
+      return 'Tavily';
+    }
+    if (this.fournisseur() === 'REGISTRES') {
+      return 'Registres publics (npm, PyPI, GitHub)';
+    }
+    return 'Aucun fournisseur';
   });
   readonly requetesJour = computed(() => this.veille()?.rechercheWeb.requetesJour ?? 0);
   readonly plafondJour = computed(() => this.veille()?.rechercheWeb.plafondJour ?? 0);

@@ -513,6 +513,7 @@ def test_la_migration_couvre_toutes_les_tables_cloisonnees() -> None:
         ("b8c9d0e1f203_organization_id.py", "migration_t3"),
         ("a8b9c0d1e234_veille_catalogue.py", "migration_t8"),
         ("e2f3a4b567c8_veille_marche_tuteur.py", "migration_veille_marche"),
+        ("c3d4e5f6a708_collecteur_activitywatch.py", "migration_collecteur"),
     ):
         module = _module_migration(nom_fichier, alias)
         tables_migration |= set(module.TABLES_CLOISONNEES)

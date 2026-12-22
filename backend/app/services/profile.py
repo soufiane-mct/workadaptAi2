@@ -246,8 +246,16 @@ def modifier_consentement(
     if not consentement.collect and collecte_avant:
         jetons_revoques = _revoquer_jetons(session, employee_id)
         ecarts_suspendus = analysis.suspendre_expositions(session, employee_id)
+        from app.services.activitywatch import desactiver_collecteur
+
+        desactiver_collecteur(
+            session, employee_id, "Consentement de collecte retiré."
+        )
     elif consentement.collect and not collecte_avant:
         analysis.retablir_expositions(session, employee_id)
+        from app.services.activitywatch import oublier_erreur_consentement
+
+        oublier_erreur_consentement(session, employee_id)
 
     if not consentement.ai_transfer and transfert_avant:
         travaux_annules = _annuler_travaux_ia(session, employee_id)

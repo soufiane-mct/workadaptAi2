@@ -25,15 +25,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import threading
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from pydantic import ValidationError
 
 from app.agents import applicateurs
 from app.core.config import settings
@@ -43,6 +45,7 @@ from app.core.tenant import contexte_organization, exiger_organization, portee_p
 from app.models import AgentArtifact, AgentJob, AgentPrompt, AgentRun, Consent
 from app.models.enums import AgentJobStatus, AgentRunStatus
 from app.services import agent_registry
+from app.services.activitywatch import synchroniser_collecteurs_actifs
 from app.services.citations import verifier_et_corriger
 from app.services.llm import (
     CircuitOuvert,
@@ -327,6 +330,57 @@ def _controler_citations(charge: dict[str, Any]) -> None:
                 )
 
 
+def _normaliser_ancre(texte: str) -> str:
+    """Forme de comparaison d'un extrait d'entretien : casse, accents et espaces."""
+    sans_accents = unicodedata.normalize("NFKD", texte or "")
+    sans_accents = "".join(c for c in sans_accents if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", sans_accents).strip().lower()
+
+
+def _controler_ancrages_entretien(charge: dict[str, Any], payload: dict[str, Any]) -> None:
+    """Refuse une question d'entretien dont un ancrage n'est pas vérifiable.
+
+    Une question d'entretien n'est pas extraite d'un document : elle ne cite
+    donc pas de numéro de ligne. Quand elle évoque un élément du parcours,
+    elle le déclare dans `ancrages` : la source doit être l'une de celles que
+    le serveur a fournies, et l'extrait doit être **verbatim** dans cette
+    source. Un extrait absent ou une source inconnue fait rejeter la sortie.
+    """
+    sources = payload.get("sources")
+    index = {
+        str(source.get("source")): source
+        for source in (sources if isinstance(sources, list) else [])
+        if isinstance(source, dict) and source.get("source")
+    }
+    ancrages = charge.get("ancrages")
+    if "ancrages" not in charge:
+        # La relance d'entretien ne dǸclare pas d'ancrage : son schǸma ne
+        # contient que la question, le th��me et les ǸlǸments attendus. Elle
+        # s'appuie sur la rǸponse du collaborateur, pas sur le parcours.
+        # Un champ `ancrages` hors schǸma est dǸj�� refusǸ par Pydantic.
+        return
+    if not isinstance(ancrages, list):
+        raise SortieInvalide("La question d'entretien ne porte aucune liste d'ancrages.")
+    for ancre in ancrages:
+        if not isinstance(ancre, dict):
+            raise SortieInvalide("Un ancrage de la question d'entretien n'est pas lisible.")
+        source = index.get(str(ancre.get("source") or ""))
+        if source is None:
+            raise SortieInvalide(
+                "Un ancrage de la question d'entretien désigne une source que le "
+                "serveur n'a pas proposée."
+            )
+        extrait = str(ancre.get("extrait") or "").strip()
+        if not extrait:
+            raise SortieInvalide("Un ancrage de la question d'entretien ne cite aucun extrait.")
+        haystacks = [str(source.get("texte") or ""), str(source.get("citation") or "")]
+        aiguille = _normaliser_ancre(extrait)
+        if not any(aiguille in _normaliser_ancre(texte) for texte in haystacks):
+            raise SortieInvalide(
+                "Un ancrage de la question d'entretien cite un extrait absent de la source."
+            )
+
+
 #: Ancrage exigé de la sortie, par politique : (clé du catalogue dans la
 #: charge utile, clé de l'élément dans la sortie).
 #:
@@ -388,11 +442,10 @@ def _controler_ancrages(
 
 #: Clés de la charge utile qui ne sont **jamais** transmises au modèle.
 #:
-#: Le collaborateur visé et la nature du travail sont des informations de
-#: **gouvernance** : elles servent au routage, au décompte et à la traçabilité
-#: côté serveur. Les transmettre au fournisseur n'ajouterait rien à la
-#: production, et retirerait une donnée personnelle du périmètre minimisé.
-CLES_PRIVEES = ("employee_id", "kind")
+#: La liste vit dans le registre des agents : le worker et les agents qui
+#: découpent leurs lots doivent appliquer **exactement** la même règle, sinon
+#: le budget estimé au dépôt ne serait pas celui vérifié au départ.
+CLES_PRIVEES = agent_registry.CLES_PRIVEES
 
 
 def _controler_faits(charge: dict[str, Any], payload: dict[str, Any]) -> None:
@@ -633,11 +686,15 @@ def _controler_exigences_marche(charge: dict[str, Any], payload: dict[str, Any])
         citees = inference.get("exigences_marche")
         citees_ids: set[str] = set()
         if isinstance(citees, list):
+            from app.services.inference import resoudre_exigence_marche
+
             for cite in citees:
                 if not isinstance(cite, dict):
                     continue
-                exigence = str(cite.get("exigence") or "").strip()
-                if exigence not in connues:
+                exigence = resoudre_exigence_marche(
+                    str(cite.get("exigence") or "").strip(), connues
+                )
+                if exigence is None:
                     raise SortieInvalide(
                         "Une inférence cite une exigence de marché que le serveur "
                         "n’a pas proposée pour cet écart."
@@ -765,11 +822,7 @@ def _construire_requete(
     modele = catalogue().obtenir(agent.cle_modele)
     systeme = agent.lire_prompt()
     donnees_reelles = bool(payload.get("donnees_reelles", True))
-    charge = {
-        cle: valeur
-        for cle, valeur in payload.items()
-        if cle != "donnees_reelles" and cle not in CLES_PRIVEES and not cle.startswith("_")
-    }
+    charge = agent_registry.charge_transmissible(payload)
     utilisateur = json.dumps(charge, ensure_ascii=False, sort_keys=True)
     #: Un agent **rejouable** doit produire la même sortie pour la même
     #: entrée : l'appel est effectué avec une graine dérivée de l'empreinte
@@ -998,6 +1051,11 @@ def traiter_job(
             # ancrage est contrôlé ailleurs : l'unité visée doit exister
             # dans le parcours, et c'est le service qui l'écrit.
             pass
+        elif agent.politique_citations == "ENTRETIEN":
+            # Une question d'entretien ne cite pas de ligne de document :
+            # ses ancrages éventuels sont des extraits verbatim des sources
+            # fournies par le serveur, vérifiés ici.
+            _controler_ancrages_entretien(charge, job.payload)
         else:
             _controler_ancrages(charge, job.payload, agent.politique_citations)
     except SortieInvalide as erreur:
@@ -1204,7 +1262,11 @@ def declencher_analyse_quotidienne(session: Session, *, jour: date | None = None
     DERNIER_ANALYSE = maintenant
 
     from app.agents import analyst
-    from app.core.tenant import contexte_organization, portee_plateforme
+    from app.core.tenant import (
+        contexte_organization,
+        organisation_synthetique,
+        portee_plateforme,
+    )
     from app.models import Organization
 
     jour = jour or maintenant.date()
@@ -1214,7 +1276,11 @@ def declencher_analyse_quotidienne(session: Session, *, jour: date | None = None
     total = 0
     for organisation_id in organisations:
         with contexte_organization(organisation_id):
-            resultat = analyst.deposer_analyse_quotidienne(session, jour=jour)
+            resultat = analyst.deposer_analyse_quotidienne(
+                session,
+                jour=jour,
+                donnees_reelles=not organisation_synthetique(session),
+            )
             total += resultat.lots
     session.commit()
     if total:
@@ -1380,6 +1446,11 @@ def boucle(session: Session, *, intervalle_s: float = 30.0, max_jobs: int = 10) 
             _purger_conservation(session)
             declencher_analyse_quotidienne(session)
             declencher_veille_metier(session)
+            try:
+                synchroniser_collecteurs_actifs(session)
+            except Exception:  # pragma: no cover - un collecteur ne bloque pas la file
+                journal.exception("synchronisation des collecteurs impossible")
+                session.rollback()
             resultats = executer(session, max_jobs=max_jobs)
             if not resultats:
                 time.sleep(intervalle_s)

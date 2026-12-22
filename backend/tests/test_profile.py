@@ -350,6 +350,95 @@ def test_le_travail_de_lecture_est_depose_quand_le_transfert_est_autorise(
     assert reponse.json()["extraction"] is None
 
 
+def test_le_cv_en_organisation_synthetique_depose_une_charge_synthetique(session) -> None:
+    """Organisation déclarée synthétique : le travail part sans exiger la ZDR."""
+    from app.core.config import settings
+
+    assert settings.llm_allow_real_data is False
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion()
+    client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True},
+        headers=entetes,
+    )
+    contenu = (
+        "Curriculum vitae de Soufiane Mechta\n"
+        "Docker : construction d'images multi-étapes et docker compose pour les tests.\n"
+    ).encode()
+
+    reponse = client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", contenu, "text/plain")},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob)).all()
+    assert len(travaux) == 1
+    assert travaux[0].agent_name == "lecture_document"
+    assert travaux[0].payload["donnees_reelles"] is False
+
+
+def test_le_cv_en_organisation_reelle_reste_bloque_sans_zdr(session, monkeypatch) -> None:
+    """Organisation réelle : sans rétention zéro, aucun travail n'est déposé."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion()
+    client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True},
+        headers=entetes,
+    )
+    contenu = b"Docker : construction d'images multi-etapes.\n"
+
+    reponse = client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", contenu, "text/plain")},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    session.expire_all()
+    assert session.scalars(select(AgentJob)).all() == []
+    statut = client.get("/api/v1/profil/agents/cv", headers=entetes)
+    assert statut.status_code == 200, statut.text
+    assert statut.json()["code_erreur"] == "DONNEES_REELLES_BLOQUEES"
+
+
+def test_le_cv_en_organisation_reelle_transmet_une_charge_reelle(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle avec ZDR et accord : la charge est marquée réelle."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion()
+    client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True},
+        headers=entetes,
+    )
+    contenu = b"Docker : construction d'images multi-etapes.\n"
+
+    reponse = client.post(
+        "/api/v1/profil/cv",
+        files={"fichier": ("cv.txt", contenu, "text/plain")},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob)).all()
+    assert len(travaux) == 1
+    assert travaux[0].payload["donnees_reelles"] is True
+
+
 def test_le_consentement_ia_non_accorde_empeche_le_depot(session, monkeypatch) -> None:
     """Sans consentement IA, aucun travail n'est déposé."""
     from app.core.config import settings

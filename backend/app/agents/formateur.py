@@ -53,7 +53,7 @@ from app.agents import applicateurs
 from app.agents.base import ResultatAgent, StatutAgent
 from app.models import AgentArtifact, AgentJob
 from app.models.enums import AgentJobStatus
-from app.services import curriculum, market, training_content
+from app.services import agent_registry, curriculum, market, training_content
 
 #: Nom technique de l'agent, tel qu'il apparaît dans la file de travaux.
 AGENT = "formateur"
@@ -219,7 +219,7 @@ def deposer_contenu(
             "source_url": exigence["source_url"],
             "source_date": exigence.get("source_date"),
         }
-        for exigence in market.exigences_pour_competence(
+        for exigence in market.exigences_pour_ecart(
             session, str(programme.get("skillCode") or "")
         )
     ]
@@ -228,12 +228,39 @@ def deposer_contenu(
     if not catalogue:
         return ResultatDepot(lots=0, unites=0)
 
-    lots = [
-        catalogue[index : index + TAILLE_LOT]
-        for index in range(0, len(catalogue), TAILLE_LOT)
-    ]
     variante = _variante_suivante(session, demande)
     maintenant = datetime.now(UTC)
+    agent = agent_registry.obtenir(AGENT)
+
+    # Découpage **sous le budget** : le plafond du compte est par minute, et
+    # une unité très fournie — ou des exigences de marché longues — peut faire
+    # dépasser le budget avant même d'atteindre `TAILLE_LOT`. Le lot est donc
+    # réduit avant l'appel : un lot refusé par la vérification de taille
+    # échouerait définitivement, alors qu'un lot réduit passe.
+    lots: list[list[dict[str, Any]]] = []
+    courant: list[dict[str, Any]] = []
+    for unite in catalogue:
+        if len(courant) >= TAILLE_LOT:
+            lots.append(courant)
+            courant = []
+        essai = [*courant, unite]
+        charge_essai = preparer_charge(
+            demande=demande,
+            programme=programme,
+            exigences=exigences,
+            unites=essai,
+            lot=len(lots) + 1,
+            lots=1,
+            variante=variante,
+            donnees_reelles=donnees_reelles,
+        )
+        if courant and not agent_registry.requete_tient_dans_le_budget(agent, charge_essai):
+            lots.append(courant)
+            courant = [unite]
+        else:
+            courant = essai
+    if courant:
+        lots.append(courant)
 
     resultat = ResultatDepot(lots=len(lots), unites=len(catalogue), variante=variante)
     for numero, unites in enumerate(lots, start=1):

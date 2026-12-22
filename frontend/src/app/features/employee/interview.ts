@@ -684,6 +684,57 @@ export class InterviewPage {
       libelle: relance.libelle,
       statut: relance.statut,
     });
+    // Tant que l'agent n'a pas rendu sa question, le serveur répond avec la
+    // relance déterministe et un statut en attente. On relit l'état jusqu'à
+    // ce que la question de l'agent soit prête, ou que l'agent abandonne :
+    // sans cette relecture, la question de l'agent n'apparaîtrait jamais
+    // avant un rechargement de la page.
+    if (relance.source !== 'agent' && this.relanceEnAttente(relance.statut)) {
+      this.surveillerRelance(theme, 0);
+    }
+  }
+
+  /** Vrai tant que l'agent de relance n'a pas fini son travail. */
+  private relanceEnAttente(statut: string): boolean {
+    return statut === 'EN_ATTENTE' || statut === 'EN_COURS';
+  }
+
+  /**
+   * Relit la relance jusqu'à ce que l'agent ait produit sa question.
+   *
+   * La surveillance est bornée, comme celle de la question contextuelle :
+   * elle s'arrête dès que le collaborateur change de thème, que l'agent a
+   * répondu, ou au bout de quinze relectures.
+   */
+  private surveillerRelance(theme: string, essai: number): void {
+    if (essai > 15 || typeof this.data.refreshRelance !== 'function') {
+      return;
+    }
+    window.setTimeout(() => {
+      if (this.current().id !== theme) {
+        return;
+      }
+      void Promise.resolve(this.data.refreshRelance(theme)).then((relance) => {
+        if (!relance || relance.theme !== theme || this.current().id !== theme) {
+          this.surveillerRelance(theme, essai + 1);
+          return;
+        }
+        if (relance.question) {
+          this.relanceQuestion.set({
+            theme,
+            question: relance.question,
+            source: relance.source,
+            libelle: relance.libelle,
+            statut: relance.statut,
+          });
+        }
+        if (relance.source !== 'agent' && this.relanceEnAttente(relance.statut)) {
+          this.surveillerRelance(theme, essai + 1);
+        }
+      }).catch(() => {
+        this.surveillerRelance(theme, essai + 1);
+      });
+    }, 2000);
   }
 
   /** État de l'agent de relance, tel que le serveur l'a renvoyé. */

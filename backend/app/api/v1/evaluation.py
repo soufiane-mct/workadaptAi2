@@ -41,6 +41,7 @@ from app.schemas.evaluation import (
 from app.services import certificate_pdf
 from app.services import equipe as equipe_service
 from app.services import evaluation, training
+from app.services import profile as profile_service
 from app.services.audit import journaliser_pour
 from app.services.origines import epreuve as origine_epreuve
 
@@ -201,7 +202,14 @@ def lister_epreuves(
             .order_by(Evaluation.created_at)
         ).all()
     )
-    return [_vers_schema(item, len(epreuves)) for item in epreuves]
+    # Les épreuves sont listées chronologiquement : chacune porte son rang
+    # de tentative (1, 2, 3...), et non le nombre total d'épreuves. Sans ce
+    # rang distinct, l'interface choisit la première épreuve de la liste au
+    # lieu de la dernière tentative.
+    return [
+        _vers_schema(item, rang)
+        for rang, item in enumerate(epreuves, start=1)
+    ]
 
 
 @router.post(
@@ -216,12 +224,14 @@ def ouvrir(
     session: Session = Depends(get_db),
 ) -> EvaluationOut:
     """Ouvre une épreuve : la méthode est choisie après la formation."""
+    _, donnees_reelles = profile_service.chemin_transfert_ia(session, employee_id)
     try:
         item = evaluation.ouvrir_evaluation(
             session,
             request_id=request_id,
             employee_id=employee_id,
             method=donnees.method,
+            donnees_reelles=donnees_reelles,
         )
     except training.NotRequestOwner as error:
         raise HTTPException(

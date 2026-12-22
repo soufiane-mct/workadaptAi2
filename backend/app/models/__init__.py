@@ -7,7 +7,7 @@ le schéma complet, et les tests peuvent le créer ou le comparer.
 from app.db.base import Base
 from app.models.agents import AgentArtifact, AgentJob, AgentPrompt, AgentRun
 from app.models.catalogue import CatalogueProposal, CatalogueVersion, WebSearchRun
-from app.models.collection import CollectionEvent, CollectionRun, DataSource
+from app.models.collection import CollectionEvent, CollectionRun, CollectorState, DataSource
 from app.models.enums import (
     AgentJobStatus,
     AgentRunStatus,
@@ -86,6 +86,7 @@ __all__ = [
     "CollectionRunKind",
     "CollectionRunStatus",
     "CollectionSource",
+    "CollectorState",
     "Consent",
     "ConsentEvent",
     "DataSource",

@@ -5,7 +5,8 @@ appel par collaborateur si elle est mal construite. Ces tests prouvent les
 trois règles qui la rendent tenable en palier gratuit :
 
 1. **un appel par lot, pas par collaborateur** — trente collaborateurs
-   tiennent en deux appels, pas en trente ;
+   tiennent en quelques appels, pas en trente, et chaque lot tient sous le
+   plafond de tokens par minute du compte ;
 2. **le cache évite l'appel inutile** — à contenu d'écart identique, rien
    n'est renvoyé au fournisseur ;
 3. **un quota atteint ne casse rien** — le lot attend le lendemain, et les
@@ -25,36 +26,55 @@ from app.agents import analyst
 from app.core.config import settings
 from app.models import AgentJob
 from app.models.enums import AgentJobStatus, InferenceOrigin
-from app.services.llm.base import QuotaDepasse, ReponseLLM
-from app.worker import executer, traiter_un_job
+from app.services.llm.base import QuotaDepasse, ReponseLLM, estimer_tokens_entree
+from app.worker import _construire_requete, executer, traiter_un_job
 from tests.agents.test_analyst import AnalystDouble, _collaborateur, _deposer, _ecarts
+
+
+def _budget_respecte(job: AgentJob) -> bool:
+    """Vrai si le lot déposé passe la vérification de taille du fournisseur."""
+    from app.services import agent_registry
+
+    requete = _construire_requete(
+        agent_registry.obtenir(analyst.AGENT), dict(job.payload)
+    )
+    return (
+        estimer_tokens_entree(requete.messages, requete.schema)
+        + requete.max_tokens
+        <= settings.llm_minute_token_budget
+    )
+
 
 # --------------------------------------------------------------------------
 # Le lot : combien d'appels pour combien de collaborateurs ?
 # --------------------------------------------------------------------------
 
 
-def test_trente_collaborateurs_tiennent_en_deux_appels(session) -> None:
-    """Trente collaborateurs, deux lots, deux appels — pas trente."""
+def test_trente_collaborateurs_tiennent_en_quelques_appels(session) -> None:
+    """Trente collaborateurs : quelques lots bornés, jamais trente appels."""
     for index in range(1, 31):
         _collaborateur(session, index)
 
     resultat = _deposer(session)
     assert resultat.ecarts_a_analyser == 30
-    assert resultat.lots == 2, "la taille de lot doit être respectée"
-    assert len(resultat.jobs) == 2
+    assert 1 < resultat.lots < 30, "l'analyse doit rester agrégée par lots"
+    assert len(resultat.jobs) == resultat.lots
 
-    # Chaque lot porte au plus `TAILLE_LOT` écarts.
+    # Chaque lot porte au plus `TAILLE_LOT` écarts, et tient sous le budget.
     jobs = session.scalars(select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)).all()
-    assert len(jobs) == 2
-    tailles = sorted(len(job.payload["ecarts"]) for job in jobs)
-    assert tailles == [analyst.TAILLE_LOT, 30 - analyst.TAILLE_LOT]
+    assert len(jobs) == resultat.lots
+    tailles = [len(job.payload["ecarts"]) for job in jobs]
+    assert sum(tailles) == 30
+    assert all(1 <= taille <= analyst.TAILLE_LOT for taille in tailles)
+    assert all(
+        _budget_respecte(job) for job in jobs
+    ), "chaque lot doit tenir sous le plafond de tokens par minute"
 
     fournisseur = AnalystDouble()
-    executer(session, fournisseur_llm=fournisseur, max_jobs=5)
+    executer(session, fournisseur_llm=fournisseur, max_jobs=resultat.lots + 2)
     session.commit()
 
-    assert len(fournisseur.appels) == 2, "un appel par lot, et rien de plus"
+    assert len(fournisseur.appels) == resultat.lots, "un appel par lot, et rien de plus"
 
     ecarts = _ecarts(session)
     assert len(ecarts) == 30
@@ -68,8 +88,13 @@ def test_un_lot_ne_depasse_pas_la_taille_prevue(session) -> None:
 
     resultat = _deposer(session)
     assert resultat.ecarts_a_analyser == 45
-    assert resultat.lots == 3
     assert analyst.TAILLE_LOT == 15
+    jobs = session.scalars(select(AgentJob).where(AgentJob.agent_name == analyst.AGENT)).all()
+    assert len(jobs) == resultat.lots
+    tailles = [len(job.payload["ecarts"]) for job in jobs]
+    assert sum(tailles) == 45
+    assert all(taille <= analyst.TAILLE_LOT for taille in tailles)
+    assert all(_budget_respecte(job) for job in jobs)
 
 
 def test_le_lot_est_idempotent(session) -> None:

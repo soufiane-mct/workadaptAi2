@@ -16,6 +16,8 @@ import {
   CollectionEvent,
   CollectionRun,
   CollectionSource,
+  CollectorStatus,
+  CollectorSyncReport,
   CvCatalogueTool,
   CvExtraction,
   CvMention,
@@ -76,7 +78,8 @@ import {
   VeilleDepot,
   VeilleEtat,
   VeilleSource,
-} from '../models';import {
+} from '../models';
+import {
   ServerAgentCvStatus,
   ServerAgentsOverview,
   ServerAuditEntry,
@@ -85,6 +88,8 @@ import {
   ServerCertificate,
   ServerCollectionEvent,
   ServerCollectionRun,
+  ServerCollectorStatus,
+  ServerCollectorSync,
   ServerConsent,
   ServerDataSource,
   ServerDrillVerdict,
@@ -715,6 +720,34 @@ export function toDataSource(dto: ServerDataSource, employeeId: string): DataSou
     status: oneOf(dto.status, ['CONNECTED', 'PARTIAL', 'NOT_CONNECTED'], 'NOT_CONNECTED'),
     lastSync: dto.last_sync ?? undefined,
     records: dto.records,
+  };
+}
+
+/** État du collecteur ActivityWatch du collaborateur connecté. */
+export function toCollectorStatus(dto: ServerCollectorStatus): CollectorStatus {
+  return {
+    active: dto.active,
+    available: dto.available,
+    consent: dto.consent,
+    startedAt: dto.started_at ?? undefined,
+    stoppedAt: dto.stopped_at ?? undefined,
+    lastAttemptAt: dto.last_attempt_at ?? undefined,
+    lastSyncAt: dto.last_sync_at ?? undefined,
+    lastError: dto.last_error ?? undefined,
+    deviceId: dto.device_id ?? undefined,
+  };
+}
+
+/** Compte rendu d'une synchronisation du collecteur ActivityWatch. */
+export function toCollectorSyncReport(dto: ServerCollectorSync): CollectorSyncReport {
+  return {
+    ...toCollectorStatus(dto),
+    received: dto.received,
+    accepted: dto.accepted,
+    duplicates: dto.duplicates,
+    rejected: dto.rejected,
+    runId: dto.run_id ?? undefined,
+    message: dto.message,
   };
 }
 
@@ -1409,7 +1442,11 @@ export function toCatalogueEtat(dto: ServerCatalogueEtat): CatalogueEtat {
 export function toRechercheWebEtat(dto: ServerRechercheWebEtat): RechercheWebEtat {
   return {
     fournisseur:
-      dto.fournisseur === 'BRAVE' || dto.fournisseur === 'TAVILY' ? dto.fournisseur : null,
+      dto.fournisseur === 'BRAVE' ||
+      dto.fournisseur === 'TAVILY' ||
+      dto.fournisseur === 'REGISTRES'
+        ? dto.fournisseur
+        : null,
     disponible: dto.disponible,
     requetesJour: dto.requetes_jour,
     requetesMois: dto.requetes_mois,

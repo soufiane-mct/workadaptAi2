@@ -18,6 +18,34 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 
+def estimer_tokens_entree(
+    messages: list[dict[str, Any]],
+    schema: dict[str, Any] | None,
+) -> int:
+    """Nombre de tokens **estimés** pour l'entrée d'une requête LLM.
+
+    L'estimation est **prudente** : elle survole volontairement le nombre
+    réel de tokens, pour que la vérification de taille refuse une requête
+    *avant* le réseau, plutôt que de la laisser refusée par le fournisseur
+    avec un message opaque.
+
+    Le ratio retenu est de trois caractères par token : le français
+    technique et le JSON en produisent un peu plus que la moyenne
+    anglaise. Un surplus de tokens ne coûte qu'un appel refusé de plus ;
+    un déficit ferait échouer la génération.
+
+    Cette fonction est partagée entre le fournisseur (qui refuse une
+    requête trop grande) et les agents qui découpent leurs lots : les deux
+    appliquent ainsi **la même** règle de budget.
+    """
+    total = 0
+    for message in messages:
+        total += len(str(message.get("content") or ""))
+    if schema is not None:
+        total += len(json.dumps(schema, ensure_ascii=False))
+    return int(total / 3.0) + 64
+
+
 class ErreurLLM(Exception):
     """Erreur du socle LLM.
 

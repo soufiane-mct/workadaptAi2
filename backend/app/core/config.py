@@ -43,6 +43,27 @@ class Settings(BaseSettings):
     analysis_window_days: int = 30
 
     # ------------------------------------------------------------------ *
+    # Collecteur ActivityWatch
+    # ------------------------------------------------------------------ *
+    #
+    # Le collecteur vit côté serveur : il lit l'API locale ActivityWatch du
+    # poste et transmet les relevés à l'ingestion existante. L'interface ne
+    # fait que démarrer, arrêter et afficher l'état. Aucun script ni fichier
+    # JSON n'est demandé au collaborateur.
+
+    #: Racine de l'API ActivityWatch (surchargeable par ACTIVITYWATCH_API_URL).
+    activitywatch_api_url: str = "http://localhost:5600/api/0"
+
+    #: Délai avant de considérer un événement ActivityWatch comme finalisé.
+    collector_finalization_delay_s: float = 20.0
+
+    #: Intervalle minimal entre deux synchronisations d'un même collaborateur.
+    collector_sync_interval_s: float = 10.0
+
+    #: Délai d'attente maximal d'une requête à ActivityWatch, en secondes.
+    collector_http_timeout_s: float = 3.0
+
+    # ------------------------------------------------------------------ *
     # Fournisseur LLM — Groq, unique fournisseur du V1
     # ------------------------------------------------------------------ #
     #

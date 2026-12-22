@@ -10,6 +10,8 @@ import {
   Certificate,
   CollectionEvent,
   CollectionRun,
+  CollectorStatus,
+  CollectorSyncReport,
   CvExtraction,
   DataSource,
   DrillQuestion,
@@ -470,7 +472,14 @@ export class DataService {
     const employeeId = this.profileService.employeeId();
     return this.evaluations()
       .filter((record) => record.requestId === requestId && record.employeeId === employeeId)
-      .sort((a, b) => b.attempt - a.attempt)[0];
+      // La dernière tentative est celle du rang le plus élevé ; à rang égal
+      // (historique où toutes les tentatives portaient le même numéro), la
+      // plus récente l'emporte pour ne jamais afficher une ancienne épreuve.
+      .sort(
+        (a, b) =>
+          b.attempt - a.attempt ||
+          String(b.generatedAt ?? '').localeCompare(String(a.generatedAt ?? '')),
+      )[0];
   }
 
   myReportFor(evaluationId: string): EvaluationReport | undefined {
@@ -540,6 +549,10 @@ export class DataService {
   );
   readonly dataSources = computed(() =>
     this.server ? this.server.dataSources() : this.collectionService.sources(),
+  );
+  /** État du collecteur ActivityWatch (mode serveur uniquement). */
+  readonly collectorStatus = computed<CollectorStatus | undefined>(() =>
+    this.server ? this.server.collectorStatus() : undefined,
   );
   readonly collectionRunning = this.workflow.collectionRunning;
 
@@ -1718,6 +1731,47 @@ export class DataService {
       return null;
     }
     return this.server.purgeCollection();
+  }
+
+  /** Relit le fil de collecte (mode serveur uniquement). */
+  refreshCollection(): MaybePromise<void> {
+    if (!this.server) {
+      return undefined;
+    }
+    return this.server.refreshCollection();
+  }
+
+  /** Relit l'état du collecteur ActivityWatch (mode serveur uniquement). */
+  refreshCollector(): MaybePromise<CollectorStatus | undefined> {
+    const server = this.server;
+    if (!server) {
+      return undefined;
+    }
+    return server.refreshCollector().then(() => server.collectorStatus());
+  }
+
+  /** Démarre la collecte ActivityWatch (mode serveur uniquement). */
+  startCollector(): MaybePromise<CollectorStatus | undefined> {
+    if (!this.server) {
+      return undefined;
+    }
+    return this.server.startCollector();
+  }
+
+  /** Arrête la collecte ActivityWatch (mode serveur uniquement). */
+  stopCollector(): MaybePromise<CollectorStatus | undefined> {
+    if (!this.server) {
+      return undefined;
+    }
+    return this.server.stopCollector();
+  }
+
+  /** Relève immédiatement ActivityWatch (mode serveur uniquement). */
+  syncCollector(): MaybePromise<CollectorSyncReport | undefined> {
+    if (!this.server) {
+      return undefined;
+    }
+    return this.server.syncCollector();
   }
 
   /**

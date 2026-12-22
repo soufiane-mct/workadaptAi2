@@ -114,6 +114,36 @@ class CollectionEvent(Base, UUIDPrimaryKeyMixin, TenantMixin):
     )
 
 
+class CollectorState(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
+    """État du collecteur local ActivityWatch pour un collaborateur.
+
+    Une seule ligne par collaborateur : elle dit si la collecte est active,
+    quand elle a été démarrée ou arrêtée, et le dernier résultat de
+    synchronisation. Le serveur reste l'autorité : la ligne ne contient
+    aucun jeton de synchronisation et aucun relevé brut.
+    """
+
+    __tablename__ = "collector_states"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "employee_id",
+            name="uq_collector_states_employee",
+        ),
+    )
+
+    employee_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    device_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class DataSource(Base, UUIDPrimaryKeyMixin, TimestampMixin, TenantMixin):
     """État d'une source de collecte pour un collaborateur donné."""
 

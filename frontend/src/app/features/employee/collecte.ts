@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  inject,
+  OnDestroy,
+  OnInit,
+  signal,
+} from '@angular/core';
+import { RouterLink } from '@angular/router';
 import {
   COLLECTION_SOURCE_LABELS,
   CollectionSource,
@@ -9,6 +17,7 @@ import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
 
 @Component({
   selector: 'wa-collecte-page',
+  imports: [RouterLink],
   styleUrl: '../pages.scss',
   template: `
     <div class="page">
@@ -40,6 +49,102 @@ import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
           }
         </div>
       </header>
+
+      @if (serverMode) {
+        <section class="panel">
+          <div
+            class="page-head__actions"
+            style="justify-content: space-between; align-items: flex-start"
+          >
+            <div>
+              <h2>Collecteur ActivityWatch</h2>
+              <p class="panel__sub">
+                Le serveur relève l'API locale ActivityWatch de ce poste et ingère les événements
+                observés dans votre fil de collecte. La collecte continue même si vous fermez
+                cette page ; elle s'arrête si vous retirez votre consentement ou purgez vos
+                données.
+              </p>
+            </div>
+            <span class="wa-chip" [class]="collectorClass()">{{ collectorLabel() }}</span>
+          </div>
+
+          @if (collector(); as etat) {
+            <div class="kv-grid" style="margin-top: 14px">
+              <div class="kv">
+                <span>API ActivityWatch locale</span>
+                <strong>{{ etat.available ? 'Disponible' : 'Indisponible' }}</strong>
+              </div>
+              <div class="kv">
+                <span>Dernière synchronisation</span>
+                <strong>{{ when(etat.lastSyncAt) }}</strong>
+              </div>
+              <div class="kv">
+                <span>Dernière tentative</span>
+                <strong>{{ when(etat.lastAttemptAt) }}</strong>
+              </div>
+              <div class="kv">
+                <span>Collecte démarrée</span>
+                <strong>{{ when(etat.startedAt) }}</strong>
+              </div>
+            </div>
+
+            @if (!etat.consent) {
+              <p class="note note--danger" style="margin-top: 12px">
+                Le consentement de collecte est retiré : le collecteur ne peut ni démarrer ni
+                synchroniser.
+                <a routerLink="/app/confidentialite">Gérer mes consentements</a>.
+              </p>
+            }
+            @if (etat.lastError) {
+              <p class="note note--danger" style="margin-top: 12px">{{ etat.lastError }}</p>
+            }
+          } @else {
+            <p class="panel__sub" style="margin-top: 12px">
+              État du collecteur en cours de lecture…
+            </p>
+          }
+
+          <div class="page-head__actions" style="margin-top: 14px">
+            <button
+              class="btn btn--primary"
+              type="button"
+              [disabled]="collectorBusy() || !canStartCollector()"
+              (click)="startCollector()"
+            >
+              <span class="material-symbols-outlined">play_arrow</span>
+              Démarrer la collecte
+            </button>
+            <button
+              class="btn"
+              type="button"
+              [disabled]="collectorBusy() || !canStopCollector()"
+              (click)="stopCollector()"
+            >
+              <span class="material-symbols-outlined">stop_circle</span>
+              Arrêter
+            </button>
+            <button
+              class="btn"
+              type="button"
+              [disabled]="collectorBusy() || !canSyncCollector()"
+              (click)="syncCollector()"
+            >
+              <span class="material-symbols-outlined">sync</span>
+              Synchroniser
+            </button>
+          </div>
+
+          @if (collectorMessage()) {
+            <p
+              class="note"
+              [class.note--ok]="!collectorError()"
+              [class.note--danger]="collectorError()"
+            >
+              {{ collectorMessage() }}
+            </p>
+          }
+        </section>
+      }
 
       <div class="stat-grid">
         <div class="stat">
@@ -295,7 +400,7 @@ import { WorkAdaptApi, apiErrorMessage } from '../../core/api/api.contract';
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class CollectePage {
+export class CollectePage implements OnInit, OnDestroy {
   private readonly data = inject(DataService);
   private readonly api = inject(WorkAdaptApi);
 
@@ -318,6 +423,147 @@ export class CollectePage {
 
   /** Vrai quand le fil de collecte est alimenté par le serveur. */
   readonly serverMode = this.data.serverMode;
+
+  /** État réel du collecteur ActivityWatch (mode serveur). */
+  readonly collector = this.data.collectorStatus;
+  readonly collectorBusy = signal(false);
+  readonly collectorMessage = signal('');
+  readonly collectorError = signal(false);
+
+  /** Rafraîchissement périodique du collecteur et du fil pendant que la page est ouverte. */
+  private collectorTimer: ReturnType<typeof setInterval> | undefined;
+
+  ngOnInit(): void {
+    if (!this.serverMode) {
+      return;
+    }
+    void this.rafraichirCollecteurEtFil();
+    this.collectorTimer = setInterval(() => void this.rafraichirCollecteurEtFil(), 10_000);
+  }
+
+  ngOnDestroy(): void {
+    if (this.collectorTimer !== undefined) {
+      clearInterval(this.collectorTimer);
+      this.collectorTimer = undefined;
+    }
+  }
+
+  /**
+   * Relit l'état du collecteur et le fil de collecte sans message d'erreur
+   * visible : une indisponibilité passagère ne doit pas effacer l'affichage.
+   */
+  private async rafraichirCollecteurEtFil(): Promise<void> {
+    if (!this.serverMode || this.collectorBusy()) {
+      return;
+    }
+    try {
+      await this.data.refreshCollector();
+      await this.data.refreshCollection();
+    } catch {
+      // Lecture silencieuse : le prochain cycle réessaie.
+    }
+  }
+
+  collectorLabel(): string {
+    const etat = this.collector();
+    if (!etat) {
+      return 'État inconnu';
+    }
+    return etat.active ? 'Collecte active' : 'Collecte arrêtée';
+  }
+
+  collectorClass(): string {
+    return this.collector()?.active ? 'wa-chip wa-chip--success' : 'wa-chip wa-chip--neutral';
+  }
+
+  canStartCollector(): boolean {
+    const etat = this.collector();
+    return !!etat && !etat.active && etat.consent;
+  }
+
+  canStopCollector(): boolean {
+    return this.collector()?.active === true;
+  }
+
+  canSyncCollector(): boolean {
+    const etat = this.collector();
+    return !!etat && etat.active && etat.consent;
+  }
+
+  /** Démarre la collecte ActivityWatch côté serveur. */
+  async startCollector(): Promise<void> {
+    if (this.collectorBusy()) {
+      return;
+    }
+    this.collectorBusy.set(true);
+    this.collectorError.set(false);
+    try {
+      const etat = await this.data.startCollector();
+      if (!etat) {
+        this.collectorError.set(true);
+        this.collectorMessage.set('Démarrage disponible uniquement en mode serveur.');
+        return;
+      }
+      this.collectorMessage.set(
+        'Collecte ActivityWatch démarrée : les relevés du poste sont synchronisés par le serveur.',
+      );
+    } catch (error) {
+      this.collectorError.set(true);
+      this.collectorMessage.set(apiErrorMessage(error));
+    } finally {
+      this.collectorBusy.set(false);
+    }
+  }
+
+  /** Arrête la collecte ActivityWatch côté serveur. */
+  async stopCollector(): Promise<void> {
+    if (this.collectorBusy()) {
+      return;
+    }
+    this.collectorBusy.set(true);
+    this.collectorError.set(false);
+    try {
+      const etat = await this.data.stopCollector();
+      if (!etat) {
+        this.collectorError.set(true);
+        this.collectorMessage.set('Arrêt disponible uniquement en mode serveur.');
+        return;
+      }
+      this.collectorMessage.set(
+        etat.active ? 'La collecte est toujours active.' : 'Collecte ActivityWatch arrêtée.',
+      );
+    } catch (error) {
+      this.collectorError.set(true);
+      this.collectorMessage.set(apiErrorMessage(error));
+    } finally {
+      this.collectorBusy.set(false);
+    }
+  }
+
+  /** Relève immédiatement ActivityWatch et affiche le compte rendu. */
+  async syncCollector(): Promise<void> {
+    if (this.collectorBusy()) {
+      return;
+    }
+    this.collectorBusy.set(true);
+    this.collectorError.set(false);
+    try {
+      const rapport = await this.data.syncCollector();
+      if (!rapport) {
+        this.collectorError.set(true);
+        this.collectorMessage.set('Synchronisation disponible uniquement en mode serveur.');
+        return;
+      }
+      this.collectorMessage.set(
+        `Synchronisation : ${rapport.message} (${rapport.received} relevé(s) lu(s)).`,
+      );
+    } catch (error) {
+      this.collectorError.set(true);
+      this.collectorMessage.set(apiErrorMessage(error));
+    } finally {
+      this.collectorBusy.set(false);
+    }
+  }
 
   async run(): Promise<void> {
     if (this.busy()) {

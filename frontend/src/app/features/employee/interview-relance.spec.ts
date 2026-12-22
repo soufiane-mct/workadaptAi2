@@ -137,6 +137,43 @@ describe('Entretien — relance servie par le serveur', () => {
     expect(entretien.relanceCount('daily')).toBe(1);
   });
 
+  it("relit la relance jusqu'à ce que la question de l'agent soit prête", async () => {
+    const refreshRelance = vi.fn().mockResolvedValue(
+      relance({
+        question: 'Quel outil avez-vous utilisé pour cette mise en place ?',
+        source: 'agent',
+        libelle: "Question de relance formulée par l'agent.",
+        statut: 'PRET',
+      }),
+    );
+    requestRelance.mockResolvedValue(relance());
+    TestBed.overrideProvider(DataService, {
+      useValue: {
+        serverMode: true,
+        profile: () => ({ firstName: 'Camille' }),
+        interviewScript: () => SCRIPT_SERVEUR,
+        interview: signal(undefined),
+        requestRelance,
+        refreshRelance,
+        saveInterview,
+      },
+    });
+    const entretien = page();
+
+    entretien.draft.set(VAGUE);
+    entretien.send();
+    await waitForAgent();
+    // La première réponse du serveur est déterministe et en attente : la
+    // page relit la relance après deux secondes pour afficher la question
+    // de l'agent dès qu'elle est prête.
+    expect(entretien.relanceCourante()?.source).toBe('deterministe');
+    await new Promise((resolve) => setTimeout(resolve, 2400));
+
+    expect(refreshRelance).toHaveBeenCalledWith('daily');
+    expect(entretien.relanceCourante()?.source).toBe('agent');
+    expect(entretien.relanceCourante()?.libelle).toContain('agent');
+  });
+
   it('transmet le nombre de relances à l’enregistrement', async () => {
     requestRelance.mockResolvedValue(relance());
     const entretien = page();

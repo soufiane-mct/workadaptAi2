@@ -32,6 +32,7 @@ from app.services.llm.base import ReponseLLM
 from app.worker import (
     SortieInvalide,
     _controler_ancrages,
+    _controler_ancrages_entretien,
     _controler_exigences_marche,
     _controler_faits,
     _controler_veille_metier,
@@ -198,6 +199,104 @@ def test_une_reponse_de_tuteur_est_acceptee_sans_catalogue() -> None:
     }
     valide = _valider(json.dumps(charge, ensure_ascii=False), agent_registry.obtenir(tuteur.AGENT))
     assert valide["comprehension"] == "SOLIDE"
+
+
+# ---------------------------------------------------------------------------
+# ENTRETIEN — les questions de l'agent d'entretien
+# ---------------------------------------------------------------------------
+
+
+def _charge_entretien() -> dict:
+    """Sources reçues par l'agent « question d'entretien »."""
+    return {
+        "sources": [
+            {
+                "source": "cv_experience_1",
+                "texte": "Maintenance du parc Docker — exploitation",
+                "citation": "Maintenance du parc Docker",
+            },
+            {
+                "source": "objectif",
+                "texte": "Renforcer la maîtrise de l'industrialisation.",
+                "citation": "",
+            },
+        ]
+    }
+
+
+def test_les_agents_d_entretien_ne_suivent_pas_la_politique_document() -> None:
+    """Une question d'entretien ne cite pas de ligne de document."""
+    from app.services import agent_registry
+
+    for nom in ("interviewer", "interviewer_questions"):
+        agent = agent_registry.obtenir(nom)
+        assert agent.politique_citations == "ENTRETIEN"
+
+
+def test_une_question_avec_un_ancrage_verbatim_est_acceptee() -> None:
+    """L'extrait cité est présent dans la source reçue."""
+    charge = _charge_entretien()
+    sortie = {
+        "question": "Sur la maintenance du parc Docker, quelle procédure avez-vous appliquée ?",
+        "theme": "daily",
+        "elements_attendus": ["procédure appliquée"],
+        "ancrages": [
+            {"source": "cv_experience_1", "extrait": "Maintenance du parc Docker"}
+        ],
+    }
+    _controler_ancrages_entretien(sortie, charge)
+
+
+def test_une_question_sans_ancrage_est_acceptee() -> None:
+    """Une question ouverte ne cite aucun élément du parcours."""
+    charge = _charge_entretien()
+    sortie = {
+        "question": "Comment décrivez-vous votre travail quotidien ?",
+        "theme": "daily",
+        "elements_attendus": [],
+        "ancrages": [],
+    }
+    _controler_ancrages_entretien(sortie, charge)
+
+
+def test_une_relance_sans_ancrages_est_acceptee() -> None:
+    """La relance d'entretien n'a pas de champ ancrages dans son schéma."""
+    sortie = {
+        "question": "Quel outil avez-vous utilisé pour ce pipeline ?",
+        "theme": "daily",
+        "elements_attendus": ["outil utilisé"],
+    }
+    _controler_ancrages_entretien(sortie, {"theme": "daily", "reponse": "..."})
+
+
+def test_un_ancrage_sur_une_source_inconnue_est_refuse() -> None:
+    """La question ne peut pas désigner une source que le serveur n'a pas fournie."""
+    charge = _charge_entretien()
+    sortie = {
+        "question": "Sur votre expérience précédente, que faisiez-vous ?",
+        "theme": "daily",
+        "elements_attendus": [],
+        "ancrages": [
+            {"source": "source_inconnue", "extrait": "Maintenance du parc Docker"}
+        ],
+    }
+    with pytest.raises(SortieInvalide, match="source"):
+        _controler_ancrages_entretien(sortie, charge)
+
+
+def test_un_ancrage_dont_l_extrait_est_absent_est_refuse() -> None:
+    """Un extrait reformulé ou inventé n'est pas une citation verbatim."""
+    charge = _charge_entretien()
+    sortie = {
+        "question": "Sur le cluster Kubernetes, que faisiez-vous ?",
+        "theme": "daily",
+        "elements_attendus": [],
+        "ancrages": [
+            {"source": "cv_experience_1", "extrait": "cluster Kubernetes en production"}
+        ],
+    }
+    with pytest.raises(SortieInvalide, match="extrait"):
+        _controler_ancrages_entretien(sortie, charge)
 
 
 # ---------------------------------------------------------------------------
@@ -372,6 +471,27 @@ def test_un_outil_signale_par_le_marche_est_accepte() -> None:
     inference["nouveaux_outils"] = ["Compose"]
 
     _controler_exigences_marche({"inferences": [inference]}, _charge_ecarts())
+
+
+def test_une_exigence_citee_par_son_texte_exact_est_acceptee() -> None:
+    """Le texte exact d'une exigence reçue est résolu vers son identifiant."""
+    inference = _inference()
+    inference["exigences_marche"] = [
+        {"exigence": "Version courante de l'outil", "portee": "NEGATIVE"}
+    ]
+
+    _controler_exigences_marche({"inferences": [inference]}, _charge_ecarts())
+
+
+def test_une_exigence_reformulee_est_refusee() -> None:
+    """Une reformulation du texte n'est pas une citation : elle est refusée."""
+    inference = _inference()
+    inference["exigences_marche"] = [
+        {"exigence": "Il faut la version actuelle de l'outil", "portee": "NEGATIVE"}
+    ]
+
+    with pytest.raises(SortieInvalide, match="exigence"):
+        _controler_exigences_marche({"inferences": [inference]}, _charge_ecarts())
 
 
 def test_une_obsolescence_sans_exigence_citee_est_refusee() -> None:

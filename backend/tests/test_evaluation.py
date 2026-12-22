@@ -290,6 +290,29 @@ def test_les_cinq_methodes_produisent_des_epreuves_distinctes(session) -> None:
     assert len(identifiants) == 5
 
 
+def test_la_liste_des_epreuves_numerote_chaque_tentative(session) -> None:
+    """Chaque épreuve de la liste porte son rang de tentative.
+
+    L'interface choisit la dernière tentative pour afficher le résultat et
+    sa relecture. Quand toutes les épreuves portaient le nombre total de
+    tentatives, la plus ancienne était choisie à la place de la plus récente.
+    """
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    request = parcours_termine(entetes)
+
+    ouvertes = [ouvrir_epreuve(entetes, request, METHODES[0]) for _ in range(3)]
+
+    liste = client.get(
+        f"/api/v1/evaluations/demandes/{request['id']}/epreuves",
+        headers=entetes,
+    )
+    assert liste.status_code == 200, liste.text
+    epreuves = liste.json()
+    assert [epreuve["id"] for epreuve in epreuves] == [item["id"] for item in ouvertes]
+    assert [epreuve["attempt"] for epreuve in epreuves] == [1, 2, 3]
+
+
 def test_le_bareme_ne_quitte_pas_le_serveur(session) -> None:
     """Le document d'épreuve ne doit pas contenir les bonnes réponses.
 
@@ -467,7 +490,50 @@ def test_avec_accord_ia_l_ouverture_depose_un_travail(session, monkeypatch) -> N
     assert travaux[0].payload["_evaluation"] == epreuve["id"]
 
 
-def test_le_transfert_bloque_sert_l_epreuve_des_regles_du_serveur(session) -> None:
+def test_en_organisation_synthetique_l_ouverture_depose_une_charge_synthetique(
+    session,
+) -> None:
+    """Organisation déclarée synthétique : le travail part sans exiger la ZDR."""
+    from app.core.config import settings
+
+    assert settings.llm_allow_real_data is False
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    _accorder_transfert_ia(entetes)
+    request = parcours_termine(entetes)
+
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    assert epreuve["status"] == "GENERATION"
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "examiner")).all()
+    assert len(travaux) == 1
+    assert travaux[0].payload["donnees_reelles"] is False
+
+
+def test_en_organisation_reelle_l_ouverture_avec_zdr_depose_une_charge_reelle(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle avec ZDR et accord : la charge est marquée réelle."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    _accorder_transfert_ia(entetes)
+    request = parcours_termine(entetes)
+
+    epreuve = ouvrir_epreuve(entetes, request, "KNOWLEDGE_TEST")
+
+    assert epreuve["status"] == "GENERATION"
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "examiner")).all()
+    assert len(travaux) == 1
+    assert travaux[0].payload["donnees_reelles"] is True
+
+
+def test_le_transfert_bloque_sert_l_epreuve_des_regles_du_serveur(session, monkeypatch) -> None:
     """Sans rétention zéro prouvée, l'épreuve est servie quand même.
 
     On ne dépose pas un travail qui ne peut pas aboutir : le collaborateur
@@ -477,6 +543,8 @@ def test_le_transfert_bloque_sert_l_epreuve_des_regles_du_serveur(session) -> No
     from app.core.config import settings
 
     assert settings.llm_allow_real_data is False, "le garde-fou doit rester actif"
+    # Organisation réelle : le chemin synthétique n'est pas ouvert.
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
     seed(session, MOT_DE_PASSE)
     entetes = entetes_employe()
     _accorder_transfert_ia(entetes)

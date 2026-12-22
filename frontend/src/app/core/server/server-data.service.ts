@@ -9,6 +9,8 @@ import {
   Certificate,
   CollectionEvent,
   CollectionRun,
+  CollectorStatus,
+  CollectorSyncReport,
   CvExtraction,
   DataSource,
   DrillVerdict,
@@ -60,6 +62,8 @@ import {
   toCertificate,
   toCollectionEvent,
   toCollectionRun,
+  toCollectorStatus,
+  toCollectorSyncReport,
   toDataSource,
   toDrillVerdict,
   toEvaluation,
@@ -142,6 +146,8 @@ export class ServerDataService {
   private readonly _collectionEvents = signal<CollectionEvent[]>([]);
   private readonly _collectionRuns = signal<CollectionRun[]>([]);
   private readonly _dataSources = signal<DataSource[]>([]);
+  /** État du collecteur ActivityWatch du collaborateur connecté. */
+  private readonly _collectorStatus = signal<CollectorStatus | undefined>(undefined);
   private readonly _requests = signal<TrainingRequest[]>([]);
   private readonly _validationQueue = signal<TrainingRequest[]>([]);
   private readonly _programs = signal<TrainingProgram[]>([]);
@@ -191,6 +197,7 @@ export class ServerDataService {
   readonly collectionEvents = this._collectionEvents.asReadonly();
   readonly collectionRuns = this._collectionRuns.asReadonly();
   readonly dataSources = this._dataSources.asReadonly();
+  readonly collectorStatus = this._collectorStatus.asReadonly();
   readonly requests = this._requests.asReadonly();
   /** File des demandes en attente de décision du superviseur. */
   readonly validationQueue = this._validationQueue.asReadonly();
@@ -317,6 +324,7 @@ export class ServerDataService {
       evenements,
       executions,
       sources,
+      collecteur,
       demandes,
       certificats,
       entretien,
@@ -329,6 +337,7 @@ export class ServerDataService {
       this.api.collectionEvents(),
       this.api.collectionRuns(),
       this.api.collectionSources(),
+      this.api.collectorStatus(),
       this.api.trainingRequests(),
       this.api.certificates(),
       this.api.interview(),
@@ -348,6 +357,7 @@ export class ServerDataService {
       executions.map((execution) => toCollectionRun(execution, employeeId)),
     );
     this._dataSources.set(sources.map((source) => toDataSource(source, employeeId)));
+    this._collectorStatus.set(toCollectorStatus(collecteur));
     this._requests.set(demandes.map(toTrainingRequest));
     this._validationQueue.set(
       demandes.filter((demande) => demande.status === 'PENDING').map(toTrainingRequest),
@@ -508,6 +518,45 @@ export class ServerDataService {
     this._dataSources.set(sources.map((source) => toDataSource(source, employeeId)));
   }
 
+  /** Relit l'état réel du collecteur ActivityWatch. */
+  async refreshCollector(): Promise<void> {
+    const etat = await this.api.collectorStatus();
+    this._collectorStatus.set(toCollectorStatus(etat));
+  }
+
+  /** Démarre la collecte ActivityWatch et relit le fil qu'elle alimente. */
+  async startCollector(): Promise<CollectorStatus> {
+    const etat = toCollectorStatus(await this.api.startCollector());
+    this._collectorStatus.set(etat);
+    await this.refreshCollection();
+    return etat;
+  }
+
+  /** Arrête la collecte ActivityWatch côté serveur. */
+  async stopCollector(): Promise<CollectorStatus> {
+    const etat = toCollectorStatus(await this.api.stopCollector());
+    this._collectorStatus.set(etat);
+    return etat;
+  }
+
+  /**
+   * Relève immédiatement ActivityWatch.
+   *
+   * En cas d'échec (API locale indisponible, collecteur arrêté), l'état
+   * réel est relu puis l'erreur est propagée à l'interface.
+   */
+  async syncCollector(): Promise<CollectorSyncReport> {
+    try {
+      const dto = await this.api.syncCollector();
+      this._collectorStatus.set(toCollectorStatus(dto));
+      await this.refreshCollection();
+      return toCollectorSyncReport(dto);
+    } catch (error) {
+      await this.refreshCollector().catch(() => undefined);
+      throw error;
+    }
+  }
+
   /**
    * Relit les compétences et les écarts du collaborateur connecté.
    *
@@ -531,6 +580,7 @@ export class ServerDataService {
   async purgeCollection(): Promise<PurgeReport> {
     const rapport = await this.api.purgeCollection();
     await this.refreshCollection();
+    await this.refreshCollector();
     await this.refreshSkills();
     return toPurgeReport(rapport);
   }

@@ -22,6 +22,7 @@ serveur.
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -82,6 +83,9 @@ class Agent:
     #: - `SOURCE` : chaque proposition produite doit désigner un candidat
     #:   reçu du serveur et citer au moins une source reçue, dont la date
     #:   est celle du serveur.
+    #: - `ENTRETIEN` : une question d'entretien n'est pas extraite d'un
+    #:   document ; chaque ancrage éventuel désigne une source reçue et un
+    #:   extrait verbatim de cette source, vérifié par le serveur.
     #:
     #: Un curriculum n'est pas extrait d'un document : il est **composé**
     #: à partir d'un catalogue d'unités déjà écrit par le serveur. Lui
@@ -189,6 +193,66 @@ def noms() -> list[str]:
     return sorted(_AGENTS)
 
 
+#: Clés de la charge utile qui ne sont **jamais** transmises au modèle.
+#:
+#: Le collaborateur visé et la nature du travail sont des informations de
+#: **gouvernance** : elles servent au routage, au décompte et à la traçabilité
+#: côté serveur. Les transmettre au fournisseur n'ajouterait rien à la
+#: production, et retirerait une donnée personnelle du périmètre minimisé.
+#:
+#: La même liste sert au worker (qui construit la requête) et aux agents qui
+#: découpent leurs lots : la charge transmise y est **exactement** la même,
+#: donc le budget estimé y est le même que celui que le fournisseur vérifie.
+CLES_PRIVEES = ("employee_id", "kind")
+
+
+def charge_transmissible(payload: dict[str, Any]) -> dict[str, Any]:
+    """Partie de la charge utile qui part réellement vers le fournisseur.
+
+    Sont retirés :
+
+    - le marqueur `donnees_reelles` — une information de gouvernance ;
+    - les clés **privées** (`employee_id`, `kind`) — routage et traçabilité ;
+    - toute clé commençant par « _ » — tables de correspondance du serveur.
+
+    Le résultat est la charge **exacte** que le modèle reçoit : c'est elle
+    qui est sérialisée, et c'est donc elle qui doit tenir dans le budget.
+    """
+    return {
+        cle: valeur
+        for cle, valeur in payload.items()
+        if cle != "donnees_reelles" and cle not in CLES_PRIVEES and not cle.startswith("_")
+    }
+
+
+def requete_tient_dans_le_budget(agent: Agent, payload: dict[str, Any]) -> bool:
+    """Vrai si l'entrée estimée et la sortie maximale tiennent sous le plafond.
+
+    Le fournisseur refuse une requête dont l'entrée estimée **et** le plafond
+    de sortie dépassent le budget de tokens par minute du compte. Les agents
+    qui découpent leurs lots appliquent ici la **même** règle, avant l'appel :
+    un lot refusé par la vérification de taille échouerait définitivement,
+    alors qu'un lot réduit passe.
+
+    L'estimation est celle du socle LLM (`estimer_tokens_entree`), et le
+    plafond de sortie est celui de l'agent : deux lots qui passent ici passent
+    chez le fournisseur.
+    """
+    from app.core.config import settings
+    from app.services.llm.base import estimer_tokens_entree
+
+    charge = charge_transmissible(payload)
+    messages = [
+        {"role": "system", "content": agent.lire_prompt()},
+        {
+            "role": "user",
+            "content": json.dumps(charge, ensure_ascii=False, sort_keys=True),
+        },
+    ]
+    estimes = estimer_tokens_entree(messages, agent.schema_strict())
+    return estimes + int(agent.max_tokens) <= int(settings.llm_minute_token_budget)
+
+
 @lru_cache(maxsize=1)
 def empreintes() -> dict[str, str]:
     """Empreinte de chaque prompt déclaré.
@@ -292,7 +356,23 @@ class RelanceInterviewOut(BaseModel):
     #: Le thème concerné, repris tel que le serveur l'a nommé.
     theme: str = Field(min_length=1, max_length=120)
     #: Les éléments à faire préciser, pour que la relance reste concrète.
-    elements_attendus: list[str] = Field(default_factory=list)
+    elements_attendus: list[str]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normaliser_elements_attendus(cls, donnees: Any) -> Any:
+        """Une liste nulle vaut liste vide.
+
+        Le schéma strict exige un tableau : le modèle doit toujours fournir
+        la liste. Si une sortie fournit `null`, la relance n'a simplement
+        aucun élément à préciser.
+        """
+        if isinstance(donnees, dict):
+            resultat = dict(donnees)
+            if resultat.get("elements_attendus") is None:
+                resultat["elements_attendus"] = []
+            return resultat
+        return donnees
 
 
 #: Agent « lecture de document ». Il extrait les faits sourcés d'un CV ;
@@ -343,9 +423,26 @@ class QuestionEntretienOut(BaseModel):
     #: Le thème concerné, repris tel que le serveur l'a nommé.
     theme: str = Field(min_length=1, max_length=120)
     #: Les éléments à faire préciser, pour que la question reste concrète.
-    elements_attendus: list[str] = Field(default_factory=list)
+    elements_attendus: list[str]
     #: Les sources réellement utilisées, avec leur fragment verbatim.
-    ancrages: list[AncrageQuestion] = Field(default_factory=list)
+    ancrages: list[AncrageQuestion]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normaliser_listes(cls, donnees: Any) -> Any:
+        """Une liste nulle vaut liste vide.
+
+        Le schéma strict demande des tableaux, jamais `null`. Une question
+        sans élément attendu ou sans ancrage reste une question ouverte,
+        jamais une affirmation sur le parcours.
+        """
+        if isinstance(donnees, dict):
+            resultat = dict(donnees)
+            for champ in ("elements_attendus", "ancrages"):
+                if resultat.get(champ) is None:
+                    resultat[champ] = []
+            return resultat
+        return donnees
 
 
 #: Agent « entretien ». Il formule une question de relance à partir d'une
@@ -357,6 +454,7 @@ AGENT_ENTRETIEN = declarer(
         fichier_prompt="interviewer_v1.md",
         schema_sortie=RelanceInterviewOut,
         cle_modele="quotidien",
+        politique_citations="ENTRETIEN",
         description=(
             "Question de relance, contextualisée sur la réponse donnée et le "
             "thème du questionnaire. Une question, jamais une décision."
@@ -378,6 +476,7 @@ AGENT_QUESTION_ENTRETIEN = declarer(
         schema_sortie=QuestionEntretienOut,
         cle_modele="quotidien",
         max_tokens=1_024,
+        politique_citations="ENTRETIEN",
         description=(
             "Question d'entretien contextuelle, ancrée sur le métier, les "
             "objectifs et les éléments vérifiés du parcours. Une question, "
@@ -840,14 +939,20 @@ class ExigenceCitee(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     #: Identifiant de l'exigence, repris **exactement** tel qu'il figure
-    #: dans la liste des exigences reçues.
+    #: dans la liste des exigences reçues. Le texte exact de l'exigence
+    #: est également accepté : le serveur le résout vers son identifiant
+    #: quand il désigne une seule exigence reçue.
     exigence: str = Field(
         min_length=8,
-        max_length=64,
+        max_length=600,
         description=(
-            "Identifiant de l'exigence, repris **exactement** tel qu'il figure "
-            "dans la liste des exigences reçues. Toute autre valeur fait "
-            "rejeter l'inférence entière."
+            "Identifiant `id` de l'exigence (empreinte hexadécimale de 64 "
+            "caractères), repris **exactement** depuis la liste "
+            "`exigences_marche` reçue pour cet écart. Ne recopiez pas le "
+            "champ `exigence` (le texte) : citez son `id`. Le texte exact "
+            "de l'exigence est toléré et résolu vers son identifiant ; "
+            "toute reformulation ou exigence inconnue fait rejeter "
+            "l'inférence entière."
         ),
     )
     #: Ce que cette exigence implique pour cet écart, en une phrase.
@@ -991,7 +1096,12 @@ AGENT_ANALYSTE = declarer(
         fichier_prompt="analyst_v1.md",
         schema_sortie=AnalystOutput,
         cle_modele="quotidien",
-        max_tokens=4_096,
+        # Le plafond de sortie est compris dans le budget de tokens par
+        # minute du compte. À 2 048 tokens, un lot de plusieurs écarts
+        # (avec leurs exigences de marché) tient sous le plafond ; à
+        # 4 096, même un écart seul dépassait 8 000 tokens et le job
+        # échouait avant l'appel (DEMANDE_TROP_LARGE).
+        max_tokens=2_048,
         politique_citations="FAIT",
         rejouable=True,
         description=(
@@ -1129,7 +1239,7 @@ AGENT_VEILLE = declarer(
         fichier_prompt="watch_v1.md",
         schema_sortie=WatchOutput,
         cle_modele="quotidien",
-        max_tokens=4_096,
+        max_tokens=2_048,
         politique_citations="SOURCE",
         rejouable=True,
         description=(
@@ -1313,7 +1423,7 @@ AGENT_VEILLE_METIER = declarer(
         fichier_prompt="veille_metier_v1.md",
         schema_sortie=VeilleMetierOut,
         cle_modele="quotidien",
-        max_tokens=4_096,
+        max_tokens=2_048,
         politique_citations="MARCHE",
         rejouable=False,
         charge_publique=True,

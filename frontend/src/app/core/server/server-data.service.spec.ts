@@ -19,6 +19,10 @@ describe('État serveur', () => {
     collectionEvents: ReturnType<typeof vi.fn>;
     collectionRuns: ReturnType<typeof vi.fn>;
     collectionSources: ReturnType<typeof vi.fn>;
+    collectorStatus: ReturnType<typeof vi.fn>;
+    startCollector: ReturnType<typeof vi.fn>;
+    stopCollector: ReturnType<typeof vi.fn>;
+    syncCollector: ReturnType<typeof vi.fn>;
     trainingRequests: ReturnType<typeof vi.fn>;
     certificates: ReturnType<typeof vi.fn>;
     pendingTrainingRequests: ReturnType<typeof vi.fn>;
@@ -62,6 +66,56 @@ describe('État serveur', () => {
       collectionEvents: vi.fn().mockResolvedValue([]),
       collectionRuns: vi.fn().mockResolvedValue([]),
       collectionSources: vi.fn().mockResolvedValue([]),
+      collectorStatus: vi.fn().mockResolvedValue({
+        active: false,
+        available: true,
+        consent: true,
+        started_at: null,
+        stopped_at: null,
+        last_attempt_at: null,
+        last_sync_at: null,
+        last_error: null,
+        device_id: 'activitywatch-emp-1',
+      }),
+      startCollector: vi.fn().mockResolvedValue({
+        active: true,
+        available: true,
+        consent: true,
+        started_at: '2026-12-22T10:00:00Z',
+        stopped_at: null,
+        last_attempt_at: '2026-12-22T10:00:01Z',
+        last_sync_at: '2026-12-22T10:00:01Z',
+        last_error: null,
+        device_id: 'activitywatch-emp-1',
+      }),
+      stopCollector: vi.fn().mockResolvedValue({
+        active: false,
+        available: true,
+        consent: true,
+        started_at: '2026-12-22T10:00:00Z',
+        stopped_at: '2026-12-22T10:05:00Z',
+        last_attempt_at: '2026-12-22T10:00:01Z',
+        last_sync_at: '2026-12-22T10:00:01Z',
+        last_error: null,
+        device_id: 'activitywatch-emp-1',
+      }),
+      syncCollector: vi.fn().mockResolvedValue({
+        active: true,
+        available: true,
+        consent: true,
+        started_at: '2026-12-22T10:00:00Z',
+        stopped_at: null,
+        last_attempt_at: '2026-12-22T10:06:00Z',
+        last_sync_at: '2026-12-22T10:06:00Z',
+        last_error: null,
+        device_id: 'activitywatch-emp-1',
+        received: 2,
+        accepted: 1,
+        duplicates: 1,
+        rejected: 0,
+        run_id: 'run-1',
+        message: '1 événement(s) ingéré(s), 1 doublon(s).',
+      }),
       trainingRequests: vi.fn().mockResolvedValue([]),
       certificates: vi.fn().mockResolvedValue([]),
       pendingTrainingRequests: vi.fn().mockResolvedValue([]),
@@ -577,6 +631,61 @@ describe('État serveur', () => {
     // Les codes techniques sont traduits en libellés lisibles.
     expect(data().certificationsAgregat()?.skills[0].methods).toEqual(['Test de connaissances']);
     expect(data().certificationsAgregat()?.methods[0].method).toBe('Test de connaissances');
+  });
+
+  it('charge l\'état du collecteur ActivityWatch avec l\'espace personnel', async () => {
+    await data().load();
+
+    expect(api.collectorStatus).toHaveBeenCalled();
+    const etat = data().collectorStatus();
+    expect(etat?.active).toBe(false);
+    expect(etat?.available).toBe(true);
+    expect(etat?.consent).toBe(true);
+    expect(etat?.deviceId).toBe('activitywatch-emp-1');
+  });
+
+  it('démarre, arrête et synchronise le collecteur avec l\'état du serveur', async () => {
+    await data().load();
+
+    const demarre = await data().startCollector();
+    expect(api.startCollector).toHaveBeenCalled();
+    expect(demarre?.active).toBe(true);
+    expect(data().collectorStatus()?.active).toBe(true);
+    expect(data().collectorStatus()?.startedAt).toBe('2026-12-22T10:00:00Z');
+
+    const rapport = await data().syncCollector();
+    expect(api.syncCollector).toHaveBeenCalled();
+    expect(rapport?.accepted).toBe(1);
+    expect(rapport?.duplicates).toBe(1);
+    expect(rapport?.runId).toBe('run-1');
+    expect(data().collectorStatus()?.lastSyncAt).toBe('2026-12-22T10:06:00Z');
+
+    const arrete = await data().stopCollector();
+    expect(api.stopCollector).toHaveBeenCalled();
+    expect(arrete?.active).toBe(false);
+    expect(data().collectorStatus()?.stoppedAt).toBe('2026-12-22T10:05:00Z');
+  });
+
+  it('relit l\'état réel du collecteur quand la synchronisation échoue', async () => {
+    await data().load();
+    api.syncCollector.mockRejectedValue(new Error('ActivityWatch indisponible'));
+    api.collectorStatus.mockResolvedValue({
+      active: true,
+      available: false,
+      consent: true,
+      started_at: '2026-12-22T10:00:00Z',
+      stopped_at: null,
+      last_attempt_at: '2026-12-22T10:07:00Z',
+      last_sync_at: '2026-12-22T10:00:01Z',
+      last_error: 'ActivityWatch indisponible : connexion refusée',
+      device_id: 'activitywatch-emp-1',
+    });
+
+    await expect(data().syncCollector()).rejects.toThrow('ActivityWatch indisponible');
+
+    expect(api.collectorStatus).toHaveBeenCalledTimes(2);
+    expect(data().collectorStatus()?.available).toBe(false);
+    expect(data().collectorStatus()?.lastError).toContain('ActivityWatch');
   });
 });
 

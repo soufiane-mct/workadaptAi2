@@ -681,6 +681,34 @@ export interface DataSource {
   records?: number;
 }
 
+/**
+ * État du collecteur ActivityWatch du collaborateur connecté.
+ *
+ * Le serveur interroge l'API locale du poste : le navigateur ne parle jamais
+ * à ActivityWatch et ne reçoit aucun jeton de synchronisation.
+ */
+export interface CollectorStatus {
+  active: boolean;
+  available: boolean;
+  consent: boolean;
+  startedAt?: string;
+  stoppedAt?: string;
+  lastAttemptAt?: string;
+  lastSyncAt?: string;
+  lastError?: string;
+  deviceId?: string;
+}
+
+/** Compte rendu d'une synchronisation manuelle du collecteur. */
+export interface CollectorSyncReport extends CollectorStatus {
+  received: number;
+  accepted: number;
+  duplicates: number;
+  rejected: number;
+  runId?: string;
+  message: string;
+}
+
 /* ------------------------------------------------------------------ *
  * Sept formats de formation (CDC §5.X)
  * ------------------------------------------------------------------ */
@@ -2294,8 +2322,8 @@ export interface CatalogueEtat {
 
 /** État de la recherche web et de son budget de requêtes. */
 export interface RechercheWebEtat {
-  /** Fournisseur qui serait utilisé : `BRAVE`, `TAVILY`, ou aucun. */
-  fournisseur: 'BRAVE' | 'TAVILY' | null;
+  /** Fournisseur qui serait utilisé : `BRAVE`, `TAVILY`, `REGISTRES`, ou aucun. */
+  fournisseur: 'BRAVE' | 'TAVILY' | 'REGISTRES' | null;
   /** Vrai si une recherche web peut réellement être émise. */
   disponible: boolean;
   requetesJour: number;

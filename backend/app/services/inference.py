@@ -308,6 +308,34 @@ def catalogue_ecart(
     }
 
 
+def resoudre_exigence_marche(
+    valeur: str,
+    exigences_connues: dict[str, dict[str, Any]],
+) -> str | None:
+    """Résout une exigence citée vers l'identifiant du serveur.
+
+    La citation attendue est l'identifiant `id` de l'exigence. Le modèle
+    peut toutefois recopier le **texte exact** du champ `exigence` au lieu
+    de son identifiant : dans ce cas, et seulement si ce texte désigne une
+    seule exigence de la liste reçue, le serveur le résout vers son
+    identifiant. Une reformulation, un texte ambigu ou une exigence
+    inconnue reste refusé.
+    """
+    identifiant = str(valeur or "").strip()
+    if identifiant in exigences_connues:
+        return identifiant
+    if not identifiant:
+        return None
+    correspondances = [
+        cle
+        for cle, exigence in exigences_connues.items()
+        if str(exigence.get("exigence") or "").strip() == identifiant
+    ]
+    if len(correspondances) == 1:
+        return correspondances[0]
+    return None
+
+
 def valider_inference(inference: dict[str, Any], cible: dict[str, Any]) -> dict[str, Any]:
     """Vérifie l'inférence produite par l'agent contre le catalogue du serveur.
 
@@ -377,8 +405,9 @@ def valider_inference(inference: dict[str, Any], cible: dict[str, Any]) -> dict[
                 code="EXIGENCE_INCONNUE",
             )
         for cite in exigences:
-            identifiant = str((cite or {}).get("exigence") or "").strip()
-            if identifiant not in exigences_connues:
+            brut = str((cite or {}).get("exigence") or "").strip()
+            identifiant = resoudre_exigence_marche(brut, exigences_connues)
+            if identifiant is None:
                 raise InferenceRefusee(
                     "L'inférence cite une exigence de marché que le serveur "
                     "n'a pas proposée.",

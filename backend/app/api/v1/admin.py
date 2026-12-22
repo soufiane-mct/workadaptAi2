@@ -491,10 +491,12 @@ def lancer_une_veille(
     """
     del current_user
     from app.agents import watch
+    from app.core.tenant import organisation_synthetique
 
     resultat = watch.deposer_veille(
         session,
         requetes_web=donnees.requetes_web,
+        donnees_reelles=not organisation_synthetique(session),
     )
     session.commit()
     return VeilleDepotOut(

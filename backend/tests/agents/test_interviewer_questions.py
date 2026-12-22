@@ -386,3 +386,39 @@ def test_le_contexte_ne_cite_pas_le_nom_du_collaborateur(
     assert EMPLOYEE not in corps
     assert "camille" not in corps.lower()
     assert "@workadapt.test" not in corps
+
+def test_les_listes_d_entretien_sont_des_tableaux_non_nuls() -> None:
+    """Le schema strict demande des tableaux, jamais `null`.
+
+    Un champ avec valeur par defaut deviendrait nullable dans le schema
+    envoye a Groq ; le modele repondait alors `elements_attendus: null`,
+    que Pydantic refusait ensuite. Les listes sont donc requis et non
+    nullables.
+    """
+    for nom, champs in (
+        ("interviewer", ("elements_attendus",)),
+        ("interviewer_questions", ("elements_attendus", "ancrages")),
+    ):
+        schema = agent_registry.obtenir(nom).schema_strict()
+        for champ in champs:
+            propriete = schema["properties"][champ]
+            assert propriete.get("type") == "array", (nom, champ)
+            assert "anyOf" not in propriete, (nom, champ)
+
+
+def test_une_liste_nulle_dans_une_sortie_d_entretien_devient_vide() -> None:
+    """Une sortie qui fournit `null` reste une question ouverte valide."""
+    relance = agent_registry.obtenir("interviewer").schema_sortie.model_validate(
+        {"question": "Quel outil utilisez-vous ?", "theme": "daily", "elements_attendus": None}
+    )
+    assert relance.elements_attendus == []
+    question = agent_registry.obtenir("interviewer_questions").schema_sortie.model_validate(
+        {
+            "question": "Comment travaillez-vous au quotidien ?",
+            "theme": "daily",
+            "elements_attendus": None,
+            "ancrages": None,
+        }
+    )
+    assert question.elements_attendus == []
+    assert question.ancrages == []

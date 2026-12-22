@@ -580,6 +580,29 @@ export interface ServerDataSource {
   records: number;
 }
 
+/** État du collecteur ActivityWatch du collaborateur connecté. */
+export interface ServerCollectorStatus {
+  active: boolean;
+  available: boolean;
+  consent: boolean;
+  started_at: string | null;
+  stopped_at: string | null;
+  last_attempt_at: string | null;
+  last_sync_at: string | null;
+  last_error: string | null;
+  device_id: string | null;
+}
+
+/** Compte rendu d'une synchronisation du collecteur ActivityWatch. */
+export interface ServerCollectorSync extends ServerCollectorStatus {
+  received: number;
+  accepted: number;
+  duplicates: number;
+  rejected: number;
+  run_id: string | null;
+  message: string;
+}
+
 /**
  * Source de collecte à l'échelle de la plateforme.
  *
@@ -1294,6 +1317,18 @@ export abstract class ServerApi {
   abstract collectionRuns(): Promise<ServerCollectionRun[]>;
 
   abstract collectionSources(): Promise<ServerDataSource[]>;
+
+  /** État du collecteur ActivityWatch du collaborateur connecté. */
+  abstract collectorStatus(): Promise<ServerCollectorStatus>;
+
+  /** Démarre la collecte ActivityWatch côté serveur. */
+  abstract startCollector(): Promise<ServerCollectorStatus>;
+
+  /** Arrête la collecte ActivityWatch côté serveur. */
+  abstract stopCollector(): Promise<ServerCollectorStatus>;
+
+  /** Relève immédiatement ActivityWatch et restitue le compte rendu. */
+  abstract syncCollector(): Promise<ServerCollectorSync>;
 
   /** Purge volontaire des données de collecte du collaborateur connecté. */
   abstract purgeCollection(): Promise<ServerPurgeReport>;

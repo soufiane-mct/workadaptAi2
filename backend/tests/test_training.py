@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from app.db.seed import EMPLOYEE_ID, seed
 from app.main import app
 from app.models import (
+    AgentJob,
     CollectionEvent,
     Evidence,
     Notification,
@@ -998,6 +999,89 @@ def test_regeneration_refusee_sans_consentement_ia(session) -> None:
     detail = reponse.json()["detail"]
     assert "Groq" in detail
     assert "hors UE" in detail
+
+
+def _accorder_transfert_ia(entetes: dict[str, str]) -> None:
+    """Accorde l'accord distinct de transfert vers le fournisseur IA."""
+    reponse = client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True},
+        headers=entetes,
+    )
+    assert reponse.status_code == 200, reponse.text
+
+
+def test_regeneration_en_organisation_synthetique_depose_une_charge_synthetique(
+    session,
+) -> None:
+    """Organisation déclarée synthétique : le travail part sans exiger la ZDR."""
+    from app.core.config import settings
+
+    assert settings.llm_allow_real_data is False
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    _accorder_transfert_ia(entetes)
+    demande = demander(entetes)
+
+    reponse = client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/programme/regenerer",
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 202, reponse.text
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "trainer")).all()
+    assert len(travaux) == 1
+    assert travaux[0].payload["donnees_reelles"] is False
+
+
+def test_regeneration_en_organisation_reelle_reste_bloquee_sans_zdr(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle : sans rétention zéro, aucun travail n'est déposé."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    _accorder_transfert_ia(entetes)
+    demande = demander(entetes)
+
+    reponse = client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/programme/regenerer",
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 409, reponse.text
+    assert "rétention zéro" in reponse.json()["detail"]
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "trainer")).all()
+    assert travaux == []
+
+
+def test_regeneration_en_organisation_reelle_transmet_une_charge_reelle(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle avec ZDR et accord : la charge est marquée réelle."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    entetes = entetes_employe()
+    _accorder_transfert_ia(entetes)
+    demande = demander(entetes)
+
+    reponse = client.post(
+        f"/api/v1/formations/demandes/{demande['id']}/programme/regenerer",
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 202, reponse.text
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "trainer")).all()
+    assert len(travaux) == 1
+    assert travaux[0].payload["donnees_reelles"] is True
 
 
 def test_regeneration_refusee_si_le_parcours_est_engage(session) -> None:

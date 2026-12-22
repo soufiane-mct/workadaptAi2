@@ -15,6 +15,8 @@ import {
   ServerCertificateVerification,
   ServerCollectionEvent,
   ServerCollectionRun,
+  ServerCollectorStatus,
+  ServerCollectorSync,
   ServerConsent,
   ServerContentAgent,
   ServerCurriculumAgent,
@@ -411,6 +413,26 @@ export class HttpServerApi extends ServerApi {
 
   collectionSources(): Promise<ServerDataSource[]> {
     return this.get('/collecte/sources');
+  }
+
+  /** État du collecteur ActivityWatch du collaborateur connecté. */
+  collectorStatus(): Promise<ServerCollectorStatus> {
+    return this.get('/collecte/collecteur');
+  }
+
+  /** Démarre la collecte ActivityWatch côté serveur. */
+  startCollector(): Promise<ServerCollectorStatus> {
+    return this.post('/collecte/collecteur/demarrer', {});
+  }
+
+  /** Arrête la collecte ActivityWatch côté serveur. */
+  stopCollector(): Promise<ServerCollectorStatus> {
+    return this.post('/collecte/collecteur/arreter', {});
+  }
+
+  /** Relève immédiatement ActivityWatch et restitue le compte rendu. */
+  syncCollector(): Promise<ServerCollectorSync> {
+    return this.post('/collecte/collecteur/synchroniser', {});
   }
 
   /**

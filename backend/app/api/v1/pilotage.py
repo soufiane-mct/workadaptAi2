@@ -185,7 +185,12 @@ def lancer_analyse_quotidienne(
     règles du serveur, qui le dit explicitement à l'écran.
     """
     del current_user
-    resultat = analyst.deposer_analyse_quotidienne(session)
+    from app.core.tenant import organisation_synthetique
+
+    resultat = analyst.deposer_analyse_quotidienne(
+        session,
+        donnees_reelles=not organisation_synthetique(session),
+    )
     session.commit()
     return AnalyseQuotidienneOut(
         ecarts_examines=resultat.ecarts_examines,

@@ -266,6 +266,12 @@ def purger_collecte(session: Session, employee_id: str) -> RapportPurge:
             poste.sync_token_hash = None
             rapport.jetons_revoques += 1
 
+    # Le collecteur ActivityWatch est arrêté : aucune synchronisation ne
+    # doit réintroduire de données après la purge.
+    from app.services.activitywatch import desactiver_collecteur
+
+    desactiver_collecteur(session, employee_id, "Données de collecte purgées.")
+
     session.add(
         AuditEntry(
             actor=employee_id,

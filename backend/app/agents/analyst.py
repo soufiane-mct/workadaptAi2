@@ -8,7 +8,8 @@ Cinq règles, non négociables :
 
 1. **un appel par lot, pas par collaborateur** — l'analyse quotidienne est
    agrégée par organisation et par jour : une trentaine de collaborateurs
-   tient en deux appels, pas en trente ;
+   tient en quelques appels, jamais en trente, et chaque lot est borné par
+   le budget de tokens par minute du compte ;
 2. **rien n'est inventé** — l'inférence cite des faits du fil permanent, et
    un fait qui n'appartient pas à l'écart fait rejeter la production
    entière ;
@@ -54,9 +55,10 @@ KIND = "analyse_quotidienne"
 #: Nombre maximal d'écarts dans un lot.
 #:
 #: C'est la **contrainte de quota** : l'analyse quotidienne ne fait pas un
-#: appel par collaborateur. Avec ce lot, une journée de trente
-#: collaborateurs tient en deux appels — de l'ordre de quatre mille tokens
-#: chacun, ce qui reste sous le plafond de huit mille tokens par minute.
+#: appel par collaborateur. Le lot effectif est en outre réduit, au dépôt,
+#: pour que l'entrée estimée et le plafond de sortie de l'agent tiennent
+#: sous le plafond de tokens par minute du compte : un lot de quinze écarts
+#: très fournis ne doit pas être refusé définitivement par le fournisseur.
 TAILLE_LOT = 15
 
 #: Clé **privée** du payload qui porte la table de correspondance entre
@@ -164,6 +166,21 @@ def preparer_charge(
     }
 
 
+def _requete_tient_dans_le_budget(charge: dict[str, Any]) -> bool:
+    """Vrai si l'entrée estimée et la sortie maximale tiennent sous le plafond.
+
+    La règle est **partagée** avec le worker et le formateur : c'est
+    `agent_registry.requete_tient_dans_le_budget` qui la porte. Le dépôt
+    découpe le lot **avant** l'appel : un lot refusé par la vérification de
+    taille échouerait définitivement, alors qu'un lot réduit passe.
+    """
+    from app.services import agent_registry
+
+    return agent_registry.requete_tient_dans_le_budget(
+        agent_registry.obtenir(AGENT), charge
+    )
+
+
 def deposer_analyse_quotidienne(
     session: Session,
     *,
@@ -266,8 +283,30 @@ def deposer_analyse_quotidienne(
         )
         return resultat
 
-    for numero, debut in enumerate(range(0, len(catalogue), TAILLE_LOT), start=1):
-        tranche = catalogue[debut : debut + TAILLE_LOT]
+    lots: list[list[dict[str, Any]]] = []
+    courant: list[dict[str, Any]] = []
+    for entree in catalogue:
+        if len(courant) >= TAILLE_LOT:
+            lots.append(courant)
+            courant = []
+        essai = [*courant, entree]
+        charge_essai = preparer_charge(
+            lot=len(lots) + 1,
+            jour=jour,
+            ecarts=essai,
+            cibles={element["id"]: cibles[element["id"]] for element in essai},
+            variante=len(lots) + 1,
+            donnees_reelles=donnees_reelles,
+        )
+        if courant and not _requete_tient_dans_le_budget(charge_essai):
+            lots.append(courant)
+            courant = [entree]
+        else:
+            courant = essai
+    if courant:
+        lots.append(courant)
+
+    for numero, tranche in enumerate(lots, start=1):
         tranche_cibles = {entree["id"]: cibles[entree["id"]] for entree in tranche}
         charge = preparer_charge(
             lot=numero,

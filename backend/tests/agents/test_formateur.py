@@ -24,6 +24,7 @@ Le fournisseur est **doublé** : aucun appel ne part vers Groq.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import Integer, cast, select
@@ -40,7 +41,8 @@ from app.models.enums import (
     ProgramOrigin,
     TrainingFormat,
 )
-from app.services import curriculum, training
+from app.services import curriculum, market, training
+from app.services.llm.base import estimer_tokens_entree
 from app.services.training import BuildContext, build_program, knowledge_for
 from app.worker import _construire_requete
 
@@ -503,6 +505,64 @@ def test_le_travail_de_contenu_est_depose_dans_la_file(session, parcours) -> Non
     assert job.payload["unites"]
 
 
+def test_les_exigences_marche_sont_transmises_en_dicts(session, parcours) -> None:
+    """Une exigence de marché existante ne fait pas échouer le dépôt.
+
+    Régression : `exigences_pour_competence` renvoie des lignes ORM, que le
+    dépôt lisait comme des dictionnaires dès qu'une exigence existait.
+    """
+    _, programme = parcours
+    seed(session, MOT_DE_PASSE)
+    code = str(programme.get("skillCode") or "")
+    assert code
+    from app.services import market
+
+    market.enregistrer(
+        session,
+        skill_code=code,
+        competence_label=str(programme.get("skillLabel") or code),
+        exigence="Le marché attend la version courante de l'outil.",
+        nature="TECHNOLOGIE",
+        importance="IMPORTANTE",
+        explicite="Le poste doit rester à jour.",
+        source_url="https://exemple.invalid/source",
+        source_title="Source de test",
+        source_date=datetime(2026, 12, 10, tzinfo=UTC),
+        retrieved_at=datetime(2026, 12, 14, tzinfo=UTC),
+        provider="REGISTRES",
+        model="openai/gpt-oss-120b",
+    )
+    session.flush()
+    ecart = _ecart_actionnable(session)
+    request = training.demander_formation(
+        session,
+        employee_id=EMPLOYEE_ID,
+        gap_id=ecart.id,
+        format=TrainingFormat.PRACTICAL,
+        justification="Combler l'écart.",
+        commit=False,
+    )
+    session.flush()
+
+    depot = formateur.deposer_contenu(
+        session,
+        demande=request,
+        programme=dict(programme),
+        donnees_reelles=False,
+    )
+    session.flush()
+
+    assert depot.lots >= 1
+    job = session.scalar(select(AgentJob).where(AgentJob.agent_name == formateur.AGENT))
+    assert job is not None
+    exigences = job.payload["exigences_marche"]
+    assert len(exigences) == 1
+    assert exigences[0]["exigence"].startswith("Le marché attend")
+    assert exigences[0]["importance"] == "IMPORTANTE"
+    assert exigences[0]["source_url"] == "https://exemple.invalid/source"
+    assert exigences[0]["source_date"] == "2026-12-10T00:00:00+00:00"
+
+
 # --------------------------------------------------------------------------
 # Les lots : une rédaction, plusieurs appels
 #
@@ -624,6 +684,69 @@ def _cloturer_le_lot(session, job: AgentJob, run: AgentRun) -> None:
     job.run_id = run.id
     job.error_code = None
     session.flush()
+
+
+def _lot_tient_dans_le_budget(job: AgentJob) -> bool:
+    """Vrai si la requête du lot passe la vérification de taille du fournisseur."""
+    from app.services import agent_registry
+
+    requete = _construire_requete(
+        agent_registry.obtenir(formateur.AGENT), dict(job.payload)
+    )
+    return (
+        estimer_tokens_entree(requete.messages, requete.schema)
+        + requete.max_tokens
+        <= settings.llm_minute_token_budget
+    )
+
+
+def test_un_lot_est_reduit_pour_tenir_sous_le_budget(session, parcours) -> None:
+    """Des exigences de marché longues réduisent le lot au lieu de le faire refuser.
+
+    Régression : un parcours de six unités et deux exigences longues ne tient
+    pas dans un lot de `TAILLE_LOT` unités. Le lot est réduit au dépôt, sinon
+    le fournisseur refuse la requête et le parcours reste définitivement
+    déterministe.
+    """
+    request, ecrit = _demande_avec_parcours(session, parcours)
+    code = str(ecrit.content.get("skillCode") or "")
+    assert code
+    for index in range(2):
+        market.enregistrer(
+            session,
+            skill_code=code,
+            competence_label="Compétence de test",
+            exigence=("Exigence de marché longue numéro %d. " % index) + "x" * 540,
+            nature="TECHNOLOGIE",
+            importance="IMPORTANTE",
+            explicite="Le poste doit rester à jour.",
+            source_url=f"https://exemple.invalid/{index}",
+            source_title="Source de test",
+            source_date=datetime(2026, 12, 10, tzinfo=UTC),
+            retrieved_at=datetime(2026, 12, 14, tzinfo=UTC),
+            provider="REGISTRES",
+            model="openai/gpt-oss-120b",
+        )
+    session.flush()
+
+    depot = formateur.deposer_contenu(
+        session,
+        demande=request,
+        programme=dict(ecrit.content),
+        donnees_reelles=False,
+    )
+    session.flush()
+
+    unites = training.program_units(dict(ecrit.content))
+    lots = _lots(session, request.id)
+    assert depot.lots == len(lots)
+    assert depot.lots > -(-len(unites) // formateur.TAILLE_LOT)
+    assert all(len(job.payload["unites"]) <= formateur.TAILLE_LOT for job in lots)
+    assert all(_lot_tient_dans_le_budget(job) for job in lots), (
+        "chaque lot doit tenir sous le plafond de tokens par minute"
+    )
+    vus = [unite["id"] for job in lots for unite in job.payload["unites"]]
+    assert vus == [unite["id"] for unite in unites]
 
 
 def test_le_parcours_est_decoupe_en_lots_espaces(session, parcours) -> None:

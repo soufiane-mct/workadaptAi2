@@ -31,6 +31,11 @@ os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL
 # vérifiée plus bas, contre la constante du code.
 os.environ.setdefault("LLM_SYNTHETIC_ORGANIZATION_SLUGS", "default")
 
+# La suite reste fail-closed par défaut, indépendamment du `.env` local : les
+# tests qui vérifient le chemin « données réelles » lèvent explicitement le
+# drapeau via `monkeypatch.setattr(settings, "llm_allow_real_data", True)`.
+os.environ["LLM_ALLOW_REAL_DATA"] = "false"
+
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 

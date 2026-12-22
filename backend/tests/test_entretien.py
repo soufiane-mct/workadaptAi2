@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.db.seed import EMPLOYEE_ID, seed
 from app.main import app
-from app.models import CollectionEvent, Skill, SkillEstimate, SkillGap
+from app.models import AgentJob, CollectionEvent, Skill, SkillEstimate, SkillGap
 from app.models.enums import CollectionSource, SkillSource
 
 client = TestClient(app)
@@ -296,6 +296,88 @@ def test_un_theme_inconnu_est_refuse(session) -> None:
     )
 
     assert reponse.status_code == 422, reponse.text
+
+
+def _accorder_transfert_ia(entetes: dict[str, str]) -> None:
+    reponse = client.put(
+        "/api/v1/profil/consentements",
+        json={"ai_transfer": True},
+        headers=entetes,
+    )
+    assert reponse.status_code == 200, reponse.text
+
+
+def test_la_relance_en_organisation_synthetique_depose_une_charge_synthetique(
+    session,
+) -> None:
+    """Organisation déclarée synthétique : la relance part en charge synthétique."""
+    from app.core.config import settings
+
+    assert settings.llm_allow_real_data is False
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion()
+    _accorder_transfert_ia(entetes)
+
+    reponse = client.post(
+        "/api/v1/profil/entretien/relance",
+        json={"theme": "daily", "reponse": "Reponse declarative."},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "interviewer")).all()
+    assert len(travaux) == 1
+    assert travaux[0].payload["donnees_reelles"] is False
+
+
+def test_la_relance_en_organisation_reelle_ne_se_declare_jamais_synthetique(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle sans ZDR : la charge reste marquée réelle (fail-closed)."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion()
+    _accorder_transfert_ia(entetes)
+
+    reponse = client.post(
+        "/api/v1/profil/entretien/relance",
+        json={"theme": "daily", "reponse": "Reponse declarative."},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "interviewer")).all()
+    assert len(travaux) == 1
+    assert travaux[0].payload["donnees_reelles"] is True
+
+
+def test_la_relance_en_organisation_reelle_avec_zdr_transmet_une_charge_reelle(
+    session, monkeypatch
+) -> None:
+    """Organisation réelle avec ZDR et accord : la charge est marquée réelle."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "llm_synthetic_organization_slugs", "")
+    monkeypatch.setattr(settings, "llm_allow_real_data", True)
+    seed(session, MOT_DE_PASSE)
+    entetes = connexion()
+    _accorder_transfert_ia(entetes)
+
+    reponse = client.post(
+        "/api/v1/profil/entretien/relance",
+        json={"theme": "daily", "reponse": "Reponse declarative."},
+        headers=entetes,
+    )
+
+    assert reponse.status_code == 200, reponse.text
+    session.expire_all()
+    travaux = session.scalars(select(AgentJob).where(AgentJob.agent_name == "interviewer")).all()
+    assert len(travaux) == 1
+    assert travaux[0].payload["donnees_reelles"] is True
 
 
 def test_l_etat_de_relance_est_lisible_sans_demander(session) -> None:

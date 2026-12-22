@@ -316,7 +316,11 @@ def test_cent_ecarts_recoivent_cent_inferences_distinctes(session) -> None:
     assert resultat.ecarts_a_analyser == 100
 
     fournisseur = AnalystDouble()
-    executer(session, fournisseur_llm=fournisseur, max_jobs=20)
+    # Le découpage en lots tient compte du budget de tokens par minute :
+    # avec les exigences de marché jointes à chaque écart, les 100 écarts
+    # peuvent représenter plus de 20 lots. On laisse au worker assez de
+    # cycles pour traiter tous les lots déposés.
+    executer(session, fournisseur_llm=fournisseur, max_jobs=60)
     session.commit()
 
     ecarts = _ecarts(session)
@@ -582,3 +586,64 @@ def test_un_echec_de_l_agent_ramene_la_regle_du_serveur(session) -> None:
     ecart = _ecarts(session)[0]
     assert ecart.inference_origin == InferenceOrigin.DETERMINISTE
     assert "règle serveur" in ecart.inference.lower()
+
+
+# --------------------------------------------------------------------------
+# La citation des exigences de marché : identifiant ou texte exact résolu
+# --------------------------------------------------------------------------
+
+
+def test_une_exigence_citee_par_son_texte_long_est_resolue() -> None:
+    """Le schéma accepte le texte exact et le serveur le résout vers l'id.
+
+    Régression : le modèle recopiait le texte de l'exigence (plus de 64
+    caractères) dans le champ `exigence`, qui attend l'identifiant `id` ;
+    la validation du schéma rejetait alors toute la production.
+    """
+    from app.services import agent_registry
+
+    texte = (
+        "Utiliser la version 1.37.4 ou supérieure de Kubernetes pour garantir "
+        "la compatibilité avec les dernières fonctionnalités et correctifs de sécurité."
+    )
+    assert len(texte) > 64
+    identifiant = "a" * 64
+    cible = {
+        "id": "b" * 64,
+        "cible": 70,
+        "faits": [{"id": "fait-1"}],
+        "exigences_marche": [
+            {"id": identifiant, "exigence": texte, "nature": "TECHNOLOGIE"}
+        ],
+    }
+    charge = {
+        "inferences": [
+            {
+                "ecart": cible["id"],
+                "texte": (
+                    "Une inférence recevable qui s'appuie sur le fait reçu et "
+                    "cite l'exigence du marché sans prononcer de verdict."
+                ),
+                "cible": 70,
+                "faits": [
+                    {"fait": "fait-1", "portee": "Ce fait appuie l'inférence."}
+                ],
+                "divergence": None,
+                "exigences_marche": [
+                    {
+                        "exigence": texte,
+                        "portee": "Cette exigence n'est pas encore satisfaite.",
+                    }
+                ],
+                "nouveaux_outils": None,
+                "obsolescence": None,
+            }
+        ]
+    }
+
+    valide = agent_registry.obtenir("analyst").schema_sortie.model_validate(charge)
+    production = valide.model_dump(mode="json")["inferences"][0]
+    resultat = inference.valider_inference(production, cible)
+
+    assert resultat["exigences_marche"][0]["id"] == identifiant
+    assert resultat["exigences_marche"][0]["exigence"] == texte

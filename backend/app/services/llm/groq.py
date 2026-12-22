@@ -35,6 +35,7 @@ from app.services.llm.base import (
     ReponseLLM,
     RequeteLLM,
     SortieInvalide,
+    estimer_tokens_entree,
 )
 from app.services.llm.catalogue import catalogue, cout_de
 
@@ -381,12 +382,7 @@ class GroqFournisseur:
         anglaise. Un surplus de tokens ne coûte qu'un appel refusé de
         plus ; un déficit ferait échouer la génération.
         """
-        total = 0
-        for message in requete.messages:
-            total += len(str(message.get("content") or ""))
-        if requete.schema is not None:
-            total += len(json.dumps(requete.schema, ensure_ascii=False))
-        return int(total / 3.0) + 64
+        return estimer_tokens_entree(requete.messages, requete.schema)
 
     def _verifier_taille(self, requete: RequeteLLM) -> None:
         """Refuse une requête qui ne peut pas passer le plafond du compte.

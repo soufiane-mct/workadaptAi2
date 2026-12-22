@@ -83,6 +83,31 @@ class IngestionReportOut(BaseModel):
     reasons: list[str] = Field(default_factory=list)
 
 
+class CollectorStatusOut(BaseModel):
+    """État du collecteur ActivityWatch du collaborateur connecté."""
+
+    active: bool
+    available: bool
+    consent: bool
+    started_at: datetime | None = None
+    stopped_at: datetime | None = None
+    last_attempt_at: datetime | None = None
+    last_sync_at: datetime | None = None
+    last_error: str | None = None
+    device_id: str | None = None
+
+
+class CollectorSyncOut(CollectorStatusOut):
+    """Compte rendu d'une synchronisation du collecteur."""
+
+    received: int = 0
+    accepted: int = 0
+    duplicates: int = 0
+    rejected: int = 0
+    run_id: UUID | None = None
+    message: str = ""
+
+
 class CollectionEventOut(BaseModel):
     """Observation présentée au collaborateur."""
 

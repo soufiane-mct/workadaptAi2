@@ -396,11 +396,16 @@ def regenerer_programme(
     """
     from app.agents import trainer
 
+    # Le serveur choisit le chemin de transfert : charge synthétique pour une
+    # organisation déclarée telle, charge réelle sinon — cette dernière reste
+    # soumise au consentement du collaborateur et au drapeau ZDR.
+    _, donnees_reelles = profile_service.chemin_transfert_ia(session, employee_id)
     try:
         request = training.regenerer_programme(
             session,
             request_id=request_id,
             employee_id=employee_id,
+            donnees_reelles=donnees_reelles,
         )
     except UnknownRequest as error:
         raise HTTPException(
